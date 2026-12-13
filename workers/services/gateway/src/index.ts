@@ -842,6 +842,23 @@ export default {
       upstreamRequest.headers.set("x-dinqor-service-token", dest.token);
       const upstreamStarted = performance.now();
       let response = await fetchWithServiceBinding(dest.binding, upstreamRequest);
+      // Browser XHR cannot read the OSS redirect. Only follow a public media
+      // redirect issued by Content, never a client URL or the credentialed request.
+      if (request.method === "GET" && url.pathname.startsWith("/api/public/blog/media/") && response.status === 302
+        && (url.searchParams.get("download") === "1" || (cors.allowed && cors.origin && request.headers.get("sec-fetch-mode") !== "no-cors"))) {
+        const target = new URL(response.headers.get("location") || "about:blank");
+        await response.body?.cancel();
+        if (target.origin !== "https://dinqor.oss-cn-beijing.aliyuncs.com" || target.username || target.password
+          || !target.pathname.startsWith("/photos/")) return finish(new Response(null, {status:502}));
+        const file = await fetch(target, { redirect:"manual", signal:AbortSignal.timeout(45000) });
+        const type = file.headers.get("content-type")?.split(";")[0] || "";
+        if (file.status !== 200 || !/^image\/(png|jpe?g|gif|webp|avif|bmp|tiff)$/i.test(type)) {
+          await file.body?.cancel();
+          return finish(new Response(null, {status:file.status===404?404:502}));
+        }
+        response = new Response(file.body,{headers:{"content-type":type,"cache-control":"private, no-store",
+          "x-content-type-options":"nosniff", "content-disposition":"attachment", "vary":"Origin, Sec-Fetch-Mode"}});
+      }
       const upstreamDur = performance.now() - upstreamStarted;
       timings.push(`upstream;dur=${upstreamDur.toFixed(1)}`);
 

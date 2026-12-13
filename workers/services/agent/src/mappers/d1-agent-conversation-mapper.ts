@@ -198,7 +198,31 @@ export class D1AgentConversationMapper implements AgentConversationRepository {
           ORDER BY e.id DESC LIMIT 500
         `).bind(conversationId, userId);
     const rows = await statement.all<AgentWorkspaceResult>();
-    return visibleToolEvents(rows.results);
+    const visible = visibleToolEvents(rows.results);
+    const python = visible.filter(row => JSON.parse(row.dataContent)?.tool === "run_python");
+    if (!python.length || userId === undefined) return visible;
+    // Only fetch compact metadata for the visible invocations, never script bodies or image bytes.
+    const ids = python.map(row => [row.runVersion, JSON.parse(row.dataContent).invocationId]);
+    const metadata = await this.db.prepare(`
+      WITH wanted AS (SELECT json_extract(value,'$[0]') AS rv, json_extract(value,'$[1]') AS inv FROM json_each(?)),
+      stages AS (SELECT e.run_version AS rv, json_extract(e.data_content,'$.invocationId') AS inv,
+        e.event_type AS kind, e.id, e.data_content AS data FROM agent_event e
+        JOIN agent_conversation c ON c.id=e.conversation_id
+        WHERE e.conversation_id=? AND c.user_id=? AND e.event_type IN ('tool_start','tool_stage')
+          AND json_valid(e.data_content) AND json_extract(e.data_content,'$.tool')='run_python'
+          AND (e.run_version,json_extract(e.data_content,'$.invocationId')) IN (SELECT rv,inv FROM wanted))
+      SELECT rv, inv, MAX(CASE WHEN kind='tool_start' THEN substr(json_extract(data,'$.args.purpose'),1,120) END) AS purpose,
+        MAX(json_extract(data,'$.elapsedMs')) AS elapsedMs,
+        MAX(CASE WHEN json_extract(data,'$.stage') IN ('failed','aborted') THEN json_extract(data,'$.previous') END) AS stage
+      FROM stages GROUP BY rv,inv
+    `).bind(JSON.stringify(ids), conversationId, userId).all<{rv:number;inv:string;purpose:string|null;elapsedMs:number|null;stage:string|null}>();
+    const traces = new Map(metadata.results.map(item => [`${item.rv}:${item.inv}`, item]));
+    for (const row of python) {
+      const payload = JSON.parse(row.dataContent);
+      const trace = traces.get(`${row.runVersion}:${payload.invocationId}`);
+      if (trace) row.dataContent = JSON.stringify({ ...payload, trace });
+    }
+    return visible;
   }
 
   findSharedConversation(shareToken: string): Promise<AgentConversationRecord | null> {

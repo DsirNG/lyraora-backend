@@ -52,3 +52,13 @@ In the DinQorAI Admin Console (`Services -> code-sandbox`), configure `CODE_SAND
 ```bash
 python -m unittest test_sandbox test_http
 ```
+
+## Interrupted output transfers
+
+`SANDBOX_RESULT_DIR` enables a private output spool for the single supervisor. Use a dedicated writable volume owned by UID 1000, mode 0700, separate from the 192 MiB execution tmpfs. Never mount it in user workspaces or share it between supervisor replicas. The worker derives the lookup key from the user, conversation, turn and original invocation. It is not a credential; the existing service authorization is required on every read.
+
+* Only successful runs with actual output files are stored. The spool excludes input mounts, script, console output and inspection images. Outputs themselves can contain sensitive user content.
+* The single-supervisor limit is 64 entries and 256 MiB of serialized results; entries expire after 15 minutes. Reads check expiry, a background sweep runs every minute and startup removes stale or interrupted writes. If the volume is full or unavailable, the normal execution response still works but is not recoverable through the spool.
+* Reads are POSTs on the existing `/v1/sandbox/execute` route with an empty JSON object, `X-Sandbox-Result-Mode: read` and `X-Sandbox-Result-Key`. No script is resubmitted. Preserve these request headers and the result key response header at the proxy. No new public route is required.
+* Before any upload, D1 conditionally marks the RUNNING invocation as upload-started while the current worker still owns the active turn. A lost receipt after this point remains ambiguous and is not automatically uploaded again. Never clear this marker to force a retry.
+* `python -m unittest test_result_spool` checks retention and failure behavior. `spool_smoke.py` is an explicit container-local smoke test with a synthetic text file; run only in a test container or during a coordinated rollout, not as an automatic health probe.

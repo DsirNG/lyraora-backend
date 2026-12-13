@@ -1,3 +1,4 @@
+import { tracedImageFetch } from "../mappers/image-http-trace.js";
 import { resolveRuntimeSettings } from "@dinqor/worker-runtime/settings";
 import type { AgentEnvironment } from "../interfaces/agent-environment.js";
 import type { AgentImageTask, AgentImageTaskStorage } from "../interfaces/agent-image-task.js";
@@ -14,11 +15,14 @@ export class AgentImageTaskObject {
     storage: AgentImageTaskStorage;
     blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
   }, private readonly env: AgentEnvironment) {}
-  private async currentService() {
+  private async currentService(task?: AgentImageTask) {
     const env = await resolveRuntimeSettings(this.env, "agent");
+    const media = new ContentAgentMediaMapper(env);
+    const sourceId = task?.imageAssetId ?? (task?.args as {asset_id?:number})?.asset_id;
+    const source = task?.tool === "image_edit" && sourceId ? await media.findOwned(task.userId,sourceId).catch(() => null) : null;
     return new AgentImageTaskService(this.state.storage, D1AgentRunMapper.forImageTask(env.DB),
-      new AgentImageService(new CoreAgentImageModelMapper(env), new OpenAiAgentImageMapper(),
-        new ContentAgentMediaMapper(env), new CoreAgentBillingMapper(env), env.AGENT_IMAGE_BATCH_MAX_COUNT));
+      new AgentImageService(new CoreAgentImageModelMapper(env), new OpenAiAgentImageMapper(task ? tracedImageFetch(env.DB,task,source?.publicUrl) : undefined),
+        media, new CoreAgentBillingMapper(env), env.AGENT_IMAGE_BATCH_MAX_COUNT));
   }
   async fetch(request: Request): Promise<Response> {
     if (request.method !== "POST" || new URL(request.url).pathname !== "/start") return new Response(null, { status: 404 });
@@ -31,5 +35,5 @@ export class AgentImageTaskObject {
     return new Response(null, { status: 202 });
   }
 
-  async alarm(): Promise<void> { return (await this.currentService()).alarm(); }
+  async alarm(): Promise<void> { return (await this.currentService(await this.state.storage.get<AgentImageTask>("task"))).alarm(); }
 }

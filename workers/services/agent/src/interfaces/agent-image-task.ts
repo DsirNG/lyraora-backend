@@ -8,6 +8,7 @@ export interface AgentImageTask {
   invocationId?: string;
   /** Resolved owned media asset ID when tool is image_edit. */
   imageAssetId?: number;
+  singleProviderAttempt?: boolean;
   args: unknown;
   deferTurnCompletion?: boolean;
   /** When true, a failed generation records a recoverable tool_result instead of failing the entire turn. */

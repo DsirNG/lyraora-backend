@@ -93,11 +93,11 @@ export class AgentImageTaskService {
     await this.storage.setAlarm(Date.now() + CRASH_RECOVERY_ALARM_MS);
 
     let progressQueue = Promise.resolve();
-    const progress = (percent: number, stage: string) => {
+    const progress = (percent: number, stage: string, receipts = task.images) => {
       progressQueue = progressQueue.then(async () => {
         await append("tool_progress", { tool: toolName, invocationId, outputType: "image",
           progress: percent, estimated: percent < 100, stage, startedAt,
-          requestedCount, currentIndex: index + 1, completedCount: task.images.filter(image => image.status === "completed").length });
+          requestedCount, currentIndex: index + 1, completedCount: receipts.filter(image => image.status === "completed").length });
       });
       return progressQueue;
     };
@@ -128,6 +128,7 @@ export class AgentImageTaskService {
           if (!this.images.edit) throw new AgentImageError(503, "图片编辑服务尚未配置");
           result = await this.images.edit(userId, conversationId, runVersion, {
             imageAssetId,
+            ...(task.singleProviderAttempt ? { singleProviderAttempt:true } : {}),
             prompt: typeof editArgs.prompt === "string" ? editArgs.prompt : "",
             ...(typeof editArgs.model === "string" ? { model: editArgs.model } : {}),
           }, undefined, ensureActive);
@@ -158,7 +159,10 @@ export class AgentImageTaskService {
       const images = [...task.images, item];
       const nextIndex = index + 1;
       const updated: StoredTask = { ...task, started: false, nextIndex, images };
-      await progress(Math.floor(nextIndex / requestedCount * 100), nextIndex === requestedCount ? "completed" : "generating");
+      const saved = images.filter(image => image.status === "completed").length;
+      const final = nextIndex === requestedCount;
+      await progress(Math.floor((final ? saved : nextIndex) / requestedCount * 100),
+        final ? (saved === requestedCount ? "completed" : saved ? "partial" : "failed") : "generating", images);
       await progressQueue;
 
       if (nextIndex < requestedCount) {

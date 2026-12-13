@@ -58,6 +58,7 @@ export interface AgentToolInvocationFinishInput {
 }
 
 export interface AgentTurnClaim {
+  editMessageId?: number;
   clientTurnId?: string;
   expectedVersion?: number;
   dispatch?: Pick<import("../agent-run-dispatcher.js").AgentTurnMessage, "deepThinking" | "language">;
@@ -92,9 +93,12 @@ export interface AgentTurnRepository {
   findClientTurn?(conversationId: number, clientTurnId: string): Promise<number | null>;
   activeBlogRuns?(conversationId: number, runVersion: number): Promise<string[]>;
   recentMessages(conversationId: number): Promise<AgentRunMessage[]>;
+  previousImageReceipts?(userId:number,conversationId:number,runVersion:number):Promise<{tool:string;prompt:string;assetId:number}[]>;
+  previousDelivery?(userId:number,conversationId:number,runVersion:number):Promise<import("../services/agent-delivery-review.js").DeliverySnapshot | undefined>;
   recentToolResults?(conversationId: number): Promise<unknown[]>;
   appendEvent(conversationId: number, runVersion: number, eventType: string, data: unknown): Promise<number>;
   /** False means the run is no longer active or this execution identity already exists. */
+  claimSandboxUpload?(userId:number,conversationId:number,runVersion:number,invocationId:string):Promise<boolean>;
   startToolInvocation(input: AgentToolInvocationStartInput): Promise<boolean>;
   finishToolInvocation(input: AgentToolInvocationFinishInput): Promise<void>;
   saveSpecialMessage(

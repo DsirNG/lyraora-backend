@@ -20,7 +20,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "gateway",
     "inheritsSharedSettings": false,
-    "publicRouteCount": 379,
+    "publicRouteCount": 380,
     "routePrefixes": [],
     "sampleRoutes": []
   },
@@ -133,7 +133,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "agent",
     "inheritsSharedSettings": true,
-    "publicRouteCount": 97,
+    "publicRouteCount": 98,
     "routePrefixes": [
       "/api/admin/agent-conversations",
       "/api/admin/agent-web-search",
@@ -196,8 +196,8 @@ export const SERVICE_CATALOG =
         "path": "/api/admin/document-service/test-docx"
       },
       {
-        "method": "POST",
-        "path": "/api/admin/document-service/test-pdf"
+        "method": "GET",
+        "path": "/api/agent/conversations/{id}/galleries/{galleryId}/{position}"
       }
     ]
   },

@@ -33,6 +33,17 @@ export interface PlannedAction {
 /** Persist the validated order and the run-wide limits, not the prompt, model credentials or signed URLs from prior results. */
 export interface ToolBatchCheckpoint {
   schema: 1;
+  segment?: number;
+  routing?: {groups:string[];focus?:string;selected?:string};
+  reviewsUsed?: number;
+  unfinishedSteps?: number;
+  visualEdits?: number;
+  idleCalls?: number;
+  idleSegments?: number;
+  decisionOnly?: boolean;
+  acknowledgedFailures?: string[];
+  deliveries?: import("./agent-delivery-review.js").DeliverySnapshot;
+  recovery?: import("./agent-result-review.js").FailureState[];
   actions: PlannedAction[];
   signatures: string[];
   callsExecuted: number;
@@ -44,7 +55,10 @@ export interface ToolBatchCheckpoint {
 export function readToolBatch(raw: string): ToolBatchCheckpoint {
   const value = JSON.parse(raw) as ToolBatchCheckpoint;
   if (value?.schema !== 1 || !Array.isArray(value.actions) || !Array.isArray(value.signatures)
-    || !Number.isInteger(value.callsExecuted) || value.callsExecuted < value.actions.length || value.callsExecuted > 20
+    || [value.segment,value.idleCalls,value.idleSegments].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 0))
+    || (value.decisionOnly !== undefined && (value.decisionOnly !== true || value.actions.length !== 0 || !value.segment))
+    || (value.acknowledgedFailures !== undefined && (!Array.isArray(value.acknowledgedFailures) || !value.acknowledgedFailures.every(id => typeof id === "string")))
+    || !Number.isSafeInteger(value.callsExecuted) || value.callsExecuted < value.actions.length
     || !Number.isInteger(value.mutationRevision) || value.mutationRevision < 0
     || !value.actions.every(a => typeof a.invocationId === "string" && a.invocationId.length > 0
       && typeof a.call?.name === "string" && typeof a.call.arguments === "string")) {

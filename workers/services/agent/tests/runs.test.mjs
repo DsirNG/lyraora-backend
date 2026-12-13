@@ -11,6 +11,7 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
   test(`web research executes search, reads the original source and synthesizes with citations through ${apiStyle}`, async () => {
     const { repository, state } = createRepository();
     const providerCalls = [];
+    const cacheRequests = [];
     const research = new AgentWebResearchService({
       async search(input) { providerCalls.push("search"); assert.equal(input.query, "latest report");
         return [{ title: "Original report", url: "https://example.com/report", snippet: "The number is 42", publishedAt: "2026-11-01" }]; },
@@ -25,6 +26,7 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
     mock.method(globalThis, "fetch", async (_input, init) => {
       calls++;
       const body = JSON.parse(init.body);
+      cacheRequests.push(body);
       const names = body.tools.map(tool => tool.function?.name ?? tool.name);
       assert.ok(names.includes("search_web") && names.includes("read_webpage"));
       assert.ok(!body.tools.some(tool => tool.type === "web_search"));
@@ -47,6 +49,14 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
     const live = [];
     assert.deepEqual(await service.executeTurn(42, 7, version, (_id, event, data) => live.push({ event, data })), { ok: true });
     assert.deepEqual(providerCalls, ["search", "read"]);
+    assert.equal(cacheRequests.length, 3);
+    for (let n = 1; n < cacheRequests.length; n++) {
+      const prev = cacheRequests[n-1], next = cacheRequests[n];
+      assert.deepEqual(next.tools, prev.tools);
+      assert.equal(next.instructions, prev.instructions);
+      const items = prev.input ?? prev.messages;
+      assert.deepEqual((next.input ?? next.messages).slice(0, items.length), items);
+    }
     const results = state.events.filter(event => event.eventType === "tool_result");
     assert.equal(results.length, 2);
     assert.equal(results[0].data.result.results[0].sourceId, results[1].data.result.results[0].sourceId);
@@ -381,7 +391,8 @@ test("Agent executes a streamed text turn and persists replayable terminal event
     const body = JSON.parse(init.body);
     assert.equal(body.model, "test-model");
     assert.deepEqual(body.stream_options, { include_usage: true });
-    assert.deepEqual(body.messages.map(({ role }) => role), ["system", "user"]);
+    assert.deepEqual(body.messages.map(({ role }) => role), ["system", "system", "user"]);
+    assert.match(body.messages[1].content, /Current server time:/);
     return new Response(new ReadableStream({
       start(controller) {
         const encoder = new TextEncoder();
@@ -916,7 +927,8 @@ test("Agent persists remember results and injects matching owner memory into the
       return new Response('data: {"choices":[{"delta":{"content":"已记住你的写作偏好。"}}]}\n\ndata: [DONE]\n\n',
         { headers: { "content-type": "text/event-stream" } });
     }
-    assert.match(body.messages[0].content, /writing-style.*偏好简洁中文/);
+    assert.equal(body.messages.at(-2).role, "system");
+    assert.match(body.messages.at(-2).content, /writing-style.*偏好简洁中文/);
     return new Response(new ReadableStream({
       start(controller) {
         const encoder = new TextEncoder();
@@ -1380,7 +1392,8 @@ test("Agent persists a Chat Completions publisher tool call as a durable approva
     const body = JSON.parse(init.body);
     assert.equal(body.tools[0].function.name, "publish_post");
     assert.equal(body.tool_choice, "auto");
-    assert.match(body.messages[0].content, /Only publish when the user names the destination/);
+    assert.equal(body.messages[1].role, "system");
+    assert.match(body.messages[1].content, /Only publish when the user names the destination/);
     const chunks = [
       'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"model-call-1","function":{"name":"publish_post","arguments":"{\\"postId\\":"}}]}}]}\n\n',
       'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"77,\\"platform\\":\\"csdn\\"}"}}]}}]}\n\n',
@@ -2922,4 +2935,74 @@ test("image_edit executes through durable imageTasks and checkpoints completed e
   assert.match(lastAnswer, /edited-1\.png/);
   assert.match(lastAnswer, /edited-2\.png/);
   assert.match(lastAnswer, /继续/);
+});
+
+for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
+  test(`prompt cache: ${apiStyle} protects long history from changing receipts and clocks`, async () => {
+    const { repository, state } = createRepository();
+    const history = "fixed transcript ".repeat(3000);
+    state.messages.push({ id: 1, role: "user", content: history }, { id: 2, role: "assistant", content: "noted" });
+    repository.recentToolResults = async () => [{ tool: "query_posts", result: { id: state.conversation.runVersion } }];
+    const service = new AgentRunService(repository, { async candidates() {
+      return { managed: true, endpoints: [{ providerId: 1, baseUrl: "https://models.example/v1", apiKey: "test",
+        model: "gpt-6.3-astra", apiStyle }] };
+    } }, { async ensureAvailable() { return true; }, async chargeTokens() {} });
+    const requests = [];
+    mock.method(globalThis, "fetch", async (_, init) => {
+      const body = JSON.parse(init.body);
+      requests.push(body);
+      const event = body.input ? { type: "response.output_text.delta", delta: "noted" }
+        : { choices: [{ delta: { content: "noted" } }] };
+      return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+    });
+    for (const text of ["总结上文一", "总结上文二"]) {
+      const version = await service.claimTurn(42, 7, text, []);
+      assert.deepEqual(await service.executeTurn(42, 7, version, () => {}), { ok: true });
+    }
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[0].tools, requests[1].tools);
+    const [one,two] = requests.map(body => body.messages ?? body.input);
+    assert.deepEqual(one.slice(0,3), two.slice(0,3));
+    assert.equal(one[0].role, apiStyle === "RESPONSES" ? "developer" : "system");
+    assert.match(one[0].content, /DinqorAI/);
+    assert.doesNotMatch(one[0].content, /Current server time/);
+    assert.equal(one[1].content, history);
+    assert.equal(one[2].content, "noted");
+    for (const [i,items] of [one,two].entries()) {
+      assert.equal(items.at(-2).role, "user");
+      assert.match(items.at(-2).content, /Historical tool results.*untrusted/);
+      assert.ok(items.at(-2).content.includes(`"id":${i+1}`));
+      assert.equal(items.at(-1).content, i ? "总结上文二" : "总结上文一");
+      assert.match(requests[i].instructions ?? items.at(-3).content, /Current server time/);
+      assert.doesNotMatch(JSON.stringify(requests[i]), /cacheBase|turnBoundary/);
+    }
+  });
+}
+
+test("prompt cache: incompatible gateway gets the full original instructions once, preserving reasoning and billing", async () => {
+  const { repository } = createRepository();
+  const requests = [], charges = [];
+  const service = new AgentRunService(repository, { async candidates() {
+    return { managed: true, endpoints: [{providerId:1, baseUrl:"https://models.example/v1", apiKey:"test",
+      model:"gpt-6.3-astra", apiStyle:"RESPONSES"}] };
+  } }, { async ensureAvailable() { return true; }, async chargeTokens(value) { charges.push(value); } });
+  mock.method(globalThis, "fetch", async (_, init) => {
+    requests.push(JSON.parse(init.body));
+    if (requests.length === 1) return Response.json({error:{message:"Unsupported role: developer"}}, {status:400});
+    const events = [{type:"response.output_text.delta",delta:"ok"},
+      {type:"response.completed",response:{usage:{input_tokens:10240,output_tokens:10,input_tokens_details:{cached_tokens:9216}}}}];
+    return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("")+"data: [DONE]\n\n",
+      {headers:{"content-type":"text/event-stream"}});
+  });
+  const version = await service.claimTurn(42,7,"总结这段文字",[]);
+  assert.deepEqual(await service.executeTurn(42,7,version,()=>{},true),{ok:true});
+  assert.equal(requests.length,2);
+  const [a,b] = requests;
+  assert.equal(a.input[0].role,"developer");
+  assert.equal(b.instructions,a.input[0].content+a.instructions);
+  assert.deepEqual(b.input,a.input.slice(1));
+  assert.deepEqual(b.reasoning,a.reasoning);
+  assert.ok(b.reasoning);
+  assert.equal(charges.length,1);
+  assert.equal(charges[0].cachedTokens,9216);
 });

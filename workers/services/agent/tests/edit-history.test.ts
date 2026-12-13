@@ -64,3 +64,20 @@ test("a legacy text edit keeps a private retrievable snapshot even if resubmissi
   assert.equal((await chat.listMessages(Number(archive.id))).at(-1)?.content, 'keep this');
   assert.equal((await chat.listMessages(7)).length, 3);
 });
+
+test("edit replaces the tail atomically in place, retaining earlier events and action receipts", async t => {
+  const { db, chat, repo } = history(t);
+  db.raw.exec(`INSERT INTO agent_tool_invocation (conversation_id,run_version,invocation_id,tool_name,arguments_json,status)
+    VALUES(7,2,'published','publish_post','{}','SUCCEEDED')`);
+  const options = { editMessageId: 30, expectedVersion: 2, clientTurnId: 'edit-123456789012345' };
+  for (const invalid of [{editMessageId:15}, {expectedVersion:1}, {editMessageId:999}]) {
+    assert.equal(await repo.claimTurn(42,7,'bad',[],{...options,...invalid}), null);
+    assert.equal((await chat.listMessages(7)).length,5);
+  }
+  assert.equal(await repo.claimTurn(42,7,'replacement',[],options),3);
+  assert.deepEqual((await chat.listMessages(7)).map(m=>m.content).slice(3),['replacement']);
+  assert.equal((await repo.listEventsAfter(7,2,0)).length,0);
+  assert.equal((await repo.listEventsAfter(7,1,0)).length,1);
+  assert.equal(db.raw.prepare('SELECT count(*) AS n FROM agent_tool_invocation').get()?.n,1);
+  assert.equal(db.raw.prepare('SELECT count(*) AS n FROM agent_conversation').get()?.n,1);
+});

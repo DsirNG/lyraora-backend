@@ -10,9 +10,9 @@ const routes = {
   schedule: /计划|定时|系列|每天|每日|每周|自动发|\b(?:schedule|plans?|series|daily)\b/i,
   email: /邮件|邮箱|提醒|发信|\b(?:e?mail|remind\w*)\b/i,
   image:
-    /配图|封面|图片|图文|画一|出图|图像|照片|素材|形象照|原图|海报|插画|生成一个|\b(?:images?|photos?|pictures?|draw|cover|poster)\b/i,
+    /叠放|叠加卡片|叠图|图库|图集|画廊|轮播|相册|宫格|gallery|carousel|配图|封面|图片|图文|画一|出图|图像|照片|素材|形象照|原图|海报|插画|生成一个|\b(?:images?|photos?|pictures?|draw|cover|poster)\b/i,
   presentation: /pptx?|powerpoint|演示文稿|幻灯片|presentation|汇报材料/i,
-  document: /文件|文档|下载|导出|网页|网站|表格|附件|\b(?:docx?|word|pdf|xlsx?|html|site|files?|documents?)\b/i,
+  document: /python|代码沙箱|文件|文档|下载|导出|网页|网站|表格|附件|\b(?:docx?|word|pdf|xlsx?|html|site|files?|documents?)\b/i,
   audio: /音频|语音|乐谱|录音|歌曲|audio|transcri|music/i,
   research:
     /搜索|查询|最新|检索|查找|核实|核对|调研|研究|热点|天气|联网|来源|https?:|search|latest|research|weather|verify/i,
@@ -29,7 +29,7 @@ function groupOf(name: string): Group {
   if (name.startsWith("mcp__")) return "integrations";
   if (name === "plan_tasks" || name === "delegate_subtask") return "workflow";
   if (name.includes("presentation")) return "presentation";
-  if (name.startsWith("image_") || name === "query_media_assets") return "image";
+  if (name.endsWith("_gallery") || name === "list_conversation_media" || name.startsWith("image_") || name === "query_media_assets") return "image";
   if (name.includes("email")) return "email";
   if (name === "publish_post" || name === "query_platform_connections" || name === "query_unsynced_posts")
     return "publish";
@@ -41,6 +41,30 @@ function groupOf(name: string): Group {
   if (name.includes("knowledge") || name === "emit_quiz") return "knowledge";
   if (name === "run_python" || name.includes("document") || name === "emit_artifact") return "document";
   return "integrations";
+}
+
+// Hints name capabilities, never invoke them. All candidates must still be in
+// the current user's policy-filtered registry and fit the model's schema budget.
+const alternatives: Readonly<Record<string, readonly string[]>> = {
+  generate_document: ["run_python", "emit_artifact"],
+  convert_document: ["run_python"],
+  emit_artifact: ["generate_document", "run_python"],
+  create_gallery: ["list_conversation_media", "query_media_assets"],
+  update_gallery: ["list_conversation_media", "query_media_assets"],
+  query_media_assets: ["list_conversation_media", "recall_history"],
+  list_conversation_media: ["query_media_assets", "recall_history"],
+  image_edit: ["run_python", "list_conversation_media"],
+  image_generate: ["query_media_assets", "list_conversation_media"],
+  search_web: ["read_webpage"], read_webpage: ["search_web"],
+  get_blog_post: ["query_posts"], query_posts: ["recall_history"],
+  create_presentation: ["get_presentation"], revise_presentation_slide: ["get_presentation"],
+  import_presentation_image: ["search_presentation_images", "query_media_assets"],
+  search_presentation_images: ["query_media_assets", "list_conversation_media"],
+  transcribe_music: ["read_audio"], query_knowledge: ["recall_history"],
+};
+
+export function excludesImageSpend(text:string) {
+  return /(?:只(?:能|允许)?(?:使?用|通过)|仅(?:限|使用|用))\s*python|(?:禁止|不要|不许|不能|不得)\s*(?:使用|调用)?(?:付费|图片模型|重新生图)|python only|only use python|no paid tools|do not (?:regenerate|use paid)/i.test(text);
 }
 
 export class AgentToolRouter {
@@ -112,6 +136,31 @@ export class AgentToolRouter {
 
   include(names: readonly string[]) {
     for (const tool of this.allowed) if (names.includes(tool.name)) this.active.add(groupOf(tool.name));
+  }
+
+  discover(failed:string, text:string, blocked:(name:string)=>boolean):string[] {
+    const candidates = failed === "run_python" ? [
+      ...(/图片|照片|图像|原图|修图|images?|photos?/i.test(text) ? ["image_edit", "list_conversation_media", "query_media_assets"] : []),
+      ...(/文档|表格|文件|网页|pdf|docx|files?|documents?|html/i.test(text) ? ["generate_document", "emit_artifact"] : []),
+    ] : Object.hasOwn(alternatives,failed) ? alternatives[failed] : [];
+    const names = candidates.filter(name => !blocked(name) && this.allowed.some(tool=>tool.name===name));
+    if (!names.length) return [];
+    this.include(names);
+    this.selected = names[0];
+    this.focus = groupOf(names[0]);
+    const shown = new Set(this.visible().map(t=>t.name));
+    return names.filter(name=>shown.has(name));
+  }
+
+  snapshot() {
+    return {groups:[...this.active].filter(group=>this.available.includes(group)),focus:this.focus,selected:this.selected};
+  }
+
+  restore(saved?:{groups:string[];focus?:string;selected?:string}) {
+    if (!saved || !Array.isArray(saved.groups)) return;
+    for (const group of this.available) if (saved.groups.includes(group)) this.active.add(group);
+    this.focus = this.available.find(group=>group===saved.focus && this.active.has(group));
+    this.selected = this.allowed.find(t=>t.name===saved.selected && groupOf(t.name)===this.focus)?.name;
   }
 
   /** Never truncate a memory into a different instruction. Oversized skill text can be read on demand. */

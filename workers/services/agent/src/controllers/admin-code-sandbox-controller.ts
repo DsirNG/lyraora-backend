@@ -39,7 +39,7 @@ export async function handleAdminCodeSandboxRequest(
     }
     const result = await sandbox.execute({ code: SANDBOX_SMOKE_CODE, timeoutSec: 15 });
     const pdf = result.outputFiles.find((file) => file.contentType === "application/pdf");
-    if (result.exitCode !== 0 || !pdf) {
+    if (result.exitCode !== 0 || !pdf?.bytes) {
       return apiError(502, "代码沙箱返回结果无效");
     }
     const buffer = new ArrayBuffer(pdf.bytes.byteLength);

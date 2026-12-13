@@ -126,6 +126,9 @@ export class D1AdminReportMapper implements AdminReportRepository {
           json_extract(e.data_content,'$.request') AS request,
           json_extract(e.data_content,'$.startedAt') AS eventStartedAt,
           e.created_at AS createdAt,
+          (SELECT json_group_array(json(trace_json)) FROM (SELECT trace_json FROM agent_image_http_trace h
+            WHERE h.conversation_id=e.conversation_id AND h.run_version=e.run_version
+            AND h.invocation_id=json_extract(e.data_content,'$.invocationId') ORDER BY h.id LIMIT 50)) AS httpTrace,
           t.status AS invocationStatus,
           t.arguments_json AS invocationArguments,
           t.result_json AS invocationResult,
@@ -262,6 +265,7 @@ export class D1AdminReportMapper implements AdminReportRepository {
           completedAt,
           durationMs,
           createdAt: row.createdAt,
+          httpTrace: parseJsonValue(row.httpTrace),
           request: parsedRequest,
           outcome: synthesizedOutcome,
         };

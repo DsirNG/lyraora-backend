@@ -21,7 +21,7 @@ def size_limit(purpose):
 
 DEFAULT_RULES = (
     ('agent.document', 'Agent 生成文档', 'agent-attachments/{owner}/documents/{yyyy}/{mm}', 'pdf,docx'),
-    ('agent.attachment', 'Agent 对话附件', 'agent-attachments/{owner}', 'pdf,txt,md,json,html,xml,doc,docx,rtf,odt,ppt,pptx,csv,xls,xlsx,tsv,java,js,jsx,ts,tsx,py,css,png,jpg,jpeg,webp,gif,mp3,m4a,wav,aac,ogg,opus,flac,webm'),
+    ('agent.attachment', 'Agent 对话附件', 'agent-attachments/{owner}', 'zip,pdf,txt,md,json,html,xml,doc,docx,rtf,odt,ppt,pptx,csv,xls,xlsx,tsv,java,js,jsx,ts,tsx,py,css,png,jpg,jpeg,webp,gif,mp3,m4a,wav,aac,ogg,opus,flac,webm'),
     ('agent.attachment-image', 'Agent 对话图片', 'agent-attachments/{owner}/images/{yyyy}/{mm}', 'png,jpg,webp,gif'),
     ('agent.image', 'Agent 生成图片', 'photos/agent/{owner}/{yyyy}/{mm}', 'png,jpg,webp,gif'),
     ('agent.presentation', 'Agent 演示文稿', 'agent-attachments/{owner}/presentations/{yyyy}/{mm}', 'pptx,json,png'),

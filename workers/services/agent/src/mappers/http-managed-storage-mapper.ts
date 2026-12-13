@@ -1,7 +1,7 @@
 import type { AgentAttachmentStorage } from "../interfaces/agent-attachment.js";
 import { AgentAttachmentError } from "../services/agent-attachment-service.js";
 
-interface ManagedFile { id: string; owner: string; name: string; content_type: string; size: number; status: string; url?: string }
+interface ManagedFile { sha256?:string; purpose?:string; id: string; owner: string; name: string; content_type: string; size: number; status: string; url?: string }
 export interface StorageServiceEnvironment { STORAGE_SERVICE_URL?: string; STORAGE_SERVICE_TOKEN?: string; STORAGE_ADMIN_TOKEN?: string; STORAGE_SERVICE_ENABLED?: string }
 
 /** New writes use the domestic service; legacy object keys retain their original mapper. */
@@ -32,6 +32,36 @@ export class HttpManagedStorageMapper implements AgentAttachmentStorage {
       throw new AgentAttachmentError("存储服务返回无效结果", 502);
     }
     return file;
+  }
+
+  async stageInput(scope:import('../interfaces/agent-code-sandbox.js').TransferScope, source:{fileId:string}|{mediaKey:string}, signal?:AbortSignal) {
+    const response = await storageRequest(this.env,"/v1/files/sandbox-transfer",{method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({...scope,...source,operation:"stage"})},false,this.transport,signal).catch(error=>{
+        if (error instanceof AgentAttachmentError && error.status===404) return null;
+        throw error;
+      });
+    if (!response) return null;
+    const {data} = await readStorageJson(response) as {data:{transfer:import('../interfaces/agent-code-sandbox.js').TransferReceipt;contentType:string}};
+    const r = data?.transfer;
+    if (!r || typeof r.id!=="string" || typeof r.sha256!=="string" || !/^[a-f0-9]{64}$/.test(r.id) || !/^[a-f0-9]{64}$/.test(r.sha256)
+      || !Number.isSafeInteger(r.size) || r.size<1 || r.size>20*1024*1024 || typeof data.contentType!=="string") throw new AgentAttachmentError("附件内容不完整",502);
+    return {transfer:{id:r.id,sha256:r.sha256,size:r.size},contentType:data.contentType};
+  }
+
+  async importZip(scope:import('../interfaces/agent-code-sandbox.js').TransferScope, name:string, transfer:import('../interfaces/agent-code-sandbox.js').TransferReceipt, signal?:AbortSignal) {
+    // The storage service derives one immutable request key from owner, invocation and output index.
+    // A lost response can be reconciled with the identical manifest; pending writes return 409.
+    const manifest = JSON.stringify({...scope,operation:"import",name,transfer});
+    const commit = () => this.request("/v1/files/sandbox-transfer",String(scope.owner),{
+      method:"POST",headers:{"content-type":"application/json"},body:manifest},signal);
+    const file = await commit().catch(error => {
+      signal?.throwIfAborted();
+      if (!(error instanceof AgentAttachmentError) || error.status !== 503) throw error;
+      return commit();
+    });
+    if (file.name!==name || file.content_type!=="application/zip" || file.size!==transfer.size || file.sha256!==transfer.sha256 || file.purpose!=="agent.attachment")
+      throw new AgentAttachmentError("存储服务返回无效结果",502);
+    return {objectKey:`storage:${scope.owner}:${file.id}`,name,contentType:file.content_type,size:file.size};
   }
 
   async write(key: string, bytes: Uint8Array, contentType: string, signal?: AbortSignal, name?: string): Promise<void | string> {
@@ -93,7 +123,8 @@ export async function storageRequest(env: StorageServiceEnvironment, path: strin
     url.pathname = path.split("?")[0];
     url.search = path.includes("?") ? path.slice(path.indexOf("?")) : "";
   } catch { throw new AgentAttachmentError("存储服务尚未配置", 503); }
-  const timeout = AbortSignal.timeout(path === "/v1/documents" ? 78_000 : 30_000);
+  const importing = path === "/v1/files/sandbox-transfer" && typeof init.body === "string" && JSON.parse(init.body).operation === "import";
+  const timeout = AbortSignal.timeout(importing ? 90_000 : path === "/v1/documents" ? 78_000 : 30_000);
   let response: Response;
   try { response = await transport(url, { ...init, redirect: "manual", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     headers: { ...init.headers, authorization: "Bearer " + token } });

@@ -336,6 +336,11 @@ test("legacy public image links redirect to OSS without reading bytes and reject
   const { service, storage } = setup();
   const asset = await service.uploadImage({ userId: 42, bytes: tinyPng, contentType: "image/png" });
   storage.signedUrl = async key => "https://images.oss-cn-beijing.aliyuncs.com/photos/blog/" + key + "?signature=test";
+  const download = await handleBlogMediaRequest(new Request("https://api.example/api/public/blog/media/" + asset.storedName + "?download=1"), service);
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get("access-control-allow-origin"), "*");
+  assert.equal(download.headers.get("content-disposition"), "attachment");
+  assert.deepEqual(new Uint8Array(await download.arrayBuffer()), new Uint8Array(tinyPng));
   storage.read = async () => { throw new Error("must not download image bytes"); };
   const response = await handleBlogMediaRequest(new Request("https://api.example/api/public/blog/media/" + asset.storedName), service);
   assert.equal(response.status, 302);

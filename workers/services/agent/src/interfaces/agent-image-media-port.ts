@@ -19,5 +19,5 @@ export interface AgentImageMediaPort {
   ): Promise<AgentImageAsset>;
   findOwned(userId: number, id: number): Promise<AgentImageAsset | null>;
   /** Original bytes of an owned asset, for forwarding it to a provider that edits images. */
-  readOwned(userId: number, id: number): Promise<{ bytes: Uint8Array; contentType: string } | null>;
+  readOwned(userId: number, id: number, signal?: AbortSignal): Promise<{ bytes: Uint8Array; contentType: string } | null>;
 }

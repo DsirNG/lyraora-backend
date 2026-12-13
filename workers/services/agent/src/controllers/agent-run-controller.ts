@@ -9,6 +9,7 @@ type UserResolver = () => Promise<number | Response>;
 const validTurnId = (id: unknown): id is string => typeof id === "string" && /^[a-zA-Z0-9_-]{16,100}$/.test(id);
 
 interface TurnRequest extends AgentLanguagePreferences {
+  edit?: { messageId: number; version: number };
   clientTurnId?: string;
   content: string;
   attachments: unknown[];
@@ -47,8 +48,17 @@ async function readTurnRequest(request: Request): Promise<TurnRequest | Response
     return apiError(400, "请求内容格式不正确");
   }
   const content = typeof body.content === "string" ? body.content.trim() : "";
+  let edit: TurnRequest["edit"];
+  if (body.edit !== undefined) {
+    const input = body.edit as Record<string, unknown> | null;
+    if (!input || !Number.isSafeInteger(input.messageId) || Number(input.messageId) <= 0 ||
+        !Number.isSafeInteger(input.version) || Number(input.version) < 0 || !body.clientTurnId || !content) {
+      return apiError(400, "编辑请求无效");
+    }
+    edit = { messageId: Number(input.messageId), version: Number(input.version) };
+  }
   if (content.length > MAX_MESSAGE_LENGTH) return apiError(400, "消息内容不能超过 4000 个字符");
-  if (body.deepThinking !== undefined && typeof body.deepThinking !== "boolean") {
+  if ((body.deepThinking !== undefined && typeof body.deepThinking !== "boolean")) {
     return apiError(400, "请求内容格式不正确");
   }
   if ((body.locale !== undefined && body.locale !== "zh" && body.locale !== "en")
@@ -68,7 +78,7 @@ async function readTurnRequest(request: Request): Promise<TurnRequest | Response
   const attachments = Array.isArray(body.attachments) ? body.attachments : [];
   if (!content && attachments.length === 0) return apiError(400, "消息内容和附件不能同时为空");
   return {
-    content, attachments, clientTurnId: body.clientTurnId, deepThinking: body.deepThinking === true,
+    content, attachments, edit, clientTurnId: body.clientTurnId, deepThinking: body.deepThinking === true,
     locale: body.locale as AgentLanguagePreferences["locale"],
     replyLanguage: body.replyLanguage as AgentLanguagePreferences["replyLanguage"],
     timeZone,
@@ -316,6 +326,7 @@ export async function handleAgentRunRequest(
     const content = turnRequest.content || "请分析我上传的附件。";
     const runVersion = await service.claimTurn(userId, conversationId, content, turnRequest.attachments, {
       clientTurnId: turnRequest.clientTurnId,
+      ...(turnRequest.edit && { editMessageId: turnRequest.edit.messageId, expectedVersion: turnRequest.edit.version }),
       dispatch: action === "messages/stream" && dispatcher?.mode === "queue" ? { deepThinking: turnRequest.deepThinking, language } : undefined,
     });
     const scheduleBackground = context ? (task: Promise<unknown>) => context.waitUntil(task) : undefined;
@@ -347,14 +358,14 @@ export async function handleAgentRunRequest(
         }
       }
       return streamResponse(async (sink) => service.executeTurn(
-        userId, conversationId, runVersion, sink, turnRequest.deepThinking, undefined, language, scheduleBackground,
+        userId, conversationId, runVersion, sink, turnRequest.deepThinking, undefined, language, scheduleBackground, undefined, undefined,
       ), context, runVersion, conversationId);
     }
 
     let failure: string | null = null;
     const result = await service.executeTurn(userId, conversationId, runVersion, (_id, eventType, data) => {
       if (eventType === "error" && typeof data === "string") failure = data;
-    }, turnRequest.deepThinking, undefined, language, scheduleBackground);
+    }, turnRequest.deepThinking, undefined, language, scheduleBackground, undefined, undefined);
     return result.ok ? success(runVersion) : apiError(503, failure || "智能体执行失败，请稍后重试");
   } catch (error) {
     if (error instanceof ResponseError) return apiError(error.status, error.message);

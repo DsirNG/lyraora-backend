@@ -791,3 +791,17 @@ test("authenticator routes reject anonymous access and forward authenticated req
     });
   }
 });
+
+test('public CORS media never redirects browser to OSS or sends service headers to storage', async()=>{
+ const path='/api/public/blog/media/3/2026/11/f12134ac-8e69-4b08-ae6a-20694f896466.png';
+ const origin='https://app.example';
+ await withFetch(async(input,init)=>{
+   const req=asRequest(input,init);
+   if(req.url.startsWith('https://content.example/'))return Response.redirect('https://dinqor.oss-cn-beijing.aliyuncs.com/photos/agent/source.png',302);
+   assert.equal(req.headers.get('x-dinqor-service-token'),null);assert.equal(req.headers.get('authorization'),null);
+   return new Response('bytes',{headers:{'content-type':'image/png'}});
+ },async()=>{
+   const res=await gatewayWorker.fetch(new Request('https://api.example'+path,{headers:{origin,'sec-fetch-mode':'cors'}}),{...environment(),CORS_ALLOWED_ORIGINS:origin});
+   assert.equal(res.status,200);assert.equal(res.headers.get('access-control-allow-origin'),origin);assert.equal(await res.text(),'bytes');
+ });
+});

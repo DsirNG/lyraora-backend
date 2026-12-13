@@ -196,3 +196,16 @@ test('AgentImageTaskService executes image_edit durably and records request payl
   assert.equal(journaled[1].toolName, 'image_edit');
   assert.equal(journaled[1].status, 'SUCCEEDED');
 });
+
+test('partial image batch reports only saved outcomes, not the number of attempts',async()=>{
+  const f=fixture();let i=0;
+  const service=new AgentImageTaskService(f.storage,f.repository,{batchCount:()=>2,async generateOne(){
+    if(i++)throw Error('failed');return {assetId:1,url:'https://example.test/a.png'};
+  }});
+  await service.start(task);await service.alarm();await service.alarm();
+  const steps=f.events.filter(e=>e.type==='tool_progress').map(e=>e.data);
+  assert.equal(steps[1].completedCount,1);
+  assert.equal(steps.at(-1).completedCount,1);
+  assert.equal(steps.at(-1).stage,'partial');
+  assert.equal(steps.at(-1).progress,50);
+});

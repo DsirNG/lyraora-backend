@@ -258,7 +258,7 @@ export class AgentImageService {
    * page, photo or artwork it started from instead of being drawn again from text.
    */
   async edit(userId: number, conversationId: number, runVersion: number,
-    input: { imageAssetId: number; prompt: string; model?: string },
+    input: { imageAssetId: number; prompt: string; model?: string; singleProviderAttempt?: boolean },
     onPreview?: (preview: AgentImagePreview) => Promise<void>,
     ensureActive: () => Promise<void> = async () => {}) {
     if (!Number.isSafeInteger(userId) || userId < 1
@@ -290,6 +290,7 @@ export class AgentImageService {
       if (!endpoints.length) throw new AgentImageError(400, "指定的模型未配置图片编辑能力");
     }
 
+    if (input.singleProviderAttempt) endpoints = endpoints.slice(0, 1);
     let edited: AgentGeneratedImage | null = null;
     let selectedEndpoint = endpoints[0];
     let providerDurationMs = 0;

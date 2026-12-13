@@ -2,6 +2,8 @@ import base64
 import os
 import tempfile
 import unittest
+from unittest.mock import patch, Mock
+from sandbox_runner import SandboxStorageFullError
 
 from sandbox_runner import SandboxInputFile, SandboxRunner, SandboxValidationError
 
@@ -48,6 +50,26 @@ png_1x1 = (
             self.assertEqual(res["inspectImages"][0]["name"], "crop.png")
             self.assertEqual(res["inspectImages"][0]["contentType"], "image/png")
             # Ephemeral directory must be wiped after execution.
+            self.assertEqual(os.listdir(base), [])
+
+    def test_repeated_large_runs_release_space(self):
+        with tempfile.TemporaryDirectory() as base:
+            runner = SandboxRunner(base_dir=base, require_setpriv=False)
+            files = [SandboxInputFile(name=f"{i}.png", data=b"x" * 2121000) for i in range(9)]
+            for i in range(12):
+                result = runner.execute("raise ValueError()" if i == 5 else "print(1)", inputs=files)
+                self.assertEqual(result["exitCode"], 1 if i == 5 else 0)
+                self.assertEqual(os.listdir(base), [])
+
+    def test_full_storage(self):
+        with tempfile.TemporaryDirectory() as base:
+            runner = SandboxRunner(base_dir=base, require_setpriv=False)
+            with patch("sandbox_runner.shutil.disk_usage", return_value=Mock(free=10)):
+                with self.assertRaises(SandboxStorageFullError):
+                    runner.execute("print(1)")
+            with patch("pathlib.Path.write_bytes", side_effect=OSError(28, "full")):
+                with self.assertRaises(SandboxStorageFullError):
+                    runner.execute("print(1)", inputs=[SandboxInputFile(name="a", data=b"x")])
             self.assertEqual(os.listdir(base), [])
 
     def test_does_not_leak_host_environment_secrets(self):

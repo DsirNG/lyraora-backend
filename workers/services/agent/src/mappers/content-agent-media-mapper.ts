@@ -135,6 +135,17 @@ export class ContentAgentMediaMapper implements AgentMediaAssetPort, AgentImageM
   }
 
   async findOwned(userId: number, id: number): Promise<AgentImageAsset | null> {
+    const found = await this.lookupOwned(userId,id);
+    return found?.asset ?? null;
+  }
+
+  async transferSource(userId:number,id:number,signal?:AbortSignal) {
+    const found = await this.lookupOwned(userId,id,signal);
+    if (!found?.storedName || !found.storedName.startsWith(`${userId}/`)) return null;
+    return {mediaKey:found.storedName, size:found.asset.size, contentType:found.asset.contentType};
+  }
+
+  private async lookupOwned(userId:number,id:number,signal?:AbortSignal) {
     if (!this.env.CONTENT_AUTOMATION_SERVICE_TOKEN) throw new Error("Content media contract is not configured");
     let response: Response;
     try {
@@ -144,7 +155,7 @@ export class ContentAgentMediaMapper implements AgentMediaAssetPort, AgentImageM
         headers: { "content-type": "application/json", "x-dinqor-service-token": this.env.CONTENT_AUTOMATION_SERVICE_TOKEN },
         body: JSON.stringify({ userId, id }),
         redirect: "manual",
-        signal: AbortSignal.timeout(10_000),
+        signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
       });
     } catch { throw new Error("Content media lookup failed"); }
     if (!response.ok) throw new Error("Content media lookup failed");
@@ -156,33 +167,56 @@ export class ContentAgentMediaMapper implements AgentMediaAssetPort, AgentImageM
       || typeof result.url !== "string" || typeof result.contentType !== "string") {
       throw new Error("Content media lookup returned invalid data");
     }
-    return {
+    return {storedName:typeof result.storedName === "string" ? result.storedName : null, asset:{
       id, url: result.url, contentType: result.contentType,
       ...(typeof result.publicUrl === "string" && result.publicUrl ? { publicUrl: result.publicUrl } : {}),
       width: typeof result.width === "number" ? result.width : null,
       height: typeof result.height === "number" ? result.height : null,
       originalName: typeof result.originalName === "string" ? result.originalName : "",
       size: typeof result.size === "number" ? result.size : undefined,
-    };
+    }};
   }
 
-  async readOwned(userId: number, id: number): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+  async readOwned(userId: number, id: number, signal?: AbortSignal): Promise<{ bytes: Uint8Array; contentType: string } | null> {
     if (!this.env.CONTENT_AUTOMATION_SERVICE_TOKEN) throw new Error("Content media contract is not configured");
-    let response: Response;
-    try {
-      response = await fetchWithServiceBinding(this.env.CONTENT_AUTOMATION_SERVICE, internalEndpoint(this.env.CONTENT_AUTOMATION_SERVICE_URL,
-        "/internal/content/media/read-owned"), {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-dinqor-service-token": this.env.CONTENT_AUTOMATION_SERVICE_TOKEN },
-        body: JSON.stringify({ userId, id }),
-        redirect: "manual",
-        signal: AbortSignal.timeout(30_000),
-      });
-    } catch { throw new Error("Content media read failed"); }
-    if (response.status === 404) { await response.body?.cancel().catch(() => {}); return null; }
-    if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error("Content media read failed"); }
-    const contentType = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-    if (!contentType.startsWith("image/")) { await response.body?.cancel().catch(() => {}); throw new Error("Content media read returned a non-image"); }
-    return { bytes: new Uint8Array(await response.arrayBuffer()), contentType };
+    for (let attempt = 0; ; attempt++) {
+      signal?.throwIfAborted();
+      let response: Response;
+      try {
+        response = await fetchWithServiceBinding(this.env.CONTENT_AUTOMATION_SERVICE, internalEndpoint(this.env.CONTENT_AUTOMATION_SERVICE_URL,
+          "/internal/content/media/read-owned"), {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-dinqor-service-token": this.env.CONTENT_AUTOMATION_SERVICE_TOKEN },
+          body: JSON.stringify({ userId, id }),
+          redirect: "manual",
+          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
+        });
+      } catch {
+        signal?.throwIfAborted();
+        console.warn("agent.media.read.failed", {id, attempt, stage:"request"});
+        if (!attempt) continue;
+        throw new Error("Content media read failed");
+      }
+      if (!response.ok) console.warn("agent.media.read.failed", {id, attempt, stage:"headers", status:response.status});
+      if (!attempt && [408, 500, 502, 503, 504].includes(response.status)) {
+        await response.body?.cancel().catch(() => {});
+        continue;
+      }
+      if (response.status === 404) { await response.body?.cancel().catch(() => {}); return null; }
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error("Content media read failed"); }
+      const contentType = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+      if (!contentType.startsWith("image/")) { await response.body?.cancel().catch(() => {}); throw new Error("Content media read returned a non-image"); }
+      try {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        signal?.throwIfAborted();
+        const size = response.headers.get("content-length");
+        if (!bytes.length || (size && !response.headers.has("content-encoding") && Number(size) !== bytes.length)) throw new Error("Incomplete image");
+        return { bytes, contentType };
+      } catch {
+        signal?.throwIfAborted();
+        console.warn("agent.media.read.failed", {id, attempt, stage:"body", status:response.status});
+        if (attempt) throw new Error("Content media stream failed");
+      }
+    }
   }
 }

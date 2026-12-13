@@ -1,3 +1,4 @@
+import { PriceSync } from "./services/price-sync.js";
 import { handleCloudCredentialImport } from "./controllers/cloud-credential-controller.js";
 import { HttpPhoneCredentialMapper } from "./mappers/http-phone-credential-mapper.js";
 import { CloudCredentialService } from "./services/cloud-credential-service.js";
@@ -626,7 +627,9 @@ export default {
       configuredPositiveInteger(env.RECITATION_STALE_CLAIM_SECONDS, 120),
     );
     const now = Date.now();
+    const schedule = new Date((_controller as {scheduledTime?:number})?.scheduledTime ?? now);
     const work = Promise.all([
+      schedule.getUTCHours()===19 && schedule.getUTCMinutes()===0 ? new PriceSync(env.DB).run().catch(()=>console.warn("pricing.sync.failed")) : Promise.resolve(),
       env.SERVICE_REGISTRY_ALLOWED_HOSTS?.trim()
         ? new ServiceRegistryService(new D1ServiceRegistryMapper(env.DB), new HttpServiceHealthMapper(env.SERVICE_REGISTRY_ALLOWED_HOSTS, undefined, env.CLUSTER_INTERNAL_SECRET), env.SERVICE_REGISTRY_ALLOWED_HOSTS).run()
         : Promise.resolve(),

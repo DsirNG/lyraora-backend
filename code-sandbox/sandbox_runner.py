@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import errno
+import logging
 import mimetypes
 import os
 import pathlib
@@ -17,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 MAX_CODE_CHARS = 100_000
-MAX_INPUT_FILES = 5
+MAX_INPUT_FILES = 10
 MAX_INPUT_FILE_BYTES = 20 * 1024 * 1024
 MAX_TOTAL_INPUT_BYTES = 25 * 1024 * 1024
 MAX_OUTPUT_FILES = 8
@@ -111,6 +113,10 @@ runpy.run_path(script_path, run_name="__main__")
 
 class SandboxValidationError(Exception):
     """Client payload violated sandbox input bounds."""
+
+
+class SandboxStorageFullError(Exception):
+    pass
 
 
 class SandboxUnavailableError(Exception):
@@ -297,6 +303,20 @@ class SandboxRunner:
     def _cleanup_run_dir(self, slot_id: int, run_dir: pathlib.Path) -> None:
         if not run_dir.exists():
             return
+        # Only the controller can change these fixed children of the 0755 run root.
+        # Keep them read-only until the script has exited, then allow owner deletion.
+        if os.name == "posix":
+            for name in ("input", "runner"):
+                try:
+                    fd = os.open(run_dir / name, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+                    try:
+                        os.fchmod(fd, 0o700)
+                    finally:
+                        os.close(fd)
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    logging.warning("sandbox.cleanup_mode slot=%s errno=%s", slot_id, exc.errno)
         if os.name == "posix" and self.setpriv_bin:
             try:
                 cmd = self._build_command(
@@ -304,9 +324,16 @@ class SandboxRunner:
                     ["-c", "import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)", str(run_dir)],
                 )
                 subprocess.run(cmd, capture_output=True, timeout=5, check=False)
-            except Exception:
-                pass
-        shutil.rmtree(run_dir, ignore_errors=True)
+            except Exception as exc:
+                logging.warning("sandbox.cleanup_helper slot=%s error=%s", slot_id, type(exc).__name__)
+        try:
+            shutil.rmtree(run_dir)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logging.error("sandbox.cleanup_failed slot=%s errno=%s", slot_id, exc.errno)
+        if run_dir.exists():
+            logging.error("sandbox.cleanup_residue slot=%s", slot_id)
 
     def execute(
         self,
@@ -331,6 +358,9 @@ class SandboxRunner:
             if total_in > MAX_TOTAL_INPUT_BYTES:
                 raise SandboxValidationError("Total input files exceed 25MB limit")
 
+        if shutil.disk_usage(self.root).free < total_in + MAX_TOTAL_OUTPUT_BYTES + 1024 * 1024:
+            logging.warning("sandbox.insufficient_space slot=%s input_bytes=%s", slot_id, total_in)
+            raise SandboxStorageFullError()
         token = secrets.token_hex(16)
         run_dir = self.root / f"run-{slot_id}-{token}"
         input_dir = run_dir / "input"
@@ -475,6 +505,11 @@ class SandboxRunner:
                 "inspectImages": inspect_images,
                 "outputFiles": output_files,
             }
+        except OSError as exc:
+            if exc.errno != errno.ENOSPC:
+                raise
+            logging.error("sandbox.storage_full slot=%s", slot_id)
+            raise SandboxStorageFullError() from exc
         finally:
             self._cleanup_run_dir(slot_id, run_dir)
 

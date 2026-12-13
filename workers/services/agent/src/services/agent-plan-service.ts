@@ -36,9 +36,9 @@ function parsePlan(value: unknown): AgentPlanItem[] {
 export class AgentPlanService {
   constructor(private readonly repository: AgentPlanRepository) {}
 
-  async replace(userId: number, conversationId: number, runVersion: number, value: unknown) {
+  async replace(userId: number, conversationId: number, runVersion: number, value: unknown, leaseOwner?: string) {
     const items = parsePlan(value);
-    const eventId = await this.repository.replace(userId, conversationId, runVersion, items);
+    const eventId = await this.repository.replace(userId, conversationId, runVersion, items, leaseOwner);
     if (eventId === null) throw new AgentPlanError(409, "当前会话已变化，无法更新计划");
     const unfinished = items.filter((item) => item.status === "PENDING" || item.status === "IN_PROGRESS");
     return {
@@ -49,7 +49,7 @@ export class AgentPlanService {
         unfinished: unfinished.length,
         items,
         hint: unfinished.length === 0
-          ? "计划中所有步骤都已收口，可以给出最终回复。"
+          ? "计划状态已收口。按实际回执核对用户交付目标，不能仅凭计划宣称完成。"
           : "计划已保存。现在继续执行下一个未完成步骤。",
       },
     };

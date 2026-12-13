@@ -1,3 +1,4 @@
+import { PriceSync } from "./services/price-sync.js";
 import { BILLING_DEFAULTS } from "@dinqor/worker-runtime/settings";
 import { apiError, jsonResponse, type ServiceEnvironment } from "@dinqor/worker-runtime";
 import type { BillingLedgerInput, BillingModelPrice, BillingTokenPrice } from "./interfaces/billing-repository.js";
@@ -573,7 +574,20 @@ export async function handleBillingRequest(
   if (url.pathname === "/api/admin/billing/model-prices"
     || url.pathname.startsWith("/api/admin/billing/model-prices/")) {
     const user = await resolveUser(request);
-    return user instanceof Response ? user : adminModelPrices(request, billing, user);
+    if (user instanceof Response) return user;
+    if(user.role !== "ADMIN") return apiError(403,"无权访问");
+    if(env.DB && url.searchParams.get("official")==="1") {
+      const sync=new PriceSync(env.DB);
+      if(request.method==="GET" && url.pathname==="/api/admin/billing/model-prices") return success(await sync.state());
+      if(request.method==="PUT" && url.pathname==="/api/admin/billing/model-prices/_official") {
+        const body=await readJson(request);
+        if(body instanceof Response)return body;
+        if(!await sync.change(body))return apiError(409,"价格不可用或已变化，请刷新核对");
+        return success(await sync.state());
+      }
+      return apiError(400,"同步请求无效");
+    }
+    return adminModelPrices(request,billing,user);
   }
   return null;
 }

@@ -10,6 +10,7 @@ export interface AgentToolContext {
   invocationId: string;
   idempotencyKey: string;
   signal: AbortSignal;
+  reportProgress?: () => void;
 }
 
 export interface AgentToolResult {
@@ -25,6 +26,7 @@ export interface AgentToolResult {
 export interface AgentToolRuntimeMetadata {
   readOnly?: boolean;
   timeoutMs?: number;
+  idleTimeoutMs?: number;
   approvalPolicy?: "none" | "session" | "always" | "conditional";
   requiresApproval?: (args: Record<string, unknown>, context: AgentToolContext) => Promise<boolean> | boolean;
 }
@@ -166,18 +168,36 @@ async function executeWithTimeout(
   } else {
     context.signal.addEventListener("abort", onParentAbort, { once: true });
   }
+  // A progress deadline can move; the wall-clock deadline never does.
+  const idle = tool.definition().idleTimeoutMs;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let active = true;
+  let reportProgress: (() => void) | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
+    if (idle && idle > 0 && Number.isFinite(idle)) {
+      reportProgress = () => {
+        if (!active || timeoutController.signal.aborted) return;
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          reject(new AgentToolExecutionError("TOOL_IDLE_TIMEOUT", `工具 ${tool.definition().name} 长时间没有新进展`, true));
+          timeoutController.abort("tool_idle_timeout");
+        }, idle);
+      };
+      reportProgress();
+    }
     timer = setTimeout(() => {
-      timeoutController.abort("tool_timeout");
       reject(new AgentToolExecutionError("TOOL_TIMEOUT", `工具 ${tool.definition().name} 执行超时`, true));
+      timeoutController.abort("tool_timeout");
     }, timeoutMs);
   });
   try {
     return await Promise.race([
-      tool.execute({ ...context, signal: timeoutController.signal }, args),
+      tool.execute({ ...context, reportProgress, signal: timeoutController.signal }, args),
       timeoutPromise,
     ]);
   } finally {
+    active = false;
+    clearTimeout(idleTimer);
     if (timer) clearTimeout(timer);
     context.signal.removeEventListener("abort", onParentAbort);
   }

@@ -187,7 +187,8 @@ export async function handleBlogMediaRequest(
     try { objectKey = decodeURIComponent(url.pathname.slice(PUBLIC_MEDIA_PATH.length)); }
     catch { return apiError(404, "图片不存在"); }
     try {
-      const directUrl = await service.publicImageRedirect(objectKey);
+      const download = url.searchParams.get("download") === "1";
+      const directUrl = download ? null : await service.publicImageRedirect(objectKey);
       if (directUrl) return new Response(null, { status: 302, headers: {
         location: directUrl,
         "cache-control": "no-store",
@@ -199,6 +200,7 @@ export async function handleBlogMediaRequest(
       return new Response(image.body, { headers: {
         "content-type": image.contentType,
         "content-length": String(image.size),
+        ...(download ? { "content-disposition": "attachment" } : {}),
         "cache-control": "public, max-age=3600, s-maxage=86400",
         "x-content-type-options": "nosniff",
         "access-control-allow-origin": "*",

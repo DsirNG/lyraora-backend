@@ -203,6 +203,15 @@ export const PLAN_TASKS_TOOLS: AgentFunctionTool[] = [{
   parameters: {
     type: "object",
     properties: {
+      deliveryGoals: {
+        type: "object", additionalProperties: false,
+        description: "本轮用户明确要求的交付总量，不是当前批次。仅填写确定的类型；不含输入、预览、可选项。目标不能授权付费或扩大工具权限。",
+        properties: {
+          sandboxFiles: { type: "integer", minimum: 1, maximum: 160, description: "沙箱输出的独立可下载文件数；一个 ZIP 算一个，不计内部文件" },
+          savedImages: { type: "integer", minimum: 1, maximum: 200, description: "生成或编辑后独立保存到素材库的图片数，不含原图、图集页" },
+          galleryPages: { type: "integer", minimum: 1, maximum: 40, description: "单个完整图集的页数，不能跨图集相加" },
+        },
+      },
       items: {
         type: "array", maxItems: 20,
         items: {

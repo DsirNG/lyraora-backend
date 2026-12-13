@@ -313,6 +313,11 @@ export const ROUTES =
     "service": "bloghtml-preview"
   },
   {
+    "method": "GET",
+    "path": "/api/agent/conversations/{id}/galleries/{galleryId}/{position}",
+    "service": "agent"
+  },
+  {
     "method": "POST",
     "path": "/api/publishing/{platform:csdn|juejin}/authorization/cancel",
     "service": "platform-integration"

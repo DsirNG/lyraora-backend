@@ -68,6 +68,18 @@ export const businessNotices: Record<string, string> = Object.fromEntries(`
 存储文件标识无效|Invalid storage file identity
 存储服务返回无效结果|Invalid storage service result
 下载地址无效|Invalid download URL
+请使用有效的图片素材 ID|Provide a valid image asset ID.
+附件与素材合计最多 10 个，请分批处理|Process attachments and images in batches of up to 10.
+图片素材服务未配置|The image service is not configured.
+处理结果上传失败，请核对附件记录后再重试|Output upload failed. Check the attachments before retrying.
+读取原图失败，请稍后重试|Could not load the original image. Try again later.
+找不到当前用户的图片素材|Image unavailable for the current account.
+图片格式不支持或内容为空|Unsupported or empty image.
+单文件最多 20 MiB，合计最多 25 MiB，请分批处理|Split the inputs into batches of 25 MiB or less, with at most 20 MiB per file.
+沙箱请求超过75秒，尚未上传文件。请拆成更小批次，每批处理1至3张，不要重复打包原图、ZIP和整套网页。|The sandbox request exceeded 75 seconds before upload. Use batches of 1–3 images and avoid duplicate outputs.
+请仅提供 assetIds 或 items|Use either assetIds or items, not both.
+请提供1至40幅图的完整页码和真实素材编号|Provide positions and valid image IDs for 1–40 images.
+图片页码重复、越界或来源不唯一|Check for duplicate or invalid page numbers and use one source per page.
 附件读取失败|Failed to read attachment
 附件大小超限|Attachment size limit exceeded
 存储服务尚未配置|Storage service is not configured
@@ -376,6 +388,12 @@ MCP 服务器重定向已拒绝|The MCP server redirect was rejected
 图片已经保存到素材库，但积分扣费记录失败|The image was saved, but its points charge could not be recorded
 图片素材 ID 无效|Invalid image asset ID
 找不到属于当前用户的图片素材|No image asset belonging to you was found
+编辑请求无效|Invalid edit request
+沙箱输出过大，请分批导出，每个文件不超过20 MiB。|Export in batches of files up to 20 MiB each.
+沙箱传输长时间无进度或达到总时限，尚未上传文件。请拆成每批1至3张处理。|Sandbox transfer stalled or exceeded its time limit. No files uploaded. Try batches of 1–3 images.
+会话已更新，请刷新后重新编辑|This conversation has changed. Refresh before editing again.
+价格不可用或已变化，请刷新核对|Rates unavailable or changed. Refresh before confirming.
+同步请求无效|Invalid synchronization request
 图片编辑参数无效|Invalid image edit parameters
 图片编辑工具缺少有效参数 prompt|The image edit tool requires a valid prompt
 读取待修改的图片失败|The source image could not be read
@@ -945,6 +963,8 @@ AI 回复提示词长度不能超过 1000 个字符|The AI reply prompt must not
 该供应商未开启余额查询|Balance query is not enabled for this provider
 代码沙箱服务尚未配置|The Python code sandbox service is not configured
 代码沙箱暂不可用，请稍后重试|The Python code sandbox is temporarily unavailable. Please try again later
+文件已上传，但交付记录未确认，请先核对附件|Files were uploaded but delivery is unconfirmed. Check the attachments first.
+代码沙箱临时空间不足，本次执行已停止|The sandbox is out of temporary space. Execution stopped.
 代码沙箱服务繁忙，请稍后重试|The Python code sandbox is busy. Please try again later
 代码沙箱返回结果无效|The Python code sandbox returned an invalid result
 代码沙箱输入或输出超出限制|The Python code sandbox input or output exceeded size limits

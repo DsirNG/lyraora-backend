@@ -119,3 +119,17 @@ python -m unittest -v test_storage
 Core 未设置存储服务地址时继续使用旧号码认证配置；设置地址后，每次短信请求读取固定用途绑定，无绑定时沿用旧配置。存储服务故障或契约无效会返回 503，不静默切换密钥，因此必须先升级存储服务。回滚前先解除对新代码的依赖并保留原数据库备份；不要把 v4 数据库直接交给旧服务。
 
 `GET /v1/service-credentials/phone-login` 仅允许服务令牌，返回固定用途密钥；POST 仅允许管理员令牌和可信管理员身份，用于 Core 服务端迁移。Agent 浏览器代理不开放此路径，也不存在任意 ID 的解密接口。所有响应均禁止缓存；审计仅记录动作和 ID。
+
+### 沙箱直传构建与验收
+
+默认 `standalone` 构建不依赖相邻仓库目录，保持直传关闭。启用前，在 `storage-service/` 中使用指定的 BuildKit 上下文构建独立候选镜像：
+
+```sh
+docker build --build-context sandbox_source=../code-sandbox --target transfer -t dinqor-storage:transfer-candidate .
+```
+
+只从该上下文复制 `sandbox_transfer.py`；不要把仓库根目录、生产数据卷或 `.env` 作为构建输入。构建时导入 `sandbox_exchange`，缺少模块会使构建失败。Linux 源码测试可执行 `python -m unittest test_sandbox_exchange test_sandbox_zip`，使用临时数据库和模拟 OSS。
+
+存储服务和沙箱的 `SANDBOX_TRANSFER_ENABLED=1`、Agent 的 `SANDBOX_TRANSFER_ENABLED=true` 是独立开关。只有两个服务都通过双向隔离检查后才能启用 Agent。交换目录 `/exchange/in` 仅存储服务可写，`/exchange/out` 仅沙箱主管进程可写，另一端均只读；专用共享组，目录模式 `2750`、文件 `0640`，执行用户不得保留补充组。双方不能共享存储数据库、凭据或沙箱私有成品缓存。先确认已有 `agent.attachment` 规则允许 ZIP，不要用初始化默认规则覆盖线上配置。
+
+回退时先关 Agent 直传，让在途任务完成，确认没有待恢复的交付，再切换后端。上传状态不明确时只核对原回执，不重新执行脚本或重新提交上传。隔离测试不等同于生产 OSS 写入及附件下载验收。

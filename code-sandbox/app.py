@@ -11,15 +11,18 @@ import shutil
 import time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from result_spool import ResultSpool
 
 from sandbox_runner import (
     DEFAULT_TIMEOUT_SEC,
     MAX_CODE_CHARS,
     MAX_INPUT_FILE_BYTES,
     MAX_INPUT_FILES,
+    MAX_TOTAL_INPUT_BYTES,
     SandboxInputFile,
     SandboxRunner,
+    SandboxStorageFullError,
     SandboxUnavailableError,
     SandboxValidationError,
 )
@@ -30,6 +33,44 @@ MAX_REQUEST_BYTES = 36 * 1024 * 1024
 # diagnostics or accidental env reads never observe the credential in memory maps.
 _BOOT_TOKEN = os.environ.pop("CODE_SANDBOX_TOKEN", "")
 _MAX_CONCURRENCY = max(1, min(4, int(os.environ.get("SANDBOX_MAX_CONCURRENCY", "2") or "2")))
+
+_SPOOL_DIR = os.environ.pop("SANDBOX_RESULT_DIR", "")
+spool = ResultSpool(_SPOOL_DIR) if _SPOOL_DIR else None
+
+
+_TRANSFER = os.environ.pop("SANDBOX_TRANSFER_ENABLED", "") == "1"
+if _TRANSFER:
+    import sandbox_transfer as exchange
+
+
+def _export(result, owner, key):
+    # Spool still holds the original result, so recovery never requires rerunning code.
+    if owner and result.get("exitCode") == 0 and not result.get("timedOut"):
+        for index, file in enumerate(result.get("outputFiles", [])):
+            if not file["name"].lower().endswith(".zip"):
+                continue
+            try:
+                receipt = exchange.publish("/exchange/out", ("output", owner, key, index),
+                                           base64.b64decode(file["contentBase64"], validate=True))
+            except (OSError, ValueError, BufferError):
+                print("sandbox.transfer.inline_fallback", flush=True)
+                continue
+            file["transfer"] = receipt
+            del file["contentBase64"]
+    return result
+
+
+async def _clean_spool():
+    while spool or _TRANSFER:
+        try:
+            if _TRANSFER:
+                await asyncio.to_thread(exchange.sweep, "/exchange/out")
+            if spool:
+                await asyncio.to_thread(spool.sweep)
+        except OSError:
+            print("sandbox.spool.cleanup_failed", flush=True)
+        await asyncio.sleep(60)
+
 
 runner: SandboxRunner | None = None
 _slot_queue: asyncio.Queue[int] | None = None
@@ -63,7 +104,12 @@ async def lifespan(_app: FastAPI):
     if runner is None:
         runner = SandboxRunner()
     _ensure_slots()
-    yield
+    cleaner = asyncio.create_task(_clean_spool())
+    try:
+        yield
+    finally:
+        cleaner.cancel()
+        await asyncio.gather(cleaner, return_exceptions=True)
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -171,6 +217,30 @@ async def execute(request: Request):
     if declared and (not declared.isdigit() or int(declared) > MAX_REQUEST_BYTES):
         raise HTTPException(413, "Payload too large")
 
+    key = request.headers.get("x-sandbox-result-key", "")
+    owner = None
+    if "x-sandbox-transfer-owner" in request.headers:
+        value = request.headers["x-sandbox-transfer-owner"]
+        if not _TRANSFER or not spool:
+            raise HTTPException(503, "Transfer unavailable")
+        if not exchange.HEX.fullmatch(key) or not value.isascii() or not value.isdigit() or not 1 <= len(value) <= 16 or int(value) < 1:
+            raise HTTPException(400, "Invalid transfer scope")
+        owner = int(value)
+    if request.headers.get("x-sandbox-result-mode") == "read":
+        # Reads are separately authorized, never evaluate code, and return no-store data.
+        if not spool or declared not in (None, "0", "2"):
+            raise HTTPException(404, "Result unavailable")
+        try:
+            cached = await asyncio.to_thread(spool.read, key)
+        except OSError:
+            cached = None
+        if not cached:
+            raise HTTPException(404, "Result unavailable")
+        if owner:
+            return JSONResponse(await asyncio.to_thread(lambda: _export(json.loads(cached), owner, key)),
+                headers={"Cache-Control":"private, no-store", "X-Sandbox-Result-Key":key})
+        return Response(cached, media_type="application/json", headers={"Cache-Control":"private, no-store",
+            "X-Content-Type-Options":"nosniff", "X-Sandbox-Result-Key":key})
     slots = _ensure_slots()
     try:
         slot_id = slots.get_nowait()
@@ -207,18 +277,34 @@ async def execute(request: Request):
             raise HTTPException(400, "Invalid inputs list")
 
         parsed_inputs: list[SandboxInputFile] = []
-        for entry in raw_inputs:
+        remaining = MAX_TOTAL_INPUT_BYTES
+        for index, entry in enumerate(raw_inputs):
             if not isinstance(entry, dict):
                 raise HTTPException(400, "Invalid input entry")
             name = entry.get("name")
             b64 = entry.get("contentBase64")
-            if not isinstance(name, str) or not name.strip() or not isinstance(b64, str):
-                raise HTTPException(400, "Invalid input file fields")
-            try:
-                raw_bytes = base64.b64decode(b64, validate=True)
-            except binascii.Error:
-                raise HTTPException(400, "Invalid base64 input file") from None
-            if len(raw_bytes) > MAX_INPUT_FILE_BYTES:
+            if not isinstance(name, str) or not name.strip():
+                raise HTTPException(400, "Invalid input name")
+            if "transfer" in entry:
+                receipt = entry["transfer"]
+                if not owner or "contentBase64" in entry or not isinstance(receipt, dict):
+                    raise HTTPException(400, "Invalid transfer input")
+                if type(receipt.get("size")) is not int or receipt["size"] > remaining:
+                    raise HTTPException(413, "Input transfer too large")
+                try:
+                    raw_bytes = await asyncio.to_thread(exchange.receive, "/exchange/in",
+                        ("input", owner, key, index), receipt)
+                except (OSError, ValueError, KeyError, TypeError):
+                    raise HTTPException(409, "Input transfer unavailable") from None
+            else:
+                if not isinstance(b64, str):
+                    raise HTTPException(400, "Invalid input file fields")
+                try:
+                    raw_bytes = base64.b64decode(b64, validate=True)
+                except (ValueError, binascii.Error):
+                    raise HTTPException(400, "Invalid base64 input file") from None
+            remaining -= len(raw_bytes)
+            if len(raw_bytes) > MAX_INPUT_FILE_BYTES or remaining < 0:
                 raise HTTPException(413, "Input file too large")
             parsed_inputs.append(SandboxInputFile(name=name, data=raw_bytes))
 
@@ -226,9 +312,18 @@ async def execute(request: Request):
         if runner is None:
             runner = SandboxRunner()
 
-        task = asyncio.create_task(
-            asyncio.to_thread(runner.execute, code, parsed_inputs, float(raw_timeout), slot_id)
-        )
+        del body, payload, raw_inputs
+        def run_and_spool():
+            outcome = runner.execute(code, parsed_inputs, float(raw_timeout), slot_id)
+            if key and spool:
+                try:
+                    if not spool.store(key, outcome) and outcome.get("outputFiles"):
+                        print("sandbox.spool.skipped", flush=True)
+                except OSError:
+                    print("sandbox.spool.write_failed", flush=True)
+            return _export(outcome, owner, key)
+
+        task = asyncio.create_task(asyncio.to_thread(run_and_spool))
         try:
             result = await asyncio.shield(task)
         except asyncio.CancelledError:
@@ -241,6 +336,8 @@ async def execute(request: Request):
         )
     except SandboxValidationError as exc:
         raise HTTPException(422, str(exc)) from None
+    except SandboxStorageFullError:
+        raise HTTPException(507, "Sandbox temporary storage full") from None
     except SandboxUnavailableError:
         raise HTTPException(503, "Sandbox isolation unavailable") from None
     finally:

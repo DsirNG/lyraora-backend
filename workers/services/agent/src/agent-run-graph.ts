@@ -1,3 +1,5 @@
+import { executionPolicy } from "./services/agent-execution-policy.js";
+import { GalleryStore } from "./services/agent-gallery.js";
 import { AgentAttachmentService } from "./services/agent-attachment-service.js";
 import { AgentCodeSandboxService } from "./services/agent-code-sandbox-service.js";
 import { AgentContentToolsService } from "./services/agent-content-tools-service.js";
@@ -60,6 +62,7 @@ import { createAgentRunDispatcher } from "./agent-run-dispatcher.js";
 export function createAgentRunGraph(env: AgentEnvironment) {
   const webSettings = new AgentWebSettingsService(
     new D1AgentWebSettingsMapper(env.DB), env, key => new TavilyWebResearchMapper(key));
+  const galleryStore = new GalleryStore(env.DB);
   const contentMedia = new ContentAgentMediaMapper(env);
   const billing = new CoreAgentBillingMapper(env);
   const documentConverter = new HttpDocumentConverterMapper(env.DOCUMENT_CONVERTER_URL, env.DOCUMENT_CONVERTER_TOKEN);
@@ -104,7 +107,8 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     new OpenAiAgentAudioMapper(),
     env.DOCUMENT_CONVERTER_URL && env.DOCUMENT_CONVERTER_TOKEN ? documentConverter : undefined,
   );
-  const codeSandboxService = new AgentCodeSandboxService(attachmentService, codeSandboxMapper);
+  const codeSandboxService = new AgentCodeSandboxService(attachmentService, codeSandboxMapper, contentMedia,
+    env.SANDBOX_TRANSFER_ENABLED === "true" && env.STORAGE_SERVICE_ENABLED === "true" && !!env.STORAGE_SERVICE_URL);
   const runService = new AgentRunService(
     turnRepository,
     modelGateway,
@@ -128,11 +132,11 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     audioService,
     codeSandboxService,
     pluginService,
-    pluginOAuth,
+    pluginOAuth, galleryStore, executionPolicy(env),
   );
   approvalService.setContinuationRunner((input) => runService.continueAfterApproval(input));
   return {
-    webSettings, presentations, documentConverter, codeSandboxMapper, attachmentService,
+    galleryStore, contentMedia, webSettings, presentations, documentConverter, codeSandboxMapper, attachmentService,
     mcpService, approvalService, runService, pluginService, pluginOAuth, skillService, memoryService,
   };
 }

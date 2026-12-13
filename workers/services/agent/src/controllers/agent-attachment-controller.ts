@@ -84,6 +84,8 @@ export async function handleAgentAttachmentRequest(
     const form = await new Response(multipartBuffer, { headers: { "content-type": contentType } }).formData();
     const file = form.get("file");
     if (!(file instanceof File)) return apiError(400, "附件不能为空");
+    // ZIP is an output format, not a new public upload capability. Mirror storage name normalization.
+    if (/\.zip$/i.test(file.name.trim().slice(0,255))) return apiError(415, "暂不支持该附件格式");
     const uploaded = await service.upload(userId, {
       name: file.name,
       type: file.type,

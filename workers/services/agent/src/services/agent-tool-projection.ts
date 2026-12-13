@@ -27,7 +27,7 @@ export function projectToolEvent(type: string, payload: unknown): unknown {
   } };
 }
 
-const fields = ["invocationId", "tool", "id", "postId", "externalId", "assetId", "taskId", "planId", "seriesId",
+const fields = ["invocationId", "tool", "galleryId", "resolvedCount", "expectedCount", "partial", "id", "postId", "externalId", "assetId", "taskId", "planId", "seriesId",
   "approvalId", "approved", "requiresApproval", "pendingApproval", "attachmentId", "presentationId", "quizSessionId", "reminderId", "platform", "ok", "status", "deliveryStatus",
   "outcomeUnknown", "cancelled", "errorCode", "title", "error", "receiptNote", "url", "publicUrl"];
 

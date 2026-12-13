@@ -47,6 +47,8 @@ export interface AgentAttachmentRepository {
 }
 
 export interface AgentAttachmentStorage {
+  stageInput?(scope:import('./agent-code-sandbox.js').TransferScope, source:{fileId:string}|{mediaKey:string}, signal?:AbortSignal):Promise<{transfer:import('./agent-code-sandbox.js').TransferReceipt;contentType:string}|null>;
+  importZip?(scope:import('./agent-code-sandbox.js').TransferScope, name:string, transfer:import('./agent-code-sandbox.js').TransferReceipt, signal?:AbortSignal):Promise<{objectKey:string;name:string;contentType:string;size:number}>;
   /** Managed storage validates extensions against the configured purpose rule. */
   readonly usesConfiguredFileRules?: boolean;
   write(objectKey: string, bytes: Uint8Array, contentType: string, signal?: AbortSignal, name?: string): Promise<void | string>;

@@ -220,3 +220,18 @@ test("User miniapp chat preference is per-user, defaults to off, and is gated by
     db.close();
   }
 });
+
+test("admin execution settings enforce limits and persist per Agent runtime", async () => {
+  const db=testD1(new URL("../migrations/",import.meta.url));
+  try {
+    const env=createEnv(db);
+    const save=values=>agentWorker.fetch(adminRuntimePut({revision:0,values,reset:[]}),env);
+    assert.equal((await save({AGENT_EXEC_PAID_EDIT_LIMIT:"2"})).status,400);
+    const saved=await save({AGENT_EXEC_MAX_SEGMENTS:"3",AGENT_EXEC_AUTO_CONTINUE:"false",AGENT_EXEC_REVIEW_LIMIT:"0"});
+    assert.equal(saved.status,200);
+    const fields=(await saved.json()).data.fields;
+    assert.equal(fields.find(f=>f.key==="AGENT_EXEC_AUTO_CONTINUE").value,"false");
+    assert.equal(fields.find(f=>f.key==="AGENT_EXEC_MAX_SEGMENTS").value,"3");
+    assert.equal(fields.find(f=>f.key==="AGENT_EXEC_REVIEW_LIMIT").value,"0");
+  } finally {db.close();}
+});

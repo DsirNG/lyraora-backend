@@ -1,3 +1,4 @@
+import { verifyPythonDelivery } from "./agent-delivery-review.js";
 import { AgentCodeSandboxError } from "../mappers/http-code-sandbox-mapper.js";
 import type { AgentCodeSandboxService, SandboxExecutionOutcome } from "./agent-code-sandbox-service.js";
 import type { AgentToolDefinition } from "./agent-tool-registry.js";
@@ -8,7 +9,7 @@ export const CODE_SANDBOX_TOOLS: AgentToolDefinition[] = [
     name: "run_python",
     description:
       "在隔离无网的 Python 代码沙箱中运行脚本，用于精准编辑已有 PDF（含扫描图片 PDF 局部改字并完整保留原排版、红章与签名、PDF 合并/拆分/提取/批注）、精细修改 Word/Excel 表格、局部裁剪/合成图片、数据计算与 matplotlib 绘图。"
-      + "传入会话中真实存在的 attachmentIds（最多 5 个），原文件只读挂载于环境变量 SANDBOX_INPUT_DIR 目录；"
+      + "上传附件用 attachmentIds（最多 5 个），已生成或编辑的图片用 assetIds 直接读取原图，不要下载 URL 或要求重新上传。合计最多 10 个、25 MiB，超限分批。只读挂载到 SANDBOX_INPUT_DIR，交付超过 8 个文件请打包 ZIP；"
       + "需要你自己肉眼查看定位或自检效果的中间裁剪图/渲染预览图（.png/.jpg/.webp，最多 4 张）写入环境变量 SANDBOX_INSPECT_DIR 目录，系统会在下一步把这些图片注入你的视觉上下文，不会打扰用户；"
       + "需要正式交付给用户下载的成品文件（如 .pdf/.docx/.xlsx/.png/.csv 等）写入环境变量 SANDBOX_OUTPUT_DIR 目录，系统会自动上传并向用户发出文件下载交付卡。"
       + "沙箱预装了 pymupdf (import fitz)、Pillow (PIL)、python-docx、openpyxl、matplotlib、reportlab、numpy、scipy，环境变量 SANDBOX_FONT_SERIF（宋体/衬线中文字体）与 SANDBOX_FONT_SANS（黑体/无衬线中文字体）指向可用中文字体路径。",
@@ -21,6 +22,10 @@ export const CODE_SANDBOX_TOOLS: AgentToolDefinition[] = [
           maxLength: 60_000,
           description: "完整可独立运行的 Python 3 脚本（每次调用都是全新干净沙箱，不共享上一次调用的内存变量或临时文件）",
         },
+        assetIds: {
+          type: "array", maxItems: 10, items: { type: "integer", minimum: 1 },
+          description: "按画面顺序传入 image_generate 或 image_edit 结果的 assetId，去重后命名 asset_01_ID.扩展名、asset_02_ID.扩展名。",
+        },
         attachmentIds: {
           type: "array",
           maxItems: 5,
@@ -31,6 +36,14 @@ export const CODE_SANDBOX_TOOLS: AgentToolDefinition[] = [
           type: "string",
           maxLength: 120,
           description: "简短说明本次运行目的，例如“渲染并裁剪签订日期区域确认坐标”或“局部替换日期为09月30日并导出PDF”",
+        },
+        turnOutputCount: {
+          type: "integer", minimum: 1, maximum: 160,
+          description: "分批交付时，本轮用户要求的可下载文件总数，跨批次保持不变。只计算成品；压缩包算一个文件，预览不计。",
+        },
+        expectedOutputCount: {
+          type: "integer", minimum: 1, maximum: 8,
+          description: "本次正式交付的文件数，按用户要求预先确定。压缩包算一个文件，不按包内页数计；纯检查时省略。",
         },
         artifactTitle: {
           type: "string",
@@ -70,11 +83,23 @@ export function createCodeSandboxTools(
   runVersion: number,
   emit: SandboxEventSink,
   onOutcome: (outcome: SandboxExecutionOutcome) => Promise<void>,
+  claimUpload?: (invocationId:string)=>Promise<boolean>,
 ): Map<string, AgentTool> {
   return new Map(CODE_SANDBOX_TOOLS.map((definition) => [definition.name, {
-    definition: () => ({ ...definition, readOnly: false }),
+    definition: () => ({ ...definition, readOnly: false, idleTimeoutMs: 120_000, timeoutMs: 15 * 60_000 }),
     async execute(context: AgentToolContext, args: Record<string, unknown>) {
       const identity = { tool: definition.name, invocationId: context.invocationId };
+      const started = Date.now();
+      let since = started, previous = "validate";
+      const stage = async (name: string, metrics: Record<string, number | boolean> = {}) => {
+        if (name !== "aborted" && name !== "failed") context.reportProgress?.();
+        const now = Date.now();
+        const data = { ...identity, stage: name, previous, previousMs: now - since, elapsedMs: now - started, metrics };
+        previous = name;
+        since = now;
+        try { await emit("tool_stage", data); }
+        catch { console.warn("agent.stage_unavailable", { ...identity, stage: name }); }
+      };
       const startedAt = new Date().toISOString();
       await emit("tool_start", {
         ...identity,
@@ -85,6 +110,7 @@ export function createCodeSandboxTools(
           ...(Array.isArray(args.attachmentIds) ? { attachmentIds: args.attachmentIds.slice(0, 5) } : {}),
         },
       });
+      let savingDelivery = false;
       try {
         const outcome = await sandboxService.execute(
           userId,
@@ -93,10 +119,18 @@ export function createCodeSandboxTools(
           context.invocationId,
           args,
           context.signal,
+          stage,
+          claimUpload ? () => claimUpload(context.invocationId) : undefined,
         );
         context.signal.throwIfAborted();
+        const verification = verifyPythonDelivery(args, outcome);
         const durableResult = {
-          ok: outcome.ok,
+          ...verification,
+          ok: outcome.ok && !verification.partial,
+          ...(outcome.interruptedUpload ? {
+            errorCode: "OUTPUT_UPLOAD_FAILED", retryable:false, failedPosition:outcome.interruptedUpload.failedPosition,
+            error: "处理结果上传失败，请核对附件记录后再重试",
+          } : {}),
           exitCode: outcome.exitCode,
           timedOut: outcome.timedOut,
           durationMs: outcome.durationMs,
@@ -107,20 +141,29 @@ export function createCodeSandboxTools(
           inspectedImages: outcome.inspectedImages,
           deliveredFiles: outcome.deliveredFiles,
           ...(outcome.artifact ? { fileCount: outcome.artifact.files.length, artifact: outcome.artifact } : {}),
-          hint: outcome.hint,
+          hint: outcome.interruptedUpload ? "已保存部分附件。不要重新执行脚本或重复上传，先核对失败位置的回执。" : verification.partial ? "交付数量或附件回执不完整。保留已保存文件，仅补齐缺失项，不要宣称全部完成。"
+            : outcome.deliveredFiles.length || outcome.inspectedImages.length ? outcome.hint
+            : `${outcome.hint} 本次未交付文件。如需处理生成图片，用 assetIds 挂载素材，不要在沙箱联网下载；大批图片请分批处理。`,
         };
-        await emit("tool_result", { ...identity, result: durableResult });
+        savingDelivery = outcome.deliveredFiles.length > 0;
+        await stage("save_delivery");
         await onOutcome(outcome);
+        await stage("record_result");
+        await emit("tool_result", { ...identity, result: durableResult });
+        await stage("adapter_complete", { scriptOk: outcome.ok, files: outcome.deliveredFiles.length });
         return {
           ok: true,
           data: durableResult,
-          answer: outcome.artifact
+          answer: verification.partial ? "文件交付回执不完整。" : outcome.artifact
             ? `已通过 Python 沙箱完成处理并生成 ${outcome.artifact.files.length} 个文件。`
-            : "已完成 Python 沙箱执行。",
+            : "本次 Python 执行未交付文件。",
         };
       } catch (error) {
         const cancelled = context.signal.aborted;
-        const failure = error instanceof AgentCodeSandboxError
+        await stage(cancelled ? "aborted" : "failed");
+        const failure = savingDelivery
+          ? new AgentCodeSandboxError("DELIVERY_UNCONFIRMED", "文件已上传，但交付记录未确认，请先核对附件", 502, false)
+          : error instanceof AgentCodeSandboxError
           ? error
           : new AgentCodeSandboxError("SANDBOX_EXECUTION_FAILED", "代码沙箱暂不可用，请稍后重试", 502, true);
         await emit("tool_error", {
@@ -132,8 +175,11 @@ export function createCodeSandboxTools(
         const failedData = {
           ok: false,
           error: failure.message,
+          ...(savingDelivery || failure.code === "DELIVERY_UNCONFIRMED" ? { outcomeUnknown: true } : {}),
+          retryable: failure.retryable,
           errorCode: failure.code,
-          hint: "沙箱调用失败：请检查 attachmentIds 是否来自当前会话真实附件、代码长度是否超限，或换用其他方式处理。",
+          ...(["OUTPUT_FORMAT_REJECTED", "OUTPUT_UPLOAD_FAILED"].includes(failure.code) ? { deliveryRequired:true, deliveredFiles:[] } : {}),
+          hint: savingDelivery ? failure.message : failure.code === "ASSET_READ_FAILED" ? "Original image transfer failed before script execution. This does not prove missing assets. Do not request re-upload, ZIP, regeneration or changes to code. Preserve asset IDs and report the service failure if recovery is exhausted." : failure.code === "OUTPUT_FORMAT_REJECTED" ? "存储服务拒绝此格式，文件未交付。不要重复相同格式，改用用户允许的其他文件形式或明确说明限制。" : failure.code === "SANDBOX_STORAGE_FULL" ? "沙箱临时空间不足，不要重复调用 run_python，也不要要求用户重新上传。" : (failure.code === "SANDBOX_TRANSFER_TIMEOUT" || failure.code === "OUTPUT_UPLOAD_FAILED") ? failure.message : "沙箱调用失败：请检查 attachmentIds 是否来自当前会话真实附件、代码长度是否超限，或换用其他方式处理。",
         };
         await emit("tool_result", { ...identity, result: failedData });
         return {

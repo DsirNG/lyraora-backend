@@ -67,6 +67,24 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   if (storageAdminResponse) return storageAdminResponse;
   const approvalResponse = await handleAgentApprovalRequest(request, graph.approvalService, resolveUser, context);
   if (approvalResponse) return approvalResponse;
+  const galleryPage = new URL(request.url).pathname.match(/^\/api\/agent\/conversations\/(\d+)\/galleries\/([a-f0-9-]{36})\/(\d+)$/);
+  if (galleryPage && request.method === "GET") {
+    const owner = await resolveUser();
+    if (owner instanceof Response) return owner;
+    const conversationId = Number(galleryPage[1]), position = Number(galleryPage[3]);
+    const snapshot = await graph.galleryStore.get(owner,conversationId,galleryPage[2]);
+    const page = snapshot?.items[position-1];
+    if (!page) return new Response(null,{status:404});
+    try {
+      const original = page.assetId ? await graph.contentMedia.readOwned(owner,page.assetId)
+        : page.attachmentId ? await graph.attachmentService.readOwnedBytes(owner,page.attachmentId,request.signal) : null;
+      if (!original || !/^image\/(png|jpe?g|webp|gif|avif|bmp)$/i.test(original.contentType)) throw new Error("Unavailable");
+      return new Response(original.bytes as BodyInit,{headers:{"content-type":original.contentType,"cache-control":"private, no-store","x-content-type-options":"nosniff"}});
+    } catch {
+      console.warn("agent.gallery.page_failed",{conversationId,position,galleryId:galleryPage[2]});
+      return new Response(null,{status:404});
+    }
+  }
   const attachmentResponse = await handleAgentAttachmentRequest(request, graph.attachmentService, resolveUser);
   if (attachmentResponse) return attachmentResponse;
   const webSocketResponse = await handleAgentWebSocketRequest(request, graph.runService, resolveUser, context);

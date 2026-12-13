@@ -52,16 +52,17 @@ export class AgentAttachmentService {
     private readonly converter?: AgentDocumentConverter,
   ) {}
 
-  async upload(userId: number, file: { name: string; type: string; size: number; bytes: Uint8Array }, signal?: AbortSignal): Promise<AgentAttachmentReference> {
+  async upload(userId: number, file: { name: string; type: string; size: number; bytes: Uint8Array }, signal?: AbortSignal, origin?: "sandbox"): Promise<AgentAttachmentReference> {
     signal?.throwIfAborted();
     if (!Number.isSafeInteger(userId) || userId <= 0) throw new AgentAttachmentError("用户身份无效", 401);
     if (file.size <= 0 || file.bytes.byteLength !== file.size) throw new AgentAttachmentError("附件不能为空");
     if (file.size > MAX_BYTES) throw new AgentAttachmentError("单个附件不能超过20MB", 413);
     const name = file.name.trim().slice(0, MAX_NAME_LENGTH) || "attachment";
     const extension = name.toLowerCase().split(".").at(-1) ?? "";
+    const sandboxZip = origin === "sandbox" && extension === "zip" && file.type === "application/zip";
     // Managed storage owns the purpose whitelist; retain defaults for legacy OSS.
     if (!name.includes(".") || !/^[a-z0-9]{1,20}$/.test(extension)
-      || (!this.storage.usesConfiguredFileRules && !ALLOWED_EXTENSIONS.has(extension))) {
+      || (!this.storage.usesConfiguredFileRules && !sandboxZip && !ALLOWED_EXTENSIONS.has(extension))) {
       throw new AgentAttachmentError("暂不支持该附件格式");
     }
     const contentType = file.type.trim().slice(0, 120) || "application/octet-stream";
@@ -108,6 +109,41 @@ export class AgentAttachmentService {
   }
 
   /** Domestic storage owns generation and upload; Worker receives verified metadata only. */
+  async stageSandboxInput(scope:import('../interfaces/agent-code-sandbox.js').TransferScope,
+      input:{attachmentId:number}|{mediaKey:string;size?:number;contentType:string},signal?:AbortSignal) {
+    signal?.throwIfAborted();
+    if (!this.storage.stageInput) return null;
+    let source, expected, name = "";
+    if ("attachmentId" in input) {
+      const row = await this.repository.findOwned(scope.owner,input.attachmentId);
+      if (!row) throw new AgentAttachmentError("附件不存在或不属于当前用户",404);
+      const prefix = `storage:${scope.owner}:`;
+      if (!row.objectKey.startsWith(prefix)) return null;
+      source = {fileId:row.objectKey.slice(prefix.length)};
+      expected = row;
+      name = row.name;
+    } else {
+      source = {mediaKey:input.mediaKey};
+      expected = input;
+    }
+    signal?.throwIfAborted();
+    const staged = await this.storage.stageInput(scope,source,signal);
+    if (!staged) return null;
+    if (staged.contentType !== expected.contentType || (expected.size !== undefined && staged.transfer.size !== expected.size))
+      throw new AgentAttachmentError("附件内容不完整",502);
+    return {...staged,name};
+  }
+
+  async importSandboxZip(scope:import('../interfaces/agent-code-sandbox.js').TransferScope,name:string,
+      transfer:import('../interfaces/agent-code-sandbox.js').TransferReceipt,signal?:AbortSignal) {
+    signal?.throwIfAborted();
+    if (!this.storage.importZip || !/\.zip$/i.test(name)) throw new AgentAttachmentError("暂不支持该附件格式",415);
+    const file = await this.storage.importZip(scope,name,transfer,signal);
+    const row = await this.repository.create({userId:scope.owner,...file,mediaAssetId:null});
+    if (!row) throw new AgentAttachmentError("附件记录保存失败",503);
+    return this.reference(row,scope.owner);
+  }
+
   async generateManagedDocument(userId: number, name: string, format: "docx" | "pdf", content: string, signal?: AbortSignal): Promise<AgentAttachmentReference | null> {
     if (!this.storage.generateDocument) return null;
     if (!Number.isSafeInteger(userId) || userId < 1) throw new AgentAttachmentError("用户身份无效", 401);

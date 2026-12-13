@@ -55,24 +55,41 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     // Only rows created by this attempt may authorize subsequent statements. Concurrent
     // losers and retries of a committed clientTurnId cannot attach to the winner's turn.
     const claim = crypto.randomUUID();
+    const edit = options.editMessageId;
+    // Only the committed winner may truncate. Keep receipts, billing and stored media intact.
+    const committed = `EXISTS (SELECT 1 FROM agent_turn t JOIN agent_conversation c ON c.id = t.conversation_id
+      AND c.run_version = t.run_version WHERE t.claim_id = ? AND c.id = ?)`;
     const batch = await this.db.batch([
       this.db.prepare(`INSERT INTO agent_turn (conversation_id, run_version, claim_id, client_turn_id, dispatch_json)
         SELECT id, run_version + 1, ?, ?, ? FROM agent_conversation
         WHERE id = ? AND user_id = ? AND status NOT IN ('running', 'awaiting_approval')
           AND run_version = COALESCE(?, run_version)
+          ${edit === undefined ? "" : `AND EXISTS (SELECT 1 FROM agent_message m WHERE m.id = ?
+            AND m.conversation_id = agent_conversation.id AND m.role = 'user' AND m.kind = 'message'
+            AND m.run_version IS NOT NULL AND m.run_version <= agent_conversation.run_version)`}
         ON CONFLICT(conversation_id, client_turn_id) DO NOTHING`)
         .bind(claim, options.clientTurnId ?? null, options.dispatch ? JSON.stringify(options.dispatch) : null,
-          conversationId, userId, options.expectedVersion ?? null),
+          conversationId, userId, options.expectedVersion ?? null, ...(edit === undefined ? [] : [edit])),
       this.db.prepare(`INSERT INTO agent_message (conversation_id, run_version, role, kind, content, attachments_json)
         SELECT conversation_id, run_version, 'user', 'message', ?, ? FROM agent_turn WHERE claim_id = ?`)
         .bind(content, JSON.stringify(attachments), claim),
       this.db.prepare(`UPDATE agent_conversation SET status = 'running', error_message = NULL, cancel_requested = 0,
+          ${edit === undefined ? "" : "plan_json = NULL,"}
           run_version = run_version + 1, run_started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
           run_lease_at = NULL, run_lease_owner = NULL, run_lease_generation = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         WHERE id = ? AND user_id = ? AND EXISTS (
           SELECT 1 FROM agent_turn t JOIN agent_message m USING(conversation_id, run_version)
           WHERE t.claim_id = ? AND m.role = 'user' AND m.kind = 'message')
         RETURNING run_version AS runVersion`).bind(conversationId, userId, claim),
+      ...(edit === undefined ? [] : [
+        this.db.prepare(`DELETE FROM agent_event WHERE conversation_id = ? AND run_version >=
+          (SELECT run_version FROM agent_message WHERE conversation_id = ? AND id = ?) AND ${committed}`)
+          .bind(conversationId, conversationId, edit, claim, conversationId),
+        this.db.prepare(`DELETE FROM agent_message WHERE conversation_id = ? AND id >= ? AND id <
+          (SELECT m.id FROM agent_message m JOIN agent_turn t USING(conversation_id, run_version)
+            WHERE t.claim_id = ? AND m.role = 'user' AND m.kind = 'message') AND ${committed}`)
+          .bind(conversationId, edit, claim, claim, conversationId),
+      ]),
       // An ignored message write must not reserve the next version forever.
       this.db.prepare(`DELETE FROM agent_turn WHERE claim_id = ? AND run_version >
         (SELECT run_version FROM agent_conversation WHERE id = ?)`).bind(claim, conversationId),
@@ -188,6 +205,25 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     ];
   }
 
+  async previousImageReceipts(userId:number,conversationId:number,runVersion:number){
+    const rows=await this.db.prepare(`SELECT i.tool_name tool, substr(json_extract(i.arguments_json,'$.prompt'),1,100) prompt,
+      json_extract(i.result_json,'$.assetId') assetId FROM agent_tool_invocation i JOIN agent_conversation c ON c.id=i.conversation_id
+      WHERE c.user_id=? AND c.id=? AND i.run_version=? AND i.status='SUCCEEDED' AND i.tool_name IN ('image_edit','image_generate')
+      AND json_valid(i.arguments_json) AND json_valid(i.result_json) AND json_extract(i.result_json,'$.ok')=1
+      AND json_extract(i.result_json,'$.url') IS NOT NULL ORDER BY i.id LIMIT 40`).bind(userId,conversationId,runVersion-1).all<{tool:string;prompt:string;assetId:number}>();
+    return rows.results;
+  }
+
+  async previousDelivery(userId:number,conversationId:number,runVersion:number) {
+    const row=await this.db.prepare(`SELECT e.data_content AS data FROM agent_event e JOIN agent_conversation c ON c.id=e.conversation_id
+      WHERE c.user_id=? AND c.id=? AND e.run_version=? AND e.event_type='delivery_checkpoint'
+      AND EXISTS (SELECT 1 FROM agent_message m WHERE m.conversation_id=c.id AND m.run_version=e.run_version AND m.kind='answer')
+      ORDER BY e.id DESC LIMIT 1`).bind(userId,conversationId,runVersion-1).first<{data:string}>();
+    if(!row)return;
+    const saved=JSON.parse(row.data);
+    return saved.pending ? saved.delivery : undefined;
+  }
+
   async recentToolResults(conversationId: number): Promise<unknown[]> {
     const rows = await this.db.prepare(`SELECT event_type AS eventType, data_content AS dataContent FROM agent_event
       WHERE conversation_id = ? AND event_type IN (${TOOL_RESULT_EVENTS.map(() => "?").join(",")})
@@ -211,6 +247,17 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     `).bind(conversationId, runVersion, eventType, JSON.stringify(data), conversationId, runVersion, this.imageTask ? 1 : 0, this.owner).first<{ id: number }>();
     if (!row) throw new DOMException("The operation was aborted", "AbortError");
     return row.id;
+  }
+
+  // A committed intent makes any later upload ambiguous. Never reclaim it, even after lease expiry.
+  async claimSandboxUpload(userId:number,conversationId:number,runVersion:number,invocationId:string) {
+    const row = await this.db.prepare(`UPDATE agent_tool_invocation SET result_json='{"uploadStarted":true}'
+      WHERE invocation_id=? AND conversation_id=? AND run_version=? AND status='RUNNING'
+        AND tool_name='run_python' AND result_json IS NULL AND EXISTS (
+          SELECT 1 FROM agent_conversation WHERE id=? AND user_id=? AND run_version=?
+            AND status='running' AND cancel_requested=0 AND run_lease_owner IS ?)`)
+      .bind(invocationId,conversationId,runVersion,conversationId,userId,runVersion,this.owner).run();
+    return row.meta.changes === 1;
   }
 
   async startToolInvocation(input: AgentToolInvocationStartInput): Promise<boolean> {

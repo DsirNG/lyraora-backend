@@ -325,6 +325,38 @@ async def business_object(request: Request, purpose: str):
         return await asyncio.to_thread(access)
 
 
+if os.getenv('SANDBOX_TRANSFER_ENABLED') == '1':
+    import sandbox_exchange
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def exchange_lifespan(_app):
+        async def sweep_inputs():
+            while True:
+                try:
+                    await asyncio.to_thread(sandbox_exchange.exchange.sweep, '/exchange/in')
+                except OSError:
+                    print('storage.transfer.cleanup_failed', flush=True)
+                await asyncio.sleep(60)
+        cleaner = asyncio.create_task(sweep_inputs())
+        try:
+            yield
+        finally:
+            cleaner.cancel()
+            await asyncio.gather(cleaner, return_exceptions=True)
+
+    app.router.lifespan_context = exchange_lifespan
+
+    @app.post('/v1/files/sandbox-transfer')
+    async def sandbox_transfer(request: Request):
+        authorize(request)
+        data = await payload(request, 4096)
+        if slots.locked():
+            raise StorageError(429, 'Storage busy')
+        async with slots:
+            return result(await asyncio.to_thread(sandbox_exchange.transfer, store(), data))
+
+
 @app.post('/v1/files')
 async def upload(request: Request):
     authorize(request)

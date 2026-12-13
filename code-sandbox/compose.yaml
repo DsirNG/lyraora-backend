@@ -5,6 +5,9 @@ services:
     environment:
       CODE_SANDBOX_TOKEN: ${CODE_SANDBOX_TOKEN:?Set a random service credential}
       SANDBOX_MAX_CONCURRENCY: ${SANDBOX_MAX_CONCURRENCY:-1}
+      SANDBOX_RESULT_DIR: /var/lib/sandbox-results
+    volumes:
+      - sandbox-results:/var/lib/sandbox-results
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=192m,mode=1777
@@ -18,3 +21,6 @@ services:
 networks:
   sandbox:
     internal: true
+
+volumes:
+  sandbox-results:

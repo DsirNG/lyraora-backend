@@ -21,7 +21,7 @@ function fixture() {
     },
     async batch(stmts){sql.exec('BEGIN');try{const rows=[];for(const s of stmts) rows.push(await s.run());sql.exec('COMMIT');return rows;}catch(e){sql.exec('ROLLBACK');throw e;}}
   };
-  return {sql,billing:new D1BillingMapper(db),service:new BillingService(new D1BillingMapper(db))};
+  return {sql,db,billing:new D1BillingMapper(db),service:new BillingService(new D1BillingMapper(db))};
 }
 
 const admin = async () => ({id:1,role:'ADMIN'});
@@ -74,4 +74,25 @@ test('invalid request rates and modes are rejected without persisting changes',a
     ...[-1,0.5,'12',null,Number.MAX_SAFE_INTEGER+1].map(milliPerRequest=>({billingMode:'REQUEST',milliPerRequest})),
   ]) assert.equal((await save(service,body)).status,400,JSON.stringify(body));
   assert.equal(sql.prepare('SELECT count(*) AS n FROM billing_model_price').get().n,0);
+});
+
+import {PriceSync} from '../.test-build/services/price-sync.js';
+import {parsePrices} from '../.test-build/mappers/official-prices.js';
+test('official rates only change approved token prices, preserve request rows, rollback and reject stale prices',async t=>{
+ const {sql,db}=fixture();t.after(()=>sql.close());
+ const sync=new PriceSync(db);
+ const raw='| 模型名称 | 上下文 | 输入单价（元/百万 Tokens） | 输出单价（元/百万 Tokens） | 缓存存储 | 缓存命中（元/百万 Tokens） |\n| GLM-5.3 | 1M | 8 | 28 | 免费 | 2 |\n| GLM-5.4 | 1M | 8 | 28 | 免费 | 2 |';
+ assert.equal(parsePrices('GLM',raw).length,2);
+ sql.exec(`INSERT INTO billing_model_price(model,billing_mode,milli_per_request,input_milli_per_1k_token,output_milli_per_1k_token) VALUES('glm-5.4','REQUEST',123,0,0),('glm-5.3','TOKEN',0,70,260)`);
+ let text=raw;
+ t.mock.method(globalThis,'fetch',async url=>new Response(url.includes('bigmodel')?text:''));
+ await sync.run();
+ const state=await sync.state();assert.equal(state.rows.length,1);const row=state.rows[0];assert.equal(row.current[0],70);
+ assert.ok(await sync.change({...row,action:'apply'}));assert.equal((await sync.state()).rows[0].following,1);
+ assert.equal(await sync.change({...row,action:'apply'}),false);
+ text=raw.replace('| 8 |','| 9 |'); await sync.run();assert.equal((await sync.state()).rows[0].current[0],90);
+ text=raw.replace('| 8 |','| 99 |');await sync.run();assert.equal((await sync.state()).rows[0].current[0],90);
+ assert.ok(await sync.change({action:'rollback',model:row.model,id:(await sync.state()).history[0].id}));
+ assert.equal((await sync.state()).rows[0].current[0],80);
+ assert.equal(sql.prepare("select milli_per_request from billing_model_price where model='glm-5.4'").get().milli_per_request,123);
 });

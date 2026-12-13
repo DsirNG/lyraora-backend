@@ -1,5 +1,5 @@
 import type { AgentAttachmentReference } from "../interfaces/agent-attachment.js";
-import type { AgentCodeSandboxPort, CodeSandboxInspectImage } from "../interfaces/agent-code-sandbox.js";
+import type { AgentCodeSandboxPort, CodeSandboxExecutionResult, CodeSandboxInspectImage } from "../interfaces/agent-code-sandbox.js";
 import { AgentCodeSandboxError } from "../mappers/http-code-sandbox-mapper.js";
 import { AgentAttachmentError, type AgentAttachmentService } from "./agent-attachment-service.js";
 
@@ -17,6 +17,7 @@ export interface SandboxArtifactFileEntry {
 }
 
 export interface SandboxExecutionOutcome {
+  interruptedUpload?: { expected: number; failedPosition: number };
   ok: boolean;
   exitCode: number;
   timedOut: boolean;
@@ -56,10 +57,30 @@ export class AgentCodeSandboxService {
   constructor(
     private readonly attachments: AgentAttachmentService,
     private readonly sandbox: AgentCodeSandboxPort,
+    private readonly media?: Pick<import("../interfaces/agent-image-media-port.js").AgentImageMediaPort, "readOwned"> & {
+      transferSource?(userId:number,id:number,signal?:AbortSignal):Promise<{mediaKey:string;size?:number;contentType:string}|null>;
+    },
+    private readonly direct = false,
   ) {}
 
   get configured(): boolean {
     return this.sandbox.configured;
+  }
+
+  private async resultKey(userId:number, conversationId:number, runVersion:number, invocationId:string) {
+    const scope = JSON.stringify(["sandbox-result-v1",userId,conversationId,runVersion,invocationId]);
+    const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(scope));
+    return Array.from(new Uint8Array(digest), n=>n.toString(16).padStart(2,"0")).join("");
+  }
+
+  async recover(userId:number, conversationId:number, runVersion:number, invocationId:string,
+      args:Record<string,unknown>, signal:AbortSignal, claim:()=>Promise<boolean>) {
+    if (!this.sandbox.readResult) return;
+    signal.throwIfAborted();
+    const key = await this.resultKey(userId,conversationId,runVersion,invocationId);
+    const executed = await this.sandbox.readResult(key,signal,undefined,this.direct ? userId : undefined);
+    if (!executed.outputFiles.length || executed.exitCode !== 0 || executed.timedOut) return;
+    return this.deliver(executed,userId,conversationId,runVersion,invocationId,args,signal,undefined,claim);
   }
 
   async execute(
@@ -69,6 +90,8 @@ export class AgentCodeSandboxService {
     invocationId: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
+    stage?: (name: string, metrics?: Record<string, number | boolean>) => Promise<void>,
+    claim?:()=>Promise<boolean>,
   ): Promise<SandboxExecutionOutcome> {
     signal?.throwIfAborted();
     if (!this.sandbox.configured) {
@@ -92,12 +115,33 @@ export class AgentCodeSandboxService {
       if (!attachmentIds.includes(value)) attachmentIds.push(value);
     }
 
-    const inputs = [];
+    const assets = args.assetIds === undefined ? [] : args.assetIds;
+    if (!Array.isArray(assets) || assets.some(id => !Number.isSafeInteger(id) || id < 1)) {
+      throw new AgentCodeSandboxError("INVALID_ASSET_ID", "请使用有效的图片素材 ID", 400, false);
+    }
+    if (assets.length + rawIds.length > 10) {
+      throw new AgentCodeSandboxError("TOO_MANY_INPUTS", "附件与素材合计最多 10 个，请分批处理", 400, false);
+    }
+    await stage?.("read_inputs", { attachments: attachmentIds.length, assets: assets.length });
+    const inputs:import('../interfaces/agent-code-sandbox.js').CodeSandboxInputFile[] = [];
+    const resultKey = claim ? await this.resultKey(userId,conversationId,runVersion,invocationId) : undefined;
+    const directKey = this.direct ? resultKey : undefined;
+    const inputCount = attachmentIds.length + new Set(assets).size;
+    const inputProgress = async (completed: number) => {
+      if (completed < inputCount) await stage?.("input_progress", { completed, total: inputCount });
+    };
     for (const id of attachmentIds) {
       signal?.throwIfAborted();
       try {
+        const staged = directKey && await this.attachments.stageSandboxInput({owner:userId,key:directKey,index:inputs.length},{attachmentId:id},signal);
+        if (staged) {
+          inputs.push({name:staged.name,transfer:staged.transfer});
+          await inputProgress(inputs.length);
+          continue;
+        }
         const owned = await this.attachments.readOwnedBytes(userId, id, signal);
         inputs.push({ name: owned.name, bytes: owned.bytes });
+        await inputProgress(inputs.length);
       } catch (error) {
         if (error instanceof AgentAttachmentError) {
           throw new AgentCodeSandboxError(
@@ -111,11 +155,83 @@ export class AgentCodeSandboxService {
       }
     }
 
+    let total = inputs.reduce((sum, file) => sum + (file.transfer?.size ?? file.bytes!.byteLength), 0);
+    const uniqueAssets = [...new Set<number>(assets)];
+    const readAsset = async (id: number, index: number) => {
+      signal?.throwIfAborted();
+      if (!this.media) throw new AgentCodeSandboxError("MEDIA_UNCONFIGURED", "图片素材服务未配置", 503, false);
+      const media = this.media;
+      const image = await (async () => {
+        if (directKey && media.transferSource) {
+          const source = await media.transferSource(userId,id,signal);
+          if (source) {
+            const staged = await this.attachments.stageSandboxInput({owner:userId,key:directKey,index:attachmentIds.length+index},source,signal);
+            if (staged) return staged;
+          }
+        }
+        signal?.throwIfAborted();
+        return media.readOwned(userId, id, signal);
+      })().catch(() => {
+        signal?.throwIfAborted();
+        throw new AgentCodeSandboxError("ASSET_READ_FAILED", "读取原图失败，请稍后重试", 502, true);
+      });
+      signal?.throwIfAborted();
+      if (!image) throw new AgentCodeSandboxError("ASSET_NOT_FOUND", "找不到当前用户的图片素材", 404, false);
+      const ext = /^image\/(png|jpeg|webp|gif|avif|bmp|tiff)$/i.exec(image.contentType)?.[1];
+      const size = "transfer" in image ? image.transfer.size : image.bytes.byteLength;
+      if (!ext || !size) throw new AgentCodeSandboxError("INVALID_IMAGE", "图片格式不支持或内容为空", 400, false);
+      total += size;
+      if (size > 20 * 1024 * 1024 || total > 25 * 1024 * 1024) {
+        throw new AgentCodeSandboxError("INPUT_TOO_LARGE", "单文件最多 20 MiB，合计最多 25 MiB，请分批处理", 413, false);
+      }
+      const name = `asset_${String(index + 1).padStart(2, "0")}_${id}.${ext}`;
+      return "transfer" in image ? {name,transfer:image.transfer} : { name, bytes: image.bytes };
+    };
+    // Bound simultaneous downloads while preserving storyboard order.
+    for (let start = 0; start < uniqueAssets.length; start += 2) {
+      const batch = uniqueAssets.slice(start, start + 2);
+      inputs.push(...await Promise.all(batch.map((id, offset) => readAsset(id, start + offset))));
+      await inputProgress(inputs.length);
+    }
+
     const timeoutSec = typeof args.timeoutSec === "number" && Number.isFinite(args.timeoutSec)
       ? Math.min(60, Math.max(2, args.timeoutSec))
       : 25;
 
-    const executed = await this.sandbox.execute({ code, inputs, timeoutSec }, signal);
+    await stage?.("sandbox_request", { inputCount: inputs.length, inputBytes: total, timeoutSec });
+    // Stop waiting before delivery starts. Never repeat a possibly committed upload.
+    const deadline = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const renew = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => deadline.abort(), 100_000);
+    };
+    const hard = AbortSignal.timeout(15 * 60_000);
+    const requestSignal = AbortSignal.any([...(signal ? [signal] : []), deadline.signal, hard]);
+    const progress = async (name: string, bytes: number) => {
+      requestSignal.throwIfAborted();
+      renew();
+      await stage?.(name, { bytes });
+    };
+    renew();
+    const executed = await this.sandbox.execute({ code, inputs, timeoutSec, progress, ...(directKey ? {transferOwner:userId} : {}), ...(resultKey ? {resultKey} : {}) }, requestSignal).catch(async error => {
+      if (!requestSignal.aborted && resultKey && this.sandbox.readResult && error instanceof AgentCodeSandboxError
+          && ["SANDBOX_INVALID_RESPONSE","SANDBOX_UNAVAILABLE"].includes(error.code)) {
+        const cached = await this.sandbox.readResult(resultKey,requestSignal,progress,directKey ? userId : undefined).catch(()=>undefined);
+        if (cached?.outputFiles.length && !cached.timedOut && cached.exitCode===0) return cached;
+      }
+      signal?.throwIfAborted();
+      if (!deadline.signal.aborted && !hard.aborted) throw error;
+      throw new AgentCodeSandboxError("SANDBOX_TRANSFER_TIMEOUT", "沙箱传输长时间无进度或达到总时限，尚未上传文件。请拆成每批1至3张处理。", 504, true);
+    }).finally(() => clearTimeout(timer));
+    return this.deliver(executed,userId,conversationId,runVersion,invocationId,args,signal,stage,claim);
+  }
+
+  private async deliver(executed:CodeSandboxExecutionResult,userId:number,conversationId:number,runVersion:number,
+      invocationId:string,args:Record<string,unknown>,signal?:AbortSignal,
+      stage?:(name:string,metrics?:Record<string,number|boolean>)=>Promise<void>,claim?:()=>Promise<boolean>):Promise<SandboxExecutionOutcome> {
+    await stage?.("prepare_outputs", { scriptMs: executed.durationMs, exitCode: executed.exitCode ?? -1,
+      timedOut: executed.timedOut, outputCount: executed.outputFiles.length, previews: executed.inspectImages.length });
     signal?.throwIfAborted();
 
     const inspectAttachments = executed.inspectImages.map((img: CodeSandboxInspectImage, index: number) => ({
@@ -129,18 +245,37 @@ export class AgentCodeSandboxService {
 
     const deliveredFiles: SandboxExecutionOutcome["deliveredFiles"] = [];
     const artifactFiles: SandboxArtifactFileEntry[] = [];
-    for (const outFile of executed.outputFiles) {
+    let interruptedUpload: SandboxExecutionOutcome["interruptedUpload"];
+    if (executed.outputFiles.length && claim && !await claim().catch(() => false)) {
+      throw new AgentCodeSandboxError("DELIVERY_UNCONFIRMED", "工具执行结果暂时无法确认，请先核对操作记录，避免重复操作。", 502, false);
+    }
+    if (executed.outputFiles.length) await stage?.("upload_outputs", { files: executed.outputFiles.length });
+    for (const [index,outFile] of executed.outputFiles.entries()) {
       signal?.throwIfAborted();
-      const uploaded = await this.attachments.upload(
+      if (outFile.transfer && (!this.direct || !claim)) throw new AgentCodeSandboxError("SANDBOX_INVALID_RESPONSE", "代码沙箱返回结果无效", 502, false);
+      const uploaded = await (outFile.transfer ? this.attachments.importSandboxZip({owner:userId,index,
+        key:await this.resultKey(userId,conversationId,runVersion,invocationId)},outFile.name,outFile.transfer,signal) : this.attachments.upload(
         userId,
         {
           name: outFile.name,
-          type: outFile.contentType,
+          type: /\.zip$/i.test(outFile.name) ? "application/zip" : outFile.contentType,
           size: outFile.bytes.byteLength,
           bytes: outFile.bytes,
         },
         signal,
-      );
+        "sandbox",
+      )).catch(async error => {
+        signal?.throwIfAborted();
+        const status = error instanceof AgentAttachmentError ? error.status : 502;
+        await stage?.("output_upload_failed", { status, uploaded: deliveredFiles.length, total: executed.outputFiles.length });
+        if (deliveredFiles.length) return null;
+        if (status === 415) throw new AgentCodeSandboxError("OUTPUT_FORMAT_REJECTED", "暂不支持该附件格式", status, false);
+        throw new AgentCodeSandboxError("OUTPUT_UPLOAD_FAILED", "处理结果上传失败，请核对附件记录后再重试", status, false);
+      });
+      if (!uploaded) {
+        interruptedUpload = {expected:executed.outputFiles.length, failedPosition:deliveredFiles.length + 1};
+        break;
+      }
       deliveredFiles.push({
         name: uploaded.name,
         contentType: uploaded.contentType,
@@ -157,8 +292,12 @@ export class AgentCodeSandboxService {
         size: uploaded.size,
         attachmentId: uploaded.id,
       });
+      if (deliveredFiles.length < executed.outputFiles.length) {
+        await stage?.("output_progress", { completed: deliveredFiles.length, total: executed.outputFiles.length });
+      }
     }
 
+    await stage?.("assemble_result", { uploaded: deliveredFiles.length });
     const title = typeof args.artifactTitle === "string" && args.artifactTitle.trim()
       ? args.artifactTitle.trim().slice(0, 60)
       : (artifactFiles[0]?.path ?? "处理结果");
@@ -211,6 +350,7 @@ export class AgentCodeSandboxService {
       })),
       inspectAttachments,
       deliveredFiles,
+      ...(interruptedUpload ? {interruptedUpload} : {}),
       ...(artifact ? { artifact } : {}),
       hint,
     };

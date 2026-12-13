@@ -192,3 +192,19 @@ test('the deployed config pairs the run queue producer with a consumer that drai
   assert.ok(consumer, `no consumer drains ${producer.queue}, so queued turns would never run`);
   assert.equal(consumer.max_batch_timeout, 0, 'a turn must start immediately, not after a batch window');
 });
+
+test('a checkpoint releases its fence before publishing, retries failed sends, never resumes an approval', async () => {
+  for (const mode of ['ok','failed','approval']) {
+    const events=[]; const message=delivery(TURN);
+    const runs=turnExecutor({
+      async executeTurn(...args){ assert.equal(args.at(-1),true); return {ok:true,handoff:true,awaitingApproval:mode==='approval'}; },
+      async releaseRunLease(){events.push('release');}
+    });
+    await runAgentRunBatch({queue:'runs',messages:[message]}, {runs,approvals:approvalExecutor(),async enqueue(work){
+      assert.deepEqual(work,TURN);events.push('enqueue');return mode!=='failed';
+    }},context);
+    assert.deepEqual(events.slice(0,2),mode==='approval'?[]:['release','enqueue']);
+    assert.equal(message.state.acks,Number(mode!=='failed'));
+    assert.equal(message.state.retries,Number(mode==='failed'));
+  }
+});

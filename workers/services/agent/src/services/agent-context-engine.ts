@@ -17,6 +17,8 @@ export interface AgentInputMessage {
   excerptContent?: string;
   /** Main-turn projection only; never serialized as model input. */
   nativeSearch?: boolean;
+  cacheBase?: string;
+  turnBoundary?: boolean;
 }
 
 export const DEFAULT_CONTEXT: AgentModelContext = { window: 128_000, output: 8_192, semantic: false };
@@ -29,7 +31,8 @@ export function contextFor(raw: string | undefined, model: string): AgentModelCo
       ? value.window : DEFAULT_CONTEXT.window;
     const output = Number.isSafeInteger(value.output) && value.output >= 256 && value.output <= window / 2
       ? value.output : Math.min(DEFAULT_CONTEXT.output, Math.floor(window / 4));
-    return { window, output, semantic: value.semantic === true };
+    return { window, output, semantic: value.semantic === true,
+      ...(typeof value.cacheLayout === "boolean" ? { cacheLayout: value.cacheLayout } : {}) };
   } catch { return DEFAULT_CONTEXT; }
 }
 
@@ -166,7 +169,7 @@ export function prepareContext(endpoint: AgentModelEndpoint, original: AgentInpu
   messages.forEach((m, i) => {
     if (omitted.has(i)) return;
     parts.attachments += sizes[i].attachments;
-    const bucket = m.role === "system" ? "system" : m.historical ? "history"
+    const bucket = m.role === "system" || m.role === "developer" ? "system" : m.historical ? "history"
       : m.role === "tool" || m.toolCalls || m.compactContent ? "observations" : "current";
     parts[bucket] += sizes[i].text;
   });

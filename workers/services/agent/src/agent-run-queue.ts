@@ -1,6 +1,7 @@
 import { resolveRuntimeSettings } from "@dinqor/worker-runtime/settings";
 import { createAgentRunGraph } from "./agent-run-graph.js";
 import type { AgentEnvironment } from "./interfaces/agent-environment.js";
+import { createAgentRunDispatcher } from "./agent-run-dispatcher.js";
 import type { AgentApprovalMessage, AgentRunMessage, AgentTurnMessage } from "./agent-run-dispatcher.js";
 import type { AgentEventSink } from "./services/agent-run-service.js";
 import type { AgentLanguagePreferences } from "./services/response-language.js";
@@ -36,7 +37,8 @@ export interface AgentRunExecutor {
     scheduleBackground?: (task: Promise<unknown>) => void,
     resume?: undefined,
     leaseOwner?: string,
-  ): Promise<{ ok: boolean; awaitingApproval?: boolean }>;
+    allowHandoff?: boolean,
+  ): Promise<{ ok: boolean; awaitingApproval?: boolean; handoff?: boolean }>;
 }
 
 /** Resumes an already-decided approval and owns the invocation lease around it. */
@@ -84,7 +86,7 @@ function readAgentRunMessage(body: unknown): AgentRunMessage | null {
  */
 export async function runAgentRunBatch(
   batch: AgentRunQueueBatchLike,
-  services: { runs: AgentRunExecutor; approvals: AgentApprovalExecutor },
+  services: { runs: AgentRunExecutor; approvals: AgentApprovalExecutor; enqueue?: (turn: AgentTurnMessage) => Promise<boolean> },
   context: WorkerExecutionContextLike,
 ): Promise<void> {
   for (const message of batch.messages) {
@@ -97,7 +99,7 @@ export async function runAgentRunBatch(
     const owner = crypto.randomUUID();
     try {
       if (work.kind === "approval") await runApproval(work, services.approvals, owner);
-      else await runTurn(work, services.runs, context, owner);
+      else await runTurn(work, services.runs, context, owner, services.enqueue);
       message.ack();
     } catch (error) {
       console.error("agent.queue.failed", {
@@ -120,6 +122,7 @@ async function runTurn(
   runs: AgentRunExecutor,
   context: WorkerExecutionContextLike,
   owner: string,
+  enqueue?: (turn: AgentTurnMessage) => Promise<boolean>,
 ): Promise<void> {
   if (!await runs.claimRunLease(work.userId, work.conversationId, work.runVersion, owner)) {
     console.warn("agent.queue.skipped", { ...work, reason: "leased" });
@@ -129,8 +132,13 @@ async function runTurn(
   const result = await runs.executeTurn(
     work.userId, work.conversationId, work.runVersion, discardEvent,
     work.deepThinking, undefined, work.language,
-    (task) => context.waitUntil(task), undefined, owner,
+    (task) => context.waitUntil(task), undefined, owner, Boolean(enqueue),
   );
+  if (result.handoff && result.ok && !result.awaitingApproval) {
+    // Only release this delivery's fence; a failed publish retries the original message.
+    await runs.releaseRunLease(work.userId, work.conversationId, work.runVersion, owner);
+    if (!enqueue || !await enqueue(work)) throw new Error("Agent continuation was not accepted");
+  }
   console.info("agent.queue.executed", {
     ...work,
     ok: result.ok,
@@ -187,5 +195,7 @@ export async function consumeAgentRuns(
     return;
   }
   const graph = createAgentRunGraph(resolved);
-  await runAgentRunBatch(batch, { runs: graph.runService, approvals: graph.approvalService }, context);
+  const dispatcher = createAgentRunDispatcher(resolved);
+  await runAgentRunBatch(batch, { runs: graph.runService, approvals: graph.approvalService,
+    enqueue: dispatcher.mode === "queue" ? dispatcher.enqueue : undefined }, context);
 }

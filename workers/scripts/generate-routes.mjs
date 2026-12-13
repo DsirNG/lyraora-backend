@@ -61,6 +61,7 @@ const workersOwnedRoutes = [
   { method: "GET", path: "/api/agent/conversations/{id}/context", service: "agent" },
   { method: "POST", path: "/api/agent/conversations/{id}/context", service: "agent" },
   { method: "POST", path: "/api/agent/conversations/{id}/rewind", service: "agent" },
+  { method: "GET", path: "/api/agent/conversations/{id}/galleries/{galleryId}/{position}", service: "agent" },
   { method: "GET", path: "/api/agent/conversations/attachments/{id}/content", service: "agent" },
   { method: "POST", path: "/api/agent/conversations/attachments/{id}/preview", service: "agent" },
   { method: "GET", path: "/api/admin/billing/settings", service: "core" },

@@ -5,5 +5,5 @@ export interface AgentPlanItem {
 }
 
 export interface AgentPlanRepository {
-  replace(userId: number, conversationId: number, runVersion: number, items: AgentPlanItem[]): Promise<number | null>;
+  replace(userId: number, conversationId: number, runVersion: number, items: AgentPlanItem[], leaseOwner?: string): Promise<number | null>;
 }

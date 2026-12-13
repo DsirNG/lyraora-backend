@@ -727,3 +727,25 @@ test("external service diagnostics probes canonical /health endpoints and report
   assert.equal(proxyResult["ppt-renderer"].status, "ready");
   assert.equal(proxyResult["document-converter"].status, "ready");
 });
+
+test('ZIP delivery stays output-only at the public multipart boundary',async()=>{
+  const form=new FormData();form.set('file',new File([new Uint8Array([80,75,3,4])],'成品.ZIP',{type:'application/zip'}));
+  const request=new Request('https://agent.test/api/agent/conversations/attachments',{method:'POST',body:form});
+  const response=await handleAgentAttachmentRequest(request,{async upload(){assert.fail('public upload must not reach storage');}},async()=>42);
+  assert.equal(response.status,415);
+  const {service,written}=attachmentHarness();
+  const file={name:'成品.zip',type:'application/zip',size:4,bytes:new Uint8Array([80,75,3,4])};
+  const archived=await service.upload(42,file,undefined,'sandbox');
+  assert.equal(archived.contentType,'application/zip');
+  assert.deepEqual(written[0].bytes,[...file.bytes]);
+});
+test("owned media retries a truncated body once without changing ownership or asset", async () => {
+  let calls = 0;
+  mock.method(globalThis, "fetch", async (_, init) => {
+    assert.deepEqual(JSON.parse(init.body), { userId: 42, id: 386 });
+    return new Response(++calls === 1 ? "a" : "abc", { headers: { "content-type":"image/png", "content-length":"3" } });
+  });
+  const media = new ContentAgentMediaMapper({ CONTENT_AUTOMATION_SERVICE_URL:"https://content.example", CONTENT_AUTOMATION_SERVICE_TOKEN:"test" });
+  assert.equal((await media.readOwned(42,386)).bytes.length,3);
+  assert.equal(calls,2);
+});
