@@ -151,3 +151,30 @@ do not rely on a missing queue or on disabling chat in runtime settings.
 4. Only after explicit acceptance enable `live` on the chosen writer, with exactly one
    consumer and scheduler. Keep the other side frozen. A code rollback to a version
    without this fence can restore writes: never do this with a second writer enabled.
+
+## Terminal task transfer: private, offline by default
+
+`src/task-transfer-entry.ts` is an alternate build for a reviewed maintenance window,
+not the normal Wrangler entrypoint. Never deploy it to drain active tasks. Its ordinary
+HTTP, queue and cron handlers are frozen. There is no public snapshot or restore route.
+Only a private binding to the correct DO class can invoke the transfer protocol. Both
+sides require explicit `AGENT_CUTOVER_MODE=frozen`, `AGENT_TRANSFER_ROLE` (`source` or
+`destination`), a fresh `AGENT_TRANSFER_EPOCH`, a one-run 32-byte standard base64 secret
+`AGENT_TRANSFER_KEY`, and `AGENT_TRANSFER_UNTIL` (Unix milliseconds, at most one hour
+out). Never put these credentials in source, command arguments, logs or chat.
+
+- Reconcile the entire paginated stored-object inventory for both source namespaces;
+  repeat after the freeze and require no changes. A source object ID is namespace-local.
+  Address the source by ID, validate its computed name against that ID, and carry only
+  the encrypted capsule and checksum. On the destination use `destinationName` in a
+  trusted process, derive the target ID from the recovered name in its corresponding
+  namespace, then restore. Do not persist cleartext names, tasks or receipt bodies.
+- Reject alarms, nonterminal tasks, unknown keys, missing versions, oversized snapshots
+  (256 keys, 8 MiB), ownership failures, divergent targets or a mismatching read-back.
+  Do not skip an object, overwrite a partial target, or treat an error as empty state.
+  Compare source and destination counts and digests before enabling any writer. Retain
+  the original objects. Revoke transfer access on both sides before resuming service.
+- `services/agent/tests/task-transfer.test.mjs` exercises local workerd/SQLite object
+  storage and D1 bindings. The inventory collector and cross-account relay are **not**
+  installed. The test harness is not a deployment template or authorization to transfer
+  real data. No production route or account is changed by these tests.
