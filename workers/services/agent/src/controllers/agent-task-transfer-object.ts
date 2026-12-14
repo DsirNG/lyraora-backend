@@ -37,7 +37,7 @@ export class AgentTaskTransferObject {
       const ownership = new D1TaskOwnershipMapper(env.DB, name =>
         name.startsWith(this.kind === "image" ? "image-" : "presentation:") &&
         this.namespace.idFromName(name).toString() === this.state.id.toString());
-      const transfer = new AgentTaskTransferService(new DurableTaskTransferMapper(this.state.storage), ownership, codec);
+      const transfer = new AgentTaskTransferService(new DurableTaskTransferMapper(this.state.storage, until), ownership, codec);
       if (source) {
         const {body, digest} = await transfer.snapshot();
         return new Response(body, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store",

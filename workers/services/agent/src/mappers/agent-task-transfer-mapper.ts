@@ -19,17 +19,18 @@ async function readFrozen(tx: TaskTransaction): Promise<TaskEntries> {
 
 /** Only a completely empty object may receive a snapshot. No alarm, deletes or merging. */
 export class DurableTaskTransferMapper implements TaskTransferStore {
-  constructor(private readonly storage: TaskStorage) {}
+  constructor(private readonly storage: TaskStorage, private readonly until: number = Infinity) {}
   read() { return this.storage.transaction(readFrozen); }
   install(entries: TaskEntries, matches: (stored: TaskEntries) => boolean) {
     return this.storage.transaction(async tx => {
       const existing = await readFrozen(tx);
+      requireTask(Date.now() < this.until);
       if (existing.size) {
         requireTask(matches(existing));
         return "unchanged" as const;
       }
       for (const [key, value] of entries) await tx.put(key, value);
-      requireTask(matches(await readFrozen(tx)));
+      requireTask(matches(await readFrozen(tx)) && Date.now() < this.until);
       return "installed" as const;
     });
   }

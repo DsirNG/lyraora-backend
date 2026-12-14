@@ -240,9 +240,43 @@ out). Never put these credentials in source, command arguments, logs or chat.
   `copy` ports. Require a verified freeze, D1 parity, drained consumers and reconciliation.
   A failed receipt stops the batch; review the failure before explicit same-run resume.
   It checks unique destination IDs, every content digest, exact destination membership
-  and source stability. Only aggregate results leave the operator process. No automatic
-  production deployment, authenticated cross-account task transport or approval of live
-  evidence is supplied. Never implement the evidence port as hard-coded success flags.
+  and source stability. Only aggregate results leave the operator process. There is no
+  automatic deployment or approval. Never hard-code success flags in the evidence port.
+
+### Private relay operator (no public migration endpoint)
+
+After drain, in a separately approved frozen window, the **alternate**
+`src/task-transfer-private.ts` build adds a named `AgentTransferV1` binding to the
+frozen transfer build. Never add it to `src/index.ts`, the Gateway, or a route. The
+named service accepts only signed operations. Each side needs its **own**, single-run
+32-byte standard base64 secret `AGENT_TRANSFER_AUTH`, independent of the capsule key
+and ordinary service credentials. Keep the shared capsule key on the two Workers only.
+The coordinator has the two role-specific signing keys, never the capsule key. Do not
+use request tracing or log headers, bodies, object IDs, or unfiltered provider errors.
+
+`scripts/agent-relay-connections.mjs` exports `runPrivateRelay` for an authorized Node
+operator process; it does not accept CLI secrets. Pass the run's `epoch`, `until`,
+`source` and `destination` (each holding its pinned `account`, `version` and in-memory
+`auth`), `mode` and a fresh `inspect` function. Both production installs must be named
+`dinqor-agent` on **different** accounts. Use a Wrangler login authorized for both,
+without a global account override. Each connection uses only a remote *same-account*
+named service binding; there is no direct cross-account service binding. The operator
+relays only authenticated ciphertext and receipts. No proxy connects to a D1 binding.
+
+- For every observation verify the actual 100% releases, service, account, role, frozen
+  mode and scheduler status as well as all `agent-task-relay.mjs` evidence. First use
+  `probe` to check the private connection and a fresh encrypted challenge without
+  reading or creating any task. A public health check cannot substitute for this proof.
+- `transfer` checks the full frozen evidence and repeats the challenge before the first
+  snapshot. `resume` is explicit and only for the same reviewed run after reconciliation.
+  Never retry automatically on a timeout or uncertain receipt. Every call is scoped to
+  a run, deadline, operation, namespace and ID or digest. An expired installation must
+  abort the storage transaction. `verify` can only compare existing state.
+- Revoke both authorization keys and the shared key, remove the named entrypoints, and
+  verify the normal frozen builds and read parity before considering any live activation.
+  A local workerd test is not proof of cloud reachability. If the workstation cannot
+  connect to a private remote binding, stop; do not publish the relay or use an
+  unapproved host. No test or probe authorizes production migration.
 
 ## Recovery reads and publication evidence
 
