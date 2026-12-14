@@ -60,3 +60,32 @@ not prove that real authentication, settlement, queues or model calls work.
 - Before the first new write, revert routing to the original account if any gate fails.
   After a new write, freeze both sides and reconcile new IDs, side effects, payments and
   DO history before routing back. Never rewind live data just to undo a code rollout.
+
+## Offline cutover rehearsal (no Cloudflare access)
+
+`pnpm check` compiles the Workers, exercises both binding and split HTTPS transports
+against independent SQLite fixtures and runs the cutover tests. To repeat after compilation:
+
+```sh
+node --test scripts/control-plane-drill.test.mjs scripts/agent-cutover.test.mjs
+```
+
+- The HTTPS variant disables Gateway → Agent and Agent → Core bindings, intercepts network
+  calls in-process, checks service authentication, owner scope, logout/revocation and model
+  discovery, and drops a response **after** a Core debit commits. Retrying the identical
+  charge must leave one ledger entry. This does not validate deployed account credentials.
+- `agent-cutover.mjs` uses a fresh in-memory 0001–0031 replica. It checks migration order,
+  integrity, foreign keys, unfinished runs, turns, approvals, uncertain tools, charges and
+  live plugin callbacks. It hashes the schema and typed, primary-key ordered rows including
+  settings audit, migration history and SQLite sequence counters. Triggers are rebuilt from
+  the checked-in baseline after copying their effects. No source table is cleared. This is
+  not a D1 export reader or remote importer. Do not point it at a live DB.
+- `agent-task-rehearsal.mjs` consumes a separately reconciled inventory and synthetic frozen
+  storage maps. Require alarm-free terminal image tasks and all presentation versions,
+  revision receipts, file ownership and exact replay parity. Never infer an empty inventory
+  from a D1 export. Real DO enumeration, encrypted transport, asset access and reconciliation
+  of deleted/orphaned conversations require independent verification before promotion.
+- A pre-write rollback requires both writers frozen, drained queues, verified tasks, no
+  external effect, no target writer activation and matching source/target baseline digests.
+  A missing observation (including D1 error 7500) is **not zero**. Matching hashes alone
+  never authorize a switch. Reconcile all changes manually after enabling the new writer.

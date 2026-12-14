@@ -10,10 +10,13 @@ import center from '../services/config-center/.test-build/index.js';
 import core from '../services/core/.test-build/index.js';
 import { hashPassword } from '../services/core/.test-build/password.js';
 import agent from '../services/agent/.test-build/index.js';
+import { CoreAuthMapper } from '../services/agent/.test-build/mappers/core-auth-mapper.js';
+import { CoreAgentBillingMapper } from '../services/agent/.test-build/mappers/core-agent-billing-mapper.js';
+import { CoreModelGatewayMapper } from '../services/agent/.test-build/mappers/core-model-gateway-mapper.js';
 import content from '../services/content-automation/.test-build/index.js';
 
 // Only Redis and the network transport are doubles. Each Worker has its own migrated SQLite store.
-test('control outage: cold login, conversation, hot topics, admin isolation, recovery and forward rollback', async t => {
+for (const split of [false,true]) test((split ? 'HTTPS split' : 'bound') + ' control outage: cold login, conversation, hot topics, admin isolation, recovery and forward rollback', async t => {
   const database = name => {
     const db = testD1(new URL(`../services/${name}/migrations/`,import.meta.url));
     t.after(()=>db.close());
@@ -44,9 +47,24 @@ test('control outage: cold login, conversation, hot topics, admin isolation, rec
     UPSTASH_REDIS_REST_URL:'https://redis.test',UPSTASH_REDIS_REST_TOKEN:'fixture-redis',
     CONFIG_CENTER_URL:'https://center.test',CONFIG_CENTER_TOKEN:centerEnv.INTERNAL_SERVICE_TOKEN,CONFIG_CENTER_MODE:'remote'});
   const contentBinding = binding(content,'content-automation',{DB:topics.binding,INTERNAL_SERVICE_TOKEN:'fixture-content',HOT_TOPICS_ENABLED:'true'});
-  let offline=false, centerCalls=0;
+  const agentEnv={JWT_SECRET:base.JWT_SECRET,DB:conversations.binding,INTERNAL_SERVICE_TOKEN:'fixture-agent',
+    CORE_SERVICE_TOKEN:'fixture-core',...(split ? {CORE_SERVICE_URL:'https://core.test'} : {CORE_SERVICE:coreBinding})};
+  const agentBinding=binding(agent,'agent',agentEnv);
+  let offline=false, centerCalls=0, loseAck=true;
+  const hops=[];
   t.mock.method(globalThis,'fetch',async (input,init)=>{
     const req = new Request(input,init), url = new URL(req.url);
+    if (split && ['https://agent.test','https://core.test'].includes(url.origin)) {
+      const toCore=url.hostname==='core.test';
+      assert.equal(req.headers.get('x-dinqor-service-token'),toCore?'fixture-core':'fixture-agent');
+      hops.push(url.hostname+url.pathname);
+      const reply=await (toCore?coreBinding:agentBinding).fetch(req);
+      if (url.pathname.endsWith('/charge-tokens') && reply.ok && loseAck) {
+        loseAck=false;
+        throw Error('ack lost after commit');
+      }
+      return reply;
+    }
     if (url.origin==='https://center.test') {
       centerCalls++;
       if (offline) throw Error('configuration service offline');
@@ -62,7 +80,7 @@ test('control outage: cold login, conversation, hot topics, admin isolation, rec
   });
   const env={...base,CORE_SERVICE:coreBinding,CORE_SERVICE_TOKEN:'fixture-core', ADMIN_SITE_ORIGIN:adminOrigin,
     GATEWAY_CONFIG_MODE:'local',GATEWAY_CONFIG_DB:policy.binding,GATEWAY_RATE_LIMITER:{async limit(){return {success:true};}},
-    AGENT_SERVICE:binding(agent,'agent',{JWT_SECRET:base.JWT_SECRET,DB:conversations.binding,INTERNAL_SERVICE_TOKEN:'fixture-agent',CORE_SERVICE:coreBinding,CORE_SERVICE_TOKEN:'fixture-core'}),
+    ...(split ? {AGENT_SERVICE_URL:'https://agent.test'} : {AGENT_SERVICE:agentBinding}),
     AGENT_SERVICE_TOKEN:'fixture-agent',CONTENT_AUTOMATION_SERVICE_URL:'https://content.test',CONTENT_AUTOMATION_SERVICE_TOKEN:'fixture-content'};
   const call=async(path,{manage=false,token,method='GET',body,expected=200,site=manage?adminOrigin:origin}={})=>{
     const req=new Request('https://gateway.test'+path,{method,headers:{origin:site,'content-type':'application/json','cf-connecting-ip':'192.0.2.12',...(token?{authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});
@@ -83,6 +101,29 @@ test('control outage: cold login, conversation, hot topics, admin isolation, rec
   const before=centerCalls;
   const token=await login('reader',false);
   assert.equal((await call('/api/agent/conversations/313',{token})).conversation.title,'offline fixture');
+  if (split) {
+    assert.ok(hops.includes('agent.test/api/agent/conversations/313'));
+    conversations.sqlite.exec("INSERT INTO agent_conversation(id,user_id,title) VALUES(314,1,'not owned')");
+    await call('/api/agent/conversations/314',{token,expected:404});
+    const auth=new CoreAuthMapper(agentEnv);
+    assert.equal(await auth.resolveActiveUser(token),2);
+    const models=new CoreModelGatewayMapper(agentEnv);
+    const [a,b]=await Promise.all([models.candidates(),models.candidates()]);
+    assert.deepEqual(a,b);
+    assert.equal(hops.filter(path=>path==='core.test/internal/agent/model-config').length,1);
+    users.sqlite.exec(`INSERT INTO sys_user_points(user_id,balance) VALUES(2,10000)
+      ON CONFLICT(user_id) DO UPDATE SET balance=10000;
+      INSERT INTO billing_model_price(model,input_milli_per_1k_token,output_milli_per_1k_token,billing_mode,milli_per_request)
+      VALUES('fixture-image',0,0,'REQUEST',1250)`);
+    const billing=new CoreAgentBillingMapper(agentEnv);
+    const charge={userId:2,bizType:'blog-agent-illustration',bizKey:'fixture-call-313',model:'fixture-image',
+      inputTokens:0,outputTokens:0,cachedTokens:0};
+    assert.equal(await billing.ensureAvailable(2),true);
+    await assert.rejects(billing.chargeTokens(charge),/ack lost after commit/);
+    await billing.chargeTokens(charge);
+    assert.equal(users.sqlite.prepare('SELECT balance FROM sys_user_points WHERE user_id=2').get().balance,8750);
+    assert.equal(users.sqlite.prepare("SELECT count(*) n FROM points_ledger WHERE biz_key='fixture-call-313'").get().n,1);
+  }
   const board=await call('/api/hot-topics/boards?platform=weibo',{token});
   const topic=board.boards[0].items[0];
   assert.equal(topic.title,'离线选题');
@@ -108,6 +149,13 @@ test('control outage: cold login, conversation, hot topics, admin isolation, rec
   assert.equal((await promote(2,origin)).revision,3);
   await call('/healthz');
   assert.equal(policy.sqlite.prepare('SELECT revision FROM gateway_policy').get().revision,3);
+  if (split) {
+    await call('/api/auth/logout',{token,method:'POST',body:{}});
+    assert.equal(await new CoreAuthMapper(agentEnv).resolveActiveUser(token),null);
+    const beforeLogoutReplay=hops.length;
+    await call('/api/agent/conversations/313',{token,expected:401});
+    assert.equal(hops.length,beforeLogoutReplay);
+  }
 });
 
 test('AdminAuthV1 private login, current role, refresh, revocation and route boundaries with business Gateway down', async t=>{
