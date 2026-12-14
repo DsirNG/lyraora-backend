@@ -127,6 +127,8 @@ import { D1SystemLogMapper } from "./mappers/d1-system-log-mapper.js";
 import { SystemLogService } from "./services/system-log-service.js";
 
 interface CoreEnvironment extends ServiceEnvironment, SmsLoginSettings, ConfigCenterConnection {
+  ADMIN_LOG_URL?: string;
+  LOG_OPERATOR_TOKEN?: string;
   STORAGE_SERVICE_URL?: string;
   STORAGE_SERVICE_TOKEN?: string;
   STORAGE_ADMIN_TOKEN?: string;

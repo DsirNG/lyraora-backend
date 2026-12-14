@@ -1,5 +1,6 @@
 packages:
   - "services/gateway"
+  - "services/admin-logs"
   - "services/config-center"
   - "services/core"
   - "services/agent"

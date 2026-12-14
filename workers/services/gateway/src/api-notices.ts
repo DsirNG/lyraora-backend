@@ -1,6 +1,12 @@
 /** Additional public business notices shared by the API language boundary. */
 export const businessNotices: Record<string, string> = Object.fromEntries(`
 模型供应商管理未启用，请在管理端“模型接入与默认回退”中开启模型网关|Model provider management is disabled. Enable the model gateway in the administration model connection settings.
+日志来源无效|Invalid log source
+历史日志仅供查阅|Archived logs are read-only
+日志清理范围无效|Invalid log retention period
+管理日志服务暂不可用|The admin log service is temporarily unavailable
+日志查询已达每日上限|The daily log query limit has been reached
+日志查询参数无效|Invalid log query parameters
 云凭证导入失败|Cloud credential import failed
 云凭证服务尚未配置|Cloud credential service is not configured
 号码认证已绑定云凭证，请刷新查看|Phone verification already has a cloud credential binding. Refresh to view it

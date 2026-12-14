@@ -20,6 +20,12 @@ importers:
 
   packages/runtime: {}
 
+  services/admin-logs:
+    dependencies:
+      '@dinqor/worker-runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+
   services/agent:
     dependencies:
       '@dinqor/worker-runtime':

@@ -1,3 +1,4 @@
+import { sendLogSamples, type LogWriterConfig } from "./mappers/admin-log-writer.js";
 import {
   adminSuccess,
   apiError,
@@ -51,7 +52,7 @@ export interface GatewayDynamicConfig {
   governance: Partial<Record<DownstreamServiceName, ServiceGovernanceRule>>;
 }
 
-export interface GatewayClusterEnv {
+export interface GatewayClusterEnv extends LogWriterConfig {
   GATEWAY_CONFIG_DB?: D1Binding;
   GATEWAY_CONFIG_MODE?: string;
   JWT_SECRET?: string;
@@ -648,10 +649,16 @@ export async function flushGatewayTraffic(env: GatewayClusterEnv): Promise<void>
   lastTrafficFlushMs = Date.now();
 
   try {
-    await fetchCoreInternalJson("/internal/admin/gateway-traffic/ingest", env, {
-      method: "POST",
-      body: JSON.stringify({ buckets, errors, logs }),
-    });
+    // Run independently: a Core/D1 failure must not suppress incident samples.
+    // Even a partially configured remote sink cannot silently resume raw Core logging.
+    const remote = Boolean(env.ADMIN_LOG_URL || env.LOG_WRITER_TOKEN);
+    await Promise.all([
+      remote ? sendLogSamples(env, logs) : undefined,
+      fetchCoreInternalJson("/internal/admin/gateway-traffic/ingest", env, {
+        method: "POST",
+        body: JSON.stringify({ buckets, errors, logs: remote ? [] : logs }),
+      }),
+    ]);
   } finally {
     flushInFlight = false;
   }

@@ -1,0 +1,11 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "dinqor-admin-logs",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-10",
+  "workers_dev": true,
+  "preview_urls": false,
+  "secrets": { "required": ["LOG_WRITER_TOKEN", "LOG_OPERATOR_TOKEN"] },
+  "triggers": { "crons": ["17 * * * *"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "dinqor-admin-logs", "migrations_dir": "migrations" }]
+}

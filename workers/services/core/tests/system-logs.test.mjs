@@ -145,3 +145,28 @@ test("handleSystemLogAdminRequest rejects non-admin and serves admin queries", a
   assert.equal(body.code, 200);
   assert.equal(body.data.total, 0);
 });
+
+test('remote logs require a current administrator; archive is read only and an outage never switches stores',async t=>{
+  const repo=createInMemoryRepository(), service=new SystemLogService(repo);
+  const env={ADMIN_LOG_URL:'https://dinqor-admin-logs.fixture.workers.dev',LOG_OPERATOR_TOKEN:'o'.repeat(40)};
+  const call=(role,path='',method='GET')=>handleSystemLogAdminRequest(new Request('https://core.internal/api/admin/system-logs'+path,{
+    method,headers:{authorization:'Bearer private','x-user-id':'999','x-user-role':'ADMIN'},
+  }),env,{authenticateAccessToken:async()=>({kind:'authenticated',user:{id:37,role}})},service);
+  const fetch=t.mock.method(globalThis,'fetch',async()=>Response.json({code:200,data:{source:'admin',sampled:true,records:[]}}));
+  assert.equal((await call('USER')).status,403);
+  assert.equal((await call('ADMIN','?source=legacy','DELETE')).status,403);
+  assert.equal((await call('ADMIN','?olderThanHours=invalid','DELETE')).status,400);
+  assert.equal((await (await call('ADMIN','?source=legacy')).json()).data.source,'legacy');
+  assert.equal(fetch.mock.callCount(),0);
+  assert.equal((await (await call('ADMIN')).json()).data.source,'admin');
+  const [url,init]=fetch.mock.calls[0].arguments;
+  assert.equal(url,env.ADMIN_LOG_URL+'/internal/v1/logs/list');
+  assert.equal(init.headers['x-user-id'],'37');assert.equal(init.headers.authorization,undefined);
+  assert.equal(init.redirect,'manual');
+  assert.equal(init.headers['x-dinqor-service-token'],env.LOG_OPERATOR_TOKEN);
+  fetch.mock.mockImplementation(async()=>Response.json({code:429},{status:429}));
+  assert.equal((await call('ADMIN')).status,429);
+  fetch.mock.mockImplementation(async()=>{throw Error('down');});
+  assert.equal((await call('ADMIN')).status,503);
+  assert.equal((await call('ADMIN','','DELETE')).status,503);
+});
