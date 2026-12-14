@@ -513,7 +513,13 @@ function corsContext(
     && (request.method === "OPTIONS" || request.method === "POST")
     && /^\/api\/publishing\/(csdn|juejin|wechat_mp|weibo|zhihu|baijiahao|cnblogs|douyin|xiaohongshu|toutiao|51cto|jianshu|segmentfault|oschina|bilibili|tencent_dev|aliyun_dev)\/authorization\/extension\/[0-9a-f-]{36}\/complete$/i
       .test(new URL(request.url).pathname);
-  const allowed = configured.includes("*") || configured.includes(origin) || extensionCompletion;
+  // Credentialed browser requests require an exact origin. Older publications
+  // used '*' for the workspace: narrow that legacy value to our HTTPS sites.
+  const workspace = !env.ADMIN_GATEWAY_ORIGIN && configured.includes("*") &&
+    WORKSPACE_HTTPS_ORIGINS.some(site => site === origin);
+  const explicit = configured.includes(origin) && URL.canParse(origin) &&
+    new URL(origin).origin === origin && /^https?:\/\//.test(origin);
+  const allowed = workspace || explicit || extensionCompletion;
   return { origin, allowed, preflight };
 }
 

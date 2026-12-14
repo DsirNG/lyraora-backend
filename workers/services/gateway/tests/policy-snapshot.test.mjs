@@ -122,3 +122,22 @@ test('no HTTPS fallback or unverified policy on a local D1 outage',async t=>{
   await assert.rejects(resolveGatewayDynamicConfig({...env,GATEWAY_CONFIG_DB:{...broken}}));
   assert.equal(fetch.mock.callCount(),1);
 });
+
+test('legacy workspace wildcard only permits canonical HTTPS sites on both policy paths', async t=>{
+  for (const offline of [false,true]) {
+    const {env,policy}=setup(t);
+    policy.values.CORS_ALLOWED_ORIGINS='*,https://other.example,null';
+    env.GATEWAY_CONFIG_MODE='local';
+    if (offline) env.GATEWAY_CONFIG_DB={prepare:()=>({async first(){throw Error('quota');}})};
+    else await syncGatewayPolicy(env);
+    for (const origin of ['https://xiaod.dpdns.org','https://other.example','https://untrusted.invalid','https://dinqor-admin.pages.dev','https://xiaod.dpdns.org.invalid','null','*']) {
+      const valid=['https://xiaod.dpdns.org','https://other.example'].includes(origin);
+      for (const method of ['OPTIONS','GET']) {
+        const res=await gateway.fetch(new Request('https://gateway.test/healthz',{method,headers:{origin,'access-control-request-method':'GET'}}),env);
+        assert.equal(res.status,valid?(method==='OPTIONS'?204:200):403);
+        assert.equal(res.headers.get('access-control-allow-origin'),valid?origin:null);
+        assert.equal(res.headers.get('access-control-allow-credentials'),valid?'true':null);
+      }
+    }
+  }
+});
