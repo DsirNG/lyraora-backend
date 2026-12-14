@@ -27,10 +27,11 @@ export class AgentTaskTransferObject {
     const env = this.env;
     const until = Number(env.AGENT_TRANSFER_UNTIL);
     const source = env.AGENT_TRANSFER_ROLE === "source";
+    const verifyOnly = !source && request.url === "https://task-transfer.internal/v1/verify";
     if (env.AGENT_CUTOVER_MODE !== "frozen" || (!source && env.AGENT_TRANSFER_ROLE !== "destination") ||
         !Number.isSafeInteger(until) || until <= Date.now() || until > Date.now() + 3600_000 ||
         !env.AGENT_TRANSFER_EPOCH || !env.AGENT_TRANSFER_KEY || request.method !== "POST" ||
-        request.url !== `https://task-transfer.internal/v1/${source ? "snapshot" : "restore"}`) return deny(403);
+        (!verifyOnly && request.url !== `https://task-transfer.internal/v1/${source ? "snapshot" : "restore"}`)) return deny(403);
     try {
       const codec = await AgentTaskCapsule.create(env.AGENT_TRANSFER_EPOCH, env.AGENT_TRANSFER_KEY);
       const ownership = new D1TaskOwnershipMapper(env.DB, name =>
@@ -47,7 +48,7 @@ export class AgentTaskTransferObject {
           length <= 28 || length > MAX_CAPSULE_BYTES) return deny(400);
       const bytes = await request.arrayBuffer();
       if (bytes.byteLength !== length || Date.now() >= until) return deny(400);
-      return Response.json(await transfer.restore(bytes), { headers: { "cache-control": "no-store" } });
+      return Response.json(await transfer.restore(bytes, verifyOnly), { headers: { "cache-control": "no-store" } });
     } catch (error) {
       return deny(error instanceof TaskTransferConflict ? 409 : 503);
     }

@@ -73,12 +73,13 @@ export class AgentTaskTransferService {
     const bytes = encoder.encode(serialize(entries));
     return { body: await this.codec.seal(bytes), digest: await digest(bytes) };
   }
-  async restore(input: ArrayBuffer) {
+  async restore(input: ArrayBuffer, verifyOnly = false) {
     const entries = await this.codec.open(input);
     await this.verify(entries);
     const expected = serialize(entries);
     const matches = (current: TaskEntries) => serialize(current) === expected;
-    const outcome = await this.store.install(entries, matches);
+    // A verification pass must never fill a hole left by an interrupted transfer.
+    const outcome = verifyOnly ? "verified" : await this.store.install(entries, matches);
     const actual = await this.store.read();
     requireTask(matches(actual));
     return { outcome, digest: await digest(encoder.encode(serialize(actual))) };

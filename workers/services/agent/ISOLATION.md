@@ -184,6 +184,32 @@ do not rely on a missing queue or on disabling chat in runtime settings.
    consumer and scheduler. Keep the other side frozen. A code rollback to a version
    without this fence can restore writes: never do this with a second writer enabled.
 
+## Read-only object and queue inventory
+
+Use the same reviewed Wrangler OAuth profile as staging. Set `CF_CORE_ACCOUNT_ID`,
+`CF_AGENT_ACCOUNT_ID`, and select exactly the intended one via `CLOUDFLARE_ACCOUNT_ID`.
+Independently verify the active version of each respective Worker first. Run from `workers/`:
+
+```sh
+node scripts/agent-storage-check.mjs source <source-version-uuid>
+node scripts/agent-storage-check.mjs staging <staging-version-uuid>
+```
+
+The command accepts only the original production service or frozen staging. It checks the
+single 100% version before and after reading, resolves both namespace IDs from that
+version, and reads only Cloudflare storage metadata. It uses the Wrangler credential
+provider in-process via private stdio, not token arguments, raw configuration files or
+printed credentials. No DO fetch, queue pull/ack, D1 query or state change is involved.
+It follows the REST cursor through the **empty** terminal page, even after a short page,
+and compares namespace-local ID and storage-flag digests across two different page sizes.
+Only counts, summary digests, version, timestamp and queue measurements are emitted.
+
+Empty backlog is not proof that a consumer has stopped or that an in-flight task is
+complete. Stable object IDs do not prove stable contents or absence of alarms. Take new
+observations in the approved frozen window, compare to the reviewed source inventory,
+and separately check leases, last deliveries, scheduler state and external receipts.
+Source and target namespace-specific digests are **not** expected to match each other.
+
 ## Terminal task transfer: private, offline by default
 
 `src/task-transfer-entry.ts` is an alternate build for a reviewed maintenance window,
@@ -206,7 +232,14 @@ out). Never put these credentials in source, command arguments, logs or chat.
   Do not skip an object, overwrite a partial target, or treat an error as empty state.
   Compare source and destination counts and digests before enabling any writer. Retain
   the original objects. Revoke transfer access on both sides before resuming service.
-- `services/agent/tests/task-transfer.test.mjs` exercises local workerd/SQLite object
-  storage and D1 bindings. The inventory collector and cross-account relay are **not**
-  installed. The test harness is not a deployment template or authorization to transfer
-  real data. No production route or account is changed by these tests.
+- `durable-task-relay.ts` reads by source ID; the destination authenticates the capsule,
+  derives its logical name, chooses the correct namespace and returns a checked receipt.
+  The second pass calls `verify`, which can never create a missing task. These adapters
+  are exercised in local workerd/SQLite with real DO and D1 bindings, not public routes.
+- `scripts/agent-task-relay.mjs` handles a frozen batch through private `inspect` and
+  `copy` ports. Require a verified freeze, D1 parity, drained consumers and reconciliation.
+  A failed receipt stops the batch; review the failure before explicit same-run resume.
+  It checks unique destination IDs, every content digest, exact destination membership
+  and source stability. Only aggregate results leave the operator process. No automatic
+  production deployment, authenticated cross-account task transport or approval of live
+  evidence is supplied. Never implement the evidence port as hard-coded success flags.

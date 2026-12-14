@@ -4,6 +4,8 @@ import { checkPreWriteRollback, emptyReplica, manifest, rehearse, requireDrained
 import { rehearseTasks, taskDigest } from './agent-task-rehearsal.mjs';
 import { AgentImageTaskService } from '../services/agent/.test-build/services/agent-image-task-service.js';
 import { AgentPresentationTaskService } from '../services/agent/.test-build/services/agent-presentation-task-service.js';
+import { collectNamespace, inspectAgentStorage, queueObservation, requireSameInventory } from './agent-object-inventory.mjs';
+import {transferFrozenTasks} from './agent-task-relay.mjs';
 
 function fixture(t) {
   const db=emptyReplica();
@@ -202,4 +204,137 @@ test('independent frozen inventory catches missing rows, sequence drift and part
   assert.throws(()=>requireInventory(proof,read()),/inventory/);
   db.exec("UPDATE sqlite_sequence SET seq=90 WHERE name='agent_conversation'; DELETE FROM agent_event");
   assert.throws(()=>requireInventory(proof,read()),/inventory/);
+});
+
+const ns='a'.repeat(32), ns2='b'.repeat(32);
+const id=n=>n.toString(16).padStart(64,'0');
+const stored=n=>({id:id(n),hasStoredData:true});
+const page=(result,cursor='')=>({success:true,result,result_info:{count:result.length,cursor}});
+const bindings=[{type:'durable_object_namespace',name:'IMAGE_TASKS',class_name:'AgentImageTaskObject',namespace_id:ns},
+  {type:'durable_object_namespace',name:'PRESENTATION_TASKS',class_name:'AgentPresentationTaskObject',namespace_id:ns2}];
+
+test('read-only control plane follows short-page cursors and checks both worklists twice without disclosing IDs',async()=>{
+  const limits=[],seen=[];
+  const response=await inspectAgentStorage('dinqor-agent',bindings,async path=>{
+    const url=new URL(path,'https://api.invalid');
+    if (url.pathname==='/queues') return {success:true,result:[{queue_id:ns,queue_name:url.searchParams.get('name'),
+      producers_total_count:1,consumers_total_count:1}]};
+    if (url.pathname===`/queues/${ns}/metrics`) return {success:true,result:{backlog_count:0,backlog_bytes:0,oldest_message_timestamp_ms:0}};
+    const name=url.pathname.split('/')[4];
+    assert.equal(url.pathname,`/workers/durable_objects/namespaces/${name}/objects`);
+    assert.ok([ns,ns2].includes(name));
+    const size=Number(url.searchParams.get('limit')),offset=Number(url.searchParams.get('cursor')||0);
+    if (!offset) limits.push(size);
+    const n=name===ns?145:15;
+    const rows=Array.from({length:Math.min(n-offset,size)},(_,i)=>stored(i+offset));
+    seen.push(rows.length);
+    return page(rows,rows.length?String(offset+rows.length):'');
+  });
+  assert.deepEqual(limits,[100,100,73,73]);
+  assert.deepEqual(seen,[100,45,0,15,0,73,72,0,15,0]);
+  assert.equal(response.objects.IMAGE_TASKS.summary.stored,145);
+  assert.equal(response.objects.PRESENTATION_TASKS.summary.stored,15);
+  assert.equal([...response.objects.IMAGE_TASKS.storedIds()].length,145);
+  assert.equal(JSON.stringify(response).includes(id(42)),false);
+  assert.equal(response.queues.runs.empty,true);
+  await assert.rejects(inspectAgentStorage('dinqor-agent',[bindings[0],bindings[0]],()=>assert.fail()),/inventory/);
+});
+
+test('inventory never treats partial pages, unknown storage flags, duplicate IDs or listing drift as drained',async()=>{
+  const read=async rows=>collectNamespace(ns,async(_,cursor)=>cursor?page([]):page(rows,'next'));
+  for (const invalid of [null, {success:false}, {...page([]),errors:[{}]},page([stored(1)]),
+      {...page([]),result_info:{count:0}}, {...page([]),result_info:{cursor:'',count:1}},
+      page([{id:id(1)}],'a'),page([{id:'bad',hasStoredData:true}],'a'),page([],'cycle')])
+    await assert.rejects(collectNamespace(ns,async()=>invalid),/inventory/);
+  await assert.rejects(collectNamespace(ns,async(_,cursor)=>page([stored(cursor?2:1)],'cycle')),/inventory/);
+  await assert.rejects(collectNamespace(ns,async(_,cursor)=>page([stored(1)],cursor?'another':'first')),/inventory/);
+  const first=await read([stored(2),stored(1)]),second=await read([stored(1),stored(2)]);
+  requireSameInventory(first,second);
+  const changed=await read([stored(1),{...stored(2),hasStoredData:false}]);
+  assert.deepEqual([...changed.storedIds()],[id(1)]);
+  assert.throws(()=>requireSameInventory(first,changed),/inventory/);
+  const replaced=await read([stored(1),stored(3)]);
+  assert.throws(()=>requireSameInventory(first,replaced),/inventory/);
+});
+
+test('no queue messages are pulled: backlog requires all three explicit zero metrics',()=>{
+  const q={producers_total_count:1,consumers_total_count:0};
+  const metrics={backlog_count:0,backlog_bytes:0,oldest_message_timestamp_ms:0};
+  for (const k of Object.keys(metrics)) {
+    assert.equal(queueObservation(q,{...metrics,[k]:1}).empty,false);
+    for (const v of [-1,undefined,null,'0']) assert.throws(()=>queueObservation(q,{...metrics,[k]:v}),/metadata/);
+  }
+  assert.throws(()=>queueObservation({},metrics),/metadata/);
+  assert.throws(()=>queueObservation(q,null),/metadata/);
+});
+
+async function frozenBatch() {
+  const epoch='synthetic-run-transfer',until=Date.now()+120000;
+  const counts={IMAGE_TASKS:145,PRESENTATION_TASKS:15};
+  const installed={IMAGE_TASKS:new Set(),PRESENTATION_TASKS:new Set()};
+  const queue={consumers:0,empty:true,messages:0,bytes:0};
+  const state={mode:'frozen',schedulerOff:true,lateWork:false,queues:{runs:queue,'runs-dlq':queue}};
+  async function inventory(target) {
+    const objects={};
+    for (const [kind,n] of Object.entries(counts)) {
+      const rows=target?[...installed[kind]].map(value=>({id:value,hasStoredData:true})):Array.from({length:n},(_,i)=>stored(i+1));
+      const namespace=(target?'e':'a')+(kind==='IMAGE_TASKS'?'1':'2').repeat(31);
+      objects[kind]=await collectNamespace(namespace,async(_,cursor,limit)=>{
+        const i=Number(cursor??0),records=rows.slice(i,i+limit);
+        return page(records,records.length?String(i+records.length):'');
+      });
+    }
+    return {...state,objects};
+  }
+  const inspect=async()=>({epoch,until,d1Parity:true,reconciled:true,neverActivated:true,
+    source:await inventory(false),destination:await inventory(true)});
+  const copy=async(kind,sourceId,action)=>{
+    const targetId=id(1000+Number.parseInt(sourceId,16));
+    const exists=installed[kind].has(targetId);
+    if (action==='verify') assert.ok(exists);
+    else installed[kind].add(targetId);
+    return {targetId,outcome:action==='verify'?'verified':exists?'unchanged':'installed',digest:sourceId};
+  };
+  return {epoch,inspect,copy,installed,queue};
+}
+
+test('160-task handoff resumes a lost receipt, then independently verifies every target and final inventories',async()=>{
+  const f=await frozenBatch();
+  let calls=0;
+  await assert.rejects(transferFrozenTasks({...f,copy:async(...args)=>{
+    const result=await f.copy(...args);
+    if (++calls===17) throw Error('lost response');
+    return result;
+  }}),/lost response/);
+  assert.equal(f.installed.IMAGE_TASKS.size,17);
+  await assert.rejects(transferFrozenTasks(f),/incomplete/);
+  const proof=await transferFrozenTasks({...f,resume:true});
+  assert.deepEqual(proof.summary.IMAGE_TASKS,{installed:128,unchanged:17,verified:145});
+  assert.deepEqual(proof.summary.PRESENTATION_TASKS,{installed:15,unchanged:0,verified:15});
+  assert.equal((await transferFrozenTasks({...f,resume:true})).digest,proof.digest);
+  assert.ok(!JSON.stringify(proof).includes(id(1001)));
+});
+
+test('tasks stop on live consumers, expired windows, mismatched targets, digest changes and late work',async()=>{
+  for (const field of ['reconciled','d1Parity','neverActivated','until']) {
+    const f=await frozenBatch();
+    await assert.rejects(transferFrozenTasks({...f,inspect:async()=>({...await f.inspect(),[field]:false})}),/incomplete/);
+    assert.equal(f.installed.IMAGE_TASKS.size,0);
+  }
+  for (const error of ['consumer','collision','digest','late','swap']) {
+    const f=await frozenBatch();
+    if (error==='consumer') f.queue.consumers=1;
+    let reads=0;
+    await assert.rejects(transferFrozenTasks({...f,inspect:async()=>{
+      if (++reads===2 && error==='swap') {f.installed.IMAGE_TASKS.delete(id(1001));f.installed.IMAGE_TASKS.add(id(9999));}
+      const state=await f.inspect();
+      if (reads===3 && error==='late') state.source.lateWork=true;
+      return state;
+    },copy:async(...args)=>{
+      const result=await f.copy(...args);
+      if (error==='collision') result.targetId=id(1001);
+      if (error==='digest' && args[2]==='verify') result.digest=id(9999);
+      return result;
+    }}),/incomplete/);
+  }
 });

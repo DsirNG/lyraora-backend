@@ -69,6 +69,7 @@ test('capsules reject wrong epochs, keys and tampering; an interrupted installat
 const harness=`
 import {AgentImageTaskObject,AgentPresentationTaskObject} from './controllers/agent-task-transfer-object.js';
 import {AgentTaskCapsule} from './services/agent-task-transfer-service.js';
+import {deliverTaskCapsule,readSourceCapsule} from './mappers/durable-task-relay.js';
 class Fixture {
   constructor(state,env,source) {this.state=state; this.env=env; this.source=source;}
   async fetch(req){
@@ -82,7 +83,7 @@ class Fixture {
     }
     if (path==='/inspect') return Response.json({keys:[...(await state.storage.list()).keys()],alarm:await state.storage.getAlarm()});
     const ns=source?env.LEFT:env.RIGHT;
-    const ObjectType=req.headers.get('kind')==='image'?AgentImageTaskObject:AgentPresentationTaskObject;
+    const ObjectType=state.id.toString()===ns.idFromName('image-9-2-call').toString()||req.headers.get('kind')==='image'?AgentImageTaskObject:AgentPresentationTaskObject;
     const object=new ObjectType(state,{DB:source?env.SOURCE:env.DEST,IMAGE_TASKS:ns,PRESENTATION_TASKS:ns,
       AGENT_CUTOVER_MODE:'frozen',AGENT_TRANSFER_ROLE:source?'source':'destination',AGENT_TRANSFER_KEY:env.KEY,
       AGENT_TRANSFER_EPOCH:'fixture-transfer-epoch',AGENT_TRANSFER_UNTIL:String(Date.now()+60000)});
@@ -97,11 +98,18 @@ export default {async fetch(req,env){
   let name=url.searchParams.get('name');
   let path=url.pathname;
   const body=await req.arrayBuffer();
-  if (path==='/route') {
+  if (path==='/relay') {
     const codec=await AgentTaskCapsule.create('fixture-transfer-epoch',env.KEY);
-    try { name=await codec.destinationName(body,req.headers.get('x-agent-task-sha256')); }
-    catch { return new Response(null,{status:409}); }
-    path='/v1/restore';
+    try {
+      const kind=name.startsWith('image-')?'IMAGE_TASKS':'PRESENTATION_TASKS';
+      const capsule=await readSourceCapsule(env.LEFT,env.LEFT.idFromName(name).toString());
+      const mode=req.headers.get('mode');
+      if (mode==='wrong-digest') capsule.digest='0'.repeat(64);
+      const result=await deliverTaskCapsule(env.RIGHT,mode==='wrong-kind'?(kind==='IMAGE_TASKS'?'PRESENTATION_TASKS':'IMAGE_TASKS'):kind,
+        codec,capsule,mode==='verify'?'verify':'restore');
+      if (result.targetId!==env.RIGHT.idFromName(name).toString()) throw Error('target mismatch');
+      return Response.json({digest:result.digest,outcome:result.outcome});
+    } catch { return new Response(null,{status:409}); }
   }
   return ns.get(ns.idFromName(name)).fetch('https://task-transfer.internal'+path,{method:'POST',body,
     headers:{kind:name.startsWith('image-')?'image':'presentation','content-type':'application/octet-stream'}});
@@ -147,13 +155,15 @@ test('workerd: two SQLite DO namespaces and two D1s enforce task IDs, file owner
       await dest.prepare('UPDATE agent_attachment SET user_id=7 WHERE id=13').run();
     }
     assert.deepEqual(await (await call('target',name,'inspect')).json(),{keys:[],alarm:null});
-    const route=hash=>runtime.dispatchFetch('http://test/route',{method:'POST',body,headers:{'x-agent-task-sha256':hash}});
-    assert.equal((await route('0'.repeat(64))).status,409);
-    const copies=await Promise.all([route(digest),route(digest)]);
+    const relay=mode=>runtime.dispatchFetch('http://test/relay?'+new URLSearchParams({name}),{method:'POST',headers:{mode}});
+    for(const mode of ['verify','wrong-kind','wrong-digest']) assert.equal((await relay(mode)).status,409);
+    assert.deepEqual(await (await call('target',name,'inspect')).json(),{keys:[],alarm:null});
+    const copies=await Promise.all([relay('restore'),relay('restore')]);
     assert.deepEqual(copies.map(r=>r.status),[200,200]);
     const copiesJson=await Promise.all(copies.map(r=>r.json()));
     assert.deepEqual(copiesJson.map(r=>r.outcome).sort(),['installed','unchanged']);
     assert.ok(copiesJson.every(r=>r.digest===digest));
+    assert.deepEqual(await (await relay('verify')).json(),{outcome:'verified',digest});
     assert.deepEqual(await (await call('target',name,'inspect')).json(),{keys:entries.map(([k])=>k).sort(),alarm:null});
     // An independently valid, but divergent, snapshot cannot replace a completed install.
     const changed=structuredClone(entries);
@@ -162,7 +172,8 @@ test('workerd: two SQLite DO namespaces and two D1s enforce task IDs, file owner
     const conflict=await call('source',name,'v1/snapshot');
     assert.equal(conflict.status,200);
     assert.equal((await call('target',name,'v1/restore',await conflict.arrayBuffer())).status,409);
-    assert.deepEqual(await (await route(digest)).json(),{outcome:'unchanged',digest});
+    assert.equal((await relay('verify')).status,409);
+    assert.deepEqual(await (await call('target',name,'v1/verify',body)).json(),{outcome:'verified',digest});
     await call('source',name,'seed',JSON.stringify({entries:[],alarm:true}));
     assert.equal((await call('source',name,'v1/snapshot')).status,409);
   }
