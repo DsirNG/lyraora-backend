@@ -19,6 +19,7 @@ interface LoginInput {
 type RateLimitRule = { namespace: string; identifier: string; limit: number };
 
 export interface IdentityAccountControllerDependencies {
+  adminOnly: boolean;
   accounts: IdentityAccountService;
   phoneBinding: PhoneBindingService;
   verificationCodes: VerificationCodeService;
@@ -101,6 +102,7 @@ async function login(
     }
     user = await dependencies.accounts.findByEmailOrUsername(email);
     if (!user) {
+      if (dependencies.adminOnly) return apiError(403, "无权访问");
       // 新邮箱先作为待关联身份持有，短信验证手机号后再创建主账号或关联既有手机号主账号。
       const pendingBindToken = await dependencies.phoneBinding.createPendingBind({
         kind: "new_email",
@@ -125,6 +127,12 @@ async function login(
     }
     user = await dependencies.accounts.authenticatePassword(account, input.password, pepper);
     if (!user) return authBusinessError(1001, "用户名或密码错误；旧账号请先重置密码");
+  }
+  // The private management entrypoint must never enroll users, issue phone-binding
+  // invitations or settle registration credits, even after successful verification.
+  if (dependencies.adminOnly) {
+    if (user.status !== 1 || user.role !== "ADMIN") return apiError(403, "无权访问");
+    return dependencies.createTokenResponse(user);
   }
   if (user.status !== 1) return authBusinessError(1001, "账号已被禁用，请联系管理员");
   if (!hasVerifiedPhoneAccess(user)) {

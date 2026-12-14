@@ -131,3 +131,41 @@ test('Core routes SMS through its existing JWT session issuer and disabled-by-de
   assert.equal(claims.role,'USER');assert.ok(result.data.refreshToken);assert.equal(result.data.userInfo.email,null);
   assert.ok(!JSON.stringify(result).includes(phone));
 });
+
+test('private SMS verifies once, permits only enabled existing admins and makes no registration changes',async t=>{
+  const {handleAdminAuth}=await import('../.test-build/index.js');
+  const admin=workerWithAdminSettings({fetch:handleAdminAuth},'core');
+  const s=setup(t),old=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=old;});
+  globalThis.fetch=async url=>{
+    assert.equal(url,'https://dypnsapi.aliyuncs.com/');
+    return Response.json({Code:'OK',Success:true,Model:{VerifyResult:'PASS'}});
+  };
+  const env={...s.env,DB:s.db.binding,INTERNAL_SERVICE_TOKEN:'internal'};
+  const call=(path,input)=>admin.fetch(new Request('https://core.test/api/auth/sms/'+path,{
+    method:'POST',body:JSON.stringify(input),headers:{'x-dinqor-client-ip':'ip'}
+  }),env);
+  const count=()=>s.db.sqlite.prepare('SELECT count(*) n FROM sys_user').get().n;
+  for(const [idx,role,active] of [[0,null,1],[1,'USER',1],[2,'ADMIN',0],[3,'ADMIN',1]]){
+    const address=phone.slice(0,-1)+idx;
+    const send=await call('send',{phone:address,consent:true});
+    assert.equal(send.status,200);
+    const {data:{challenge}}=await send.json();
+    if(role){
+      const hash=s.db.sqlite.prepare('SELECT phone_hash FROM auth_sms_challenge WHERE id=?').get(challenge).phone_hash;
+      s.db.sqlite.prepare('INSERT INTO sys_user(username,phone_hash,role,status,registration_grant_pending) VALUES(?,?,?,?,1)')
+        .run('fixture'+idx,hash,role,active);
+    }
+    const before=count();
+    const payload={phone:address,code:'123456',consent:true,challenge,adminOnly:false};
+    const response=await call('login',payload);
+    assert.equal(response.status,role==='ADMIN' && active?200:403);
+    const result=await response.json();
+    if(response.ok) assert.equal((await verifyAccessToken(result.data.accessToken,env.JWT_SECRET)).role,'ADMIN');
+    else assert.equal(result.data,null);
+    assert.equal(count(),before);
+    assert.equal((await call('login',payload)).status,400);
+  }
+  assert.equal(s.db.sqlite.prepare('SELECT COUNT(*) n FROM sys_user WHERE phone_masked IS NOT NULL OR registration_grant_pending<>1').get().n,0);
+  assert.equal(s.db.sqlite.prepare('SELECT COUNT(*) n FROM points_ledger').get().n,0);
+});

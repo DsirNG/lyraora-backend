@@ -72,9 +72,13 @@ export class SmsLoginService {
     if(!await this.repository.consume(challenge,this.now())) throw new SmsLoginError(400,'验证码错误或已过期');
     return {phoneHash:hash,phoneMasked:maskMainlandPhone(phone),phoneTail:phone.slice(-4)};
   }
-  async login(phone:unknown,code:unknown,challenge:unknown,consent:unknown,ip:string) {
+  async login(phone:unknown,code:unknown,challenge:unknown,consent:unknown,ip:string,adminOnly=false) {
     const verified=await this.verifyPhoneCode(phone,code,challenge,consent,ip);
     let user=await this.repository.findUser(verified.phoneHash);
+    if(adminOnly) {
+      if(!user || user.status!==1 || user.role!=='ADMIN') throw new SmsLoginError(403,'无权访问');
+      return user;
+    }
     if(!user) user=await this.repository.createUser(verified.phoneHash,verified.phoneMasked,`phone_${crypto.randomUUID().replace(/-/g,'')}`,`DinQor${verified.phoneTail}`)
       ?? await this.repository.findUser(verified.phoneHash);
     if(!user) throw new SmsLoginError(503,'账号暂时无法创建');

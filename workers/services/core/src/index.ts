@@ -338,7 +338,7 @@ async function handleCoreRequest(
     const wechatAccountBinding = new WechatAccountBindingService(identityAccounts);
     const identityProfiles = new IdentityProfileService(identityMapper);
     const identitySessions = new IdentitySessionService(identityMapper);
-    const issueIdentity = (user: UserRow) => adminAuth && user.role !== "ADMIN"
+    const issueIdentity = (user: UserRow) => adminAuth && (user.role !== "ADMIN" || user.status !== 1)
       ? Promise.resolve(apiError(403, "无权访问")) : createTokenResponse(user, env, identitySessions);
     const wechatCredentials = new WechatCredentialService(identityMapper, env.WECHAT_MINIAPP_ENV_VERSION);
     const wechatCodeExchange = new WechatCodeExchangeMapper();
@@ -472,7 +472,8 @@ async function handleCoreRequest(
       const smsLoginResponse = await handleSmsLoginRequest(request,
         smsService,
         issueIdentity,
-        userId => grantRegistrationPoints(env, billingService, userId));
+        userId => grantRegistrationPoints(env, billingService, userId),
+        adminAuth);
       if (smsLoginResponse) return smsLoginResponse;
     }
     const phoneBindingResponse = await handlePhoneBindingRequest(request, {
@@ -485,6 +486,7 @@ async function handleCoreRequest(
     });
     if (phoneBindingResponse) return phoneBindingResponse;
     const identityAccountResponse = await handleIdentityAccountRequest(request, {
+      adminOnly: adminAuth,
       accounts: identityAccounts,
       phoneBinding: phoneBindingService,
       verificationCodes,

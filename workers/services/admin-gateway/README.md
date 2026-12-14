@@ -13,6 +13,12 @@ reuses routing middleware locally; no public request header selects the private 
   `ADMIN_LOG_URL` and the scoped `LOG_WRITER_TOKEN` for diagnostic samples. With a partial
   login binding configuration requests fail closed. There is no retry via a different
   upstream after a failed sign-in. Do not copy user session secrets into the edge.
+- After successful password, email or SMS verification, management sign-in accepts
+  only an existing active administrator. Never provision a new user, produce pending
+  binding invitations, backfill profile fields or grant consumer registration credits
+  on this path. Rate limits and one-time code consumption still apply. The caller cannot
+  change the policy using request headers or body fields. Ordinary site registration
+  and verified phone binding remain on the business service.
 - On rollback restore the previous admin Worker **before** removing the Core entrypoint.
   Keep account records, refresh sessions, billing, queues and databases untouched.
 - Smoke-check `/api/auth/me` and `/api/auth/sms/config` on the production management site:

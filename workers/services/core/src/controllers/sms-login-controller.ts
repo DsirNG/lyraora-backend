@@ -5,7 +5,8 @@ import type { IdentityUser } from '../interfaces/identity-repository.js';
 import { readJsonObject } from './http-input.js';
 
 export async function handleSmsLoginRequest(request:Request,service:SmsLoginService,
-  createTokenResponse:(user:IdentityUser)=>Promise<Response>,grant:(id:number)=>Promise<void>):Promise<Response|null> {
+  createTokenResponse:(user:IdentityUser)=>Promise<Response>,grant:(id:number)=>Promise<void>,
+  adminOnly=false):Promise<Response|null> {
   const path=new URL(request.url).pathname;
   if(!['/api/auth/sms/config','/api/auth/sms/send','/api/auth/sms/login'].includes(path)) return null;
   let response:Response;
@@ -19,7 +20,11 @@ export async function handleSmsLoginRequest(request:Request,service:SmsLoginServ
       else {
         const ip=request.headers.get('x-dinqor-client-ip')?.slice(0,128)||'unknown';
         if(path.endsWith('/send')) response=jsonResponse({code:200,message:'success',data:await service.send(input.phone,input.consent,ip)});
-        else { const user=await service.login(input.phone,input.code,input.challenge,input.consent,ip);await grant(user.id);response=await createTokenResponse(user); }
+        else {
+          const user=await service.login(input.phone,input.code,input.challenge,input.consent,ip,adminOnly);
+          if(!adminOnly) await grant(user.id);
+          response=await createTokenResponse(user);
+        }
       }
     }
   } catch(error) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { afterEach, mock } from "node:test";
-import rawCoreWorker from "../.test-build/index.js";
+import rawCoreWorker, {handleAdminAuth} from "../.test-build/index.js";
 import { workerWithAdminSettings } from "../../../scripts/admin-settings-fixture.mjs";
 const coreWorker = workerWithAdminSettings(rawCoreWorker, "core");
 import { signJwtToken } from "../.test-build/auth.js";
@@ -550,4 +550,40 @@ test("administrator user routes paginate, protect roles, and invalidate disabled
   assert.equal(env.DB.users.find((user) => user.id === target.id).authVersion, 1);
   const staleSession = await coreWorker.fetch(request("/api/auth/me", { token: targetToken }), env);
   assert.equal(staleSession.status, 401);
+});
+
+test('private management login never enrolls emails, binds phones or grants consumer credits', async () => {
+  const {env,mail,redisState}=environment();
+  const admin=workerWithAdminSettings({fetch:handleAdminAuth},'core');
+  const login=body=>admin.fetch(request('/api/auth/login',{method:'POST',body}),env);
+  const denied=async response=>{
+    assert.equal(response.status,403);
+    const payload=await response.json();
+    assert.equal(payload.code,403);
+    assert.equal(payload.data,null);
+  };
+  const code=await admin.fetch(request('/api/auth/code?email=first%40example.com'),env);
+  assert.equal(code.status,200);
+  await denied(await login({account:'first@example.com',type:'code',code:mail.getDeliveredCode(),adminOnly:false}));
+  assert.equal(env.DB.users.length,0);
+  const password=await hashPassword('fixture-pass',env.AUTH_PASSWORD_PEPPER);
+  const seed=(username,role,phoneHash)=>env.DB.seedUser({username,role,password,phoneHash,registrationGrantPending:1});
+  seed('unbound','USER',null);
+  seed('customer','USER','bound');
+  seed('manager','ADMIN',null);
+  const call=account=>login({account,password:'fixture-pass',adminOnly:false});
+  await denied(await call('unbound'));
+  await denied(await call('customer'));
+  assert.equal([...redisState.values.keys()].some(k=>k.includes('phone-bind')),false);
+  const response=await call('manager');
+  assert.equal(response.status,200);
+  const {data}=await response.json();
+  assert.equal(data.userInfo.role,'ADMIN');
+  assert.ok(data.accessToken && data.refreshToken);
+  assert.equal(data.pendingPhoneBind,false);
+  env.DB.users.find(u=>u.username==='manager').status=0;
+  await denied(await call('manager'));
+  assert.deepEqual(env.DB.ledger,[]);
+  assert.equal(env.DB.pointAccounts.size,0);
+  assert.ok(env.DB.users.every(u=>u.registrationGrantPending===1));
 });
