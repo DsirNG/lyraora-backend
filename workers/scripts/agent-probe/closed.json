@@ -1,0 +1,10 @@
+{
+  "name": "dinqor-agent-transport-check",
+  "main": "closed.mjs",
+  "compatibility_date": "2026-10-10",
+  "workers_dev": false,
+  "preview_urls": true,
+  "routes": [],
+  "triggers": {"crons": []},
+  "observability": {"enabled": false}
+}

@@ -89,3 +89,37 @@ node --test scripts/control-plane-drill.test.mjs scripts/agent-cutover.test.mjs
   external effect, no target writer activation and matching source/target baseline digests.
   A missing observation (including D1 error 7500) is **not zero**. Matching hashes alone
   never authorize a switch. Reconcile all changes manually after enabling the new writer.
+
+## Cross-account cloud transport check (explicit opt-in)
+
+Use only on the dedicated empty staging database, never with real identities or customer
+material. `node scripts/agent-probe/run.mjs build` bundles locally. The separate transport
+host `dinqor-agent-transport-check` belongs on the Agent account only. The initial deployment
+uses `scripts/agent-probe/closed.json` after checking account and name ownership. Its only
+handler returns 404; it has no public production URL, storage, service bindings, consumers,
+secrets or timers. Do not enable preview URLs on `dinqor-agent-staging` itself.
+
+From `workers/`, select the same accounts as the dark deployment and run
+`node scripts/agent-probe/run.mjs verify`. This command creates short-lived **preview**
+deployments, not production versions. It ignores preview base configs, generates temporary
+credentials per invocation, and permits only fixed checks. The business-account previews
+use the Gateway target resolver and synthetic Core identity/model responses. The other
+account runs the Agent handler against the empty staging D1. Only the conversation-list
+GET is forwarded, without projected identity or user-controlled parameters. A successful
+run requires anonymous denial, a 200 empty list, model-config round-trip, a rejected
+synthetic stale identity, stable deployments and unchanged empty business counts. No
+real account login, model execution, charge, or production configuration is tested.
+
+The runner removes the exact previews it created. If interrupted, confirm the unique
+`check-<role>-<run>` preview names from that run on their respective hosts, remove only
+those previews and verify deployment versions and staging counts before repeating. The
+handlers fail closed after 12 minutes even if cleanup was interrupted. Never use a
+Worker deletion or a production rollback to remove a preview.
+
+If the operator workstation cannot connect directly to `workers.dev`, use `verify-cloud`
+instead of `verify`. This also creates a unique disposable Pages project on the Agent
+account with one preview branch, never an existing site. Its only checked endpoint accepts
+a temporary proof, makes anonymous checks and calls the fixed Gateway preview. The client
+holds only a digest, not the proof. Cleanup removes only that new project and the test
+previews. If interrupted, reconcile the run ID from the operation log before retrying.
+Both modes require Node.js, the local Wrangler dependency and `curl` with TLS validation.
