@@ -1,3 +1,4 @@
+import { managedProbeMove } from "@dinqor/worker-runtime/agent-topology";
 import type { HealthProbe, RegisteredService, RegistryInput, ServiceRegistryRepository } from "../interfaces/service-registry.js";
 import { permittedHealthUrl } from "./service-health-policy.js";
 
@@ -52,6 +53,8 @@ export class ServiceRegistryService {
     );
     const registered: string[] = [];
     const skipped: string[] = [];
+    const moved: string[] = [], review: string[] = [];
+    const relocating = entries.filter(item => item.previousHealthUrl !== undefined);
     let needsProbe = false;
     for (const raw of entries) {
       const name = typeof raw.name === "string" ? raw.name.trim() : "";
@@ -63,6 +66,32 @@ export class ServiceRegistryService {
           ? raw.intervalSeconds
           : 1800;
       const current = existingByKey.get(key);
+      if (raw.previousHealthUrl !== undefined) {
+        // Never use the legacy interval upgrade to overwrite an operator-edited probe during a move.
+        if (environment !== "production" || raw.owner !== "dinqor-cluster" ||
+            !managedProbeMove(name, raw.previousHealthUrl, raw.healthUrl) ||
+            !permittedHealthUrl(raw.healthUrl, this.allowedHosts)) {
+          review.push(name);
+          continue;
+        }
+        if (current) {
+          if (current.owner !== raw.owner || current.name !== name || current.environment !== environment) {
+            review.push(name);
+          } else if (current.healthUrl === raw.healthUrl) {
+            skipped.push(name);
+          } else if (current.healthUrl !== raw.previousHealthUrl) {
+            review.push(name);
+          } else {
+            const saved = await this.save({ ...current, healthUrl: raw.healthUrl }, actor, current.id);
+            if (typeof saved === "object") {
+              existingByKey.set(key, saved);
+              moved.push(name);
+              needsProbe = true;
+            } else review.push(name);
+          }
+          continue;
+        }
+      }
       if (current) {
         if (
           current.owner === "dinqor-cluster" &&
@@ -103,6 +132,8 @@ export class ServiceRegistryService {
         existingByKey.set(key, saved);
         registered.push(name);
         needsProbe = true;
+      } else if (raw.previousHealthUrl !== undefined) {
+        review.push(name);
       } else {
         skipped.push(name);
       }
@@ -110,7 +141,19 @@ export class ServiceRegistryService {
     if (needsProbe) {
       await this.run();
     }
-    return { registered, skipped };
+    if (!relocating.length) return { registered, skipped };
+    // Re-read once after all conditional updates. A successful insert or stale skipped row alone
+    // is not a receipt for this batch, and a concurrent operator edit must block acceptance.
+    const final = await this.repository.list();
+    const verified: string[] = [];
+    for (const { name, healthUrl } of relocating) {
+      if (typeof name !== "string" || review.includes(name)) continue;
+      const matches = final.filter(row => row.name === name && row.environment === "production");
+      if (matches.length === 1 && matches[0].owner === "dinqor-cluster" && matches[0].healthUrl === healthUrl) {
+        verified.push(name);
+      } else review.push(name);
+    }
+    return { registered, skipped, moved, review, verified };
   }
   async run() {
     const now = this.clock();

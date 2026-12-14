@@ -300,3 +300,44 @@ receipt. A draft is not a publication, and a failed, missing or superseded recor
 rule out a remote side effect. Even a matching timestamp does not prove attribution.
 Reconcile with the owner and provider before cutover. Never replay, mark a call successful,
 clear a lease or release the migration gate from this report.
+
+## Gateway writer and monitoring consistency
+
+`AGENT_WRITER_MODE` is a deployment setting on the Gateway, not the Agent's
+`AGENT_CUTOVER_MODE`. Leaving the writer mode and `AGENT_PREVIOUS_ORIGIN` absent retains
+legacy behavior. No new routing mode is enabled by the checked-in Wrangler config.
+
+| Gateway mode | Required transport | Purpose |
+| --- | --- | --- |
+| `source` | Original `AGENT_SERVICE` binding, no `AGENT_SERVICE_URL` | Pin the original writer before migration, or after an approved rollback. |
+| `isolated` | Remove `AGENT_SERVICE`; set `AGENT_SERVICE_URL` to the exact approved production `https://dinqor-agent.<account-subdomain>.workers.dev` origin | Route only to the isolated installation. Never use staging or preview URLs. |
+
+Verify the actual hostname against the destination account and deployment independently;
+syntax validation cannot prove ownership. Both modes still require service authentication.
+Never place a token in settings, the URL or a request from the browser. With a pin, stale
+per-service URL overrides cannot route traffic or shared settings elsewhere. Other governance
+features, including maintenance, are unchanged. Unknown or conflicting modes fail closed.
+Remove any old Agent override in the authoritative policy and check the replicated version
+before ever considering returning to legacy behavior. Do not leave a source binding in an
+isolated configuration even as a fallback. Verify both admin and user ingress versions.
+
+Update Core before using the new registry contract. During an authorized registry sync the
+Gateway uses the same origin for Agent health and the storage, PPT, document and sandbox
+checks. Core moves only cluster-owned production entries whose previous URL exactly matches
+the canonical probe and whose replacement passes the host allowlist. It preserves lifecycle,
+interval, threshold, history and custom descriptions. Custom addresses and revision conflicts
+require review. A batch can be partially applied: require a fresh read-back of all five entries,
+empty `review`, and successful individual probes before acceptance; never infer that an error
+rolled updates back. With `source` on an authorized rollback, `AGENT_PREVIOUS_ORIGIN` must
+name the exact former isolated origin to reconcile those probes in reverse. It is not a traffic
+fallback. Review the previously merged host allowlist separately. Do not run cluster bootstrap
+while frozen: it also fans out runtime settings and can write to several services.
+
+The ordinary `deploy:all` plan targets the original account only. Its read-only preflight
+requires stable 100% versions, the original Gateway → Agent and Agent → Core bindings,
+the original database, queue and no transfer, writer pin or active freeze. Re-publishing a
+Gateway with an existing policy D1 also requires the matching `GATEWAY_CONFIG_MODE`.
+A failed check must stop deployment, not be worked around using raw deploy commands.
+Use `--offline` only with `--dry-run`. No deployment tool here approves migration, data
+rollback, activating a new writer or starting consumers. Those require independent evidence
+and the approved operator window above.

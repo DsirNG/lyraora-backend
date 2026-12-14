@@ -24,6 +24,10 @@
       "types": "./src/control-transfer.ts",
       "default": "./src/control-transfer.ts"
     },
+    "./agent-topology": {
+      "types": "./src/agent-topology.ts",
+      "default": "./src/agent-topology.ts"
+    },
     "./settings": {
       "types": "./src/settings.ts",
       "default": "./src/settings.ts"

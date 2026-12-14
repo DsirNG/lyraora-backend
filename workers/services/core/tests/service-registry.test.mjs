@@ -185,3 +185,34 @@ test("autoRegister idempotently registers allowed cluster services and probes th
     assert.equal(upgraded.intervalSeconds, 1800);
   } finally { db.close(); }
 });
+
+test('moving managed probes is reversible and preserves operator changes and history',async t=>{
+  const db=testD1(new URL('../migrations/',import.meta.url));
+  t.after(()=>db.close());
+  const host='dinqor-agent.fixture-target.workers.dev',prior='dinqor-agent.dinqor.workers.dev';
+  const repo=new D1ServiceRegistryMapper(db.binding);
+  const service=new ServiceRegistryService(repo,{check:async()=>probeResult(true)},[prior,host,'health.example.com'].join(','));
+  const entry={...input,name:'dinqor-agent',owner:'dinqor-cluster',intervalSeconds:900,failureThreshold:5,healthUrl:`https://${prior}/healthz`};
+  const first=await service.save(entry,1);
+  await service.run();
+  const next={...entry,previousHealthUrl:entry.healthUrl,healthUrl:`https://${host}/healthz`,description:'bootstrap',intervalSeconds:1800};
+  assert.deepEqual((await service.autoRegister([next],2)).moved,['dinqor-agent']);
+  const actual=await repo.find(first.id);
+  assert.equal(actual.revision,2);
+  assert.equal(actual.healthUrl,next.healthUrl);
+  for(const field of ['intervalSeconds','description','failureThreshold','lifecycle'])assert.equal(actual[field],entry[field]);
+  assert.equal((await service.history(first.id)).length,2);
+  assert.deepEqual((await service.autoRegister([next],2)).skipped,['dinqor-agent']);
+  assert.equal((await repo.find(first.id)).revision,2);
+  assert.deepEqual((await service.autoRegister([{...entry,previousHealthUrl:next.healthUrl}],2)).moved,['dinqor-agent']);
+  assert.equal((await repo.find(first.id)).healthUrl,entry.healthUrl);
+  for(const bad of [{healthUrl:`https://${host}/another`},{healthUrl:'https://dinqor-agent.unapproved.workers.dev/healthz'},
+    {owner:'custom'},{environment:'qa'},{previousHealthUrl:input.healthUrl}]) {
+    assert.deepEqual((await service.autoRegister([{...next,...bad}],2)).review,['dinqor-agent']);
+  }
+  const custom=await service.save({...entry,healthUrl:input.healthUrl,revision:3,lifecycle:'paused',intervalSeconds:60},1,first.id);
+  assert.deepEqual((await service.autoRegister([next],2)).review,['dinqor-agent']);
+  assert.equal((await repo.find(first.id)).revision,custom.revision);
+  assert.equal((await repo.find(first.id)).healthUrl,input.healthUrl);
+  assert.equal((await repo.find(first.id)).lifecycle,'paused');
+});

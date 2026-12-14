@@ -1,3 +1,4 @@
+import { agentProbePaths, isolatedAgentOrigin, sourceAgentOrigin } from "@dinqor/worker-runtime/agent-topology";
 import { sendLogSamples, type LogWriterConfig } from "./mappers/admin-log-writer.js";
 import {
   adminSuccess,
@@ -66,6 +67,9 @@ export interface GatewayClusterEnv extends LogWriterConfig {
   CORE_SERVICE_TOKEN?: string;
   CORE_SERVICE?: WorkerServiceBinding;
   ADMIN_AUTH_SERVICE?: WorkerServiceBinding;
+  /** Deployment only. Unset preserves legacy routing until the reviewed cutover. */
+  AGENT_WRITER_MODE?: string;
+  AGENT_PREVIOUS_ORIGIN?: string;
   AGENT_SERVICE_URL?: string;
   AGENT_SERVICE_TOKEN?: string;
   AGENT_SERVICE?: WorkerServiceBinding;
@@ -198,6 +202,22 @@ export function parseServiceBaseUrl(value: string | undefined): URL | null {
   }
 }
 
+// Keep user requests and control-plane fanout on the same writer, even with a stale policy snapshot.
+function pinnedAgent(env: GatewayClusterEnv) {
+  if (env.AGENT_WRITER_MODE === "source" && env.AGENT_SERVICE && env.AGENT_SERVICE_URL === undefined &&
+      (env.AGENT_PREVIOUS_ORIGIN === undefined || isolatedAgentOrigin(env.AGENT_PREVIOUS_ORIGIN))) {
+    return { origin: sourceAgentOrigin, previous: env.AGENT_PREVIOUS_ORIGIN, binding: env.AGENT_SERVICE };
+  }
+  if (env.AGENT_WRITER_MODE === "isolated" && env.AGENT_SERVICE === undefined &&
+      env.AGENT_PREVIOUS_ORIGIN === undefined && isolatedAgentOrigin(env.AGENT_SERVICE_URL)) {
+    return { origin: env.AGENT_SERVICE_URL, previous: sourceAgentOrigin, binding: undefined };
+  }
+  return null;
+}
+
+const hasWriterPin = (env: GatewayClusterEnv) =>
+  env.AGENT_WRITER_MODE !== undefined || env.AGENT_PREVIOUS_ORIGIN !== undefined;
+
 export async function resolveDownstreamTarget(
   service: DownstreamServiceName,
   env: GatewayClusterEnv,
@@ -218,6 +238,12 @@ export async function resolveDownstreamTarget(
       binding = env.CORE_SERVICE;
       break;
     case "agent":
+      if (hasWriterPin(env)) {
+        const pin = pinnedAgent(env);
+        if (!pin) return { baseUrl: null, binding: undefined, token: undefined };
+        return { baseUrl: pin.binding ? null : new URL(pin.origin), binding: pin.binding,
+          token: await resolveOutgoingServiceToken(env.AGENT_SERVICE_TOKEN, env.CLUSTER_INTERNAL_SECRET, "agent") };
+      }
       configuredUrl = env.AGENT_SERVICE_URL;
       explicitToken = env.AGENT_SERVICE_TOKEN;
       binding = env.AGENT_SERVICE;
@@ -1165,7 +1191,7 @@ export async function handleGatewayTopologyRequest(
       governance: {
         maintenance: Boolean(rule.maintenance),
         maintenanceMessage: rule.maintenanceMessage ?? null,
-        upstreamUrlOverride: rule.upstreamUrlOverride ?? null,
+        upstreamUrlOverride: svc === "agent" && hasWriterPin(env) ? null : rule.upstreamUrlOverride ?? null,
       },
       traffic24h: byServiceTraffic.get(svc) ?? {
         service: svc,
@@ -1273,6 +1299,9 @@ export async function handleServiceGovernanceUpdateRequest(
     typeof body.upstreamUrlOverride === "string"
       ? body.upstreamUrlOverride.trim()
       : undefined;
+  if (svc === "agent" && hasWriterPin(env) && upstreamUrlOverride) {
+    return apiError(409, "Agent 写入端由部署配置固定，不能通过服务治理切换");
+  }
   if (upstreamUrlOverride && !parseHttpsOriginUrl(upstreamUrlOverride)) {
     return apiError(400, "上游服务地址必须使用无凭据的 HTTPS 协议");
   }
@@ -1365,11 +1394,9 @@ export async function handleServiceGovernanceUpdateRequest(
   return adminSuccess({
     service: svc,
     revision: nextConfig.revision,
-    governance: nextConfig.governance[svc] ?? {
-      maintenance: false,
-      maintenanceMessage: null,
-      upstreamUrlOverride: null,
-    },
+    governance: svc === "agent" && hasWriterPin(env)
+      ? { maintenance: false, maintenanceMessage: null, ...nextConfig.governance[svc], upstreamUrlOverride: null }
+      : nextConfig.governance[svc] ?? { maintenance: false, maintenanceMessage: null, upstreamUrlOverride: null },
   });
 }
 
@@ -1477,7 +1504,6 @@ const CANONICAL_REGISTRY_ALLOWED_HOSTS = [
   "api.xiaodongding.dpdns.org",
   "dinqor-gateway.dinqor.workers.dev",
   "dinqor-core.dinqor.workers.dev",
-  "dinqor-agent.dinqor.workers.dev",
   "dinqor-payment.dinqor.workers.dev",
   "dinqor-platform-integration.dinqor-web.workers.dev",
   "dinqor-content-automation.dinqor-web.workers.dev",
@@ -1509,7 +1535,6 @@ const CANONICAL_REGISTRY_SERVICES = [
     environment: "production",
     owner: "dinqor-cluster",
     description: "AI Agent & Presentation Worker (auto-registered)",
-    healthUrl: "https://dinqor-agent.dinqor.workers.dev/healthz",
     intervalSeconds: 1800,
     failureThreshold: 3,
   },
@@ -1554,7 +1579,6 @@ const CANONICAL_REGISTRY_SERVICES = [
     environment: "production",
     owner: "dinqor-cluster",
     description: "OSS Storage Center Container via Agent Authenticated Probe (auto-registered)",
-    healthUrl: "https://dinqor-agent.dinqor.workers.dev/internal/admin/external-diagnostics/storage",
     intervalSeconds: 1800,
     failureThreshold: 3,
   },
@@ -1563,7 +1587,6 @@ const CANONICAL_REGISTRY_SERVICES = [
     environment: "production",
     owner: "dinqor-cluster",
     description: "PPT Container Renderer via Agent Authenticated Probe (auto-registered)",
-    healthUrl: "https://dinqor-agent.dinqor.workers.dev/internal/admin/external-diagnostics/ppt-renderer",
     intervalSeconds: 1800,
     failureThreshold: 3,
   },
@@ -1572,7 +1595,6 @@ const CANONICAL_REGISTRY_SERVICES = [
     environment: "production",
     owner: "dinqor-cluster",
     description: "Document Converter Container via Agent Authenticated Probe (auto-registered)",
-    healthUrl: "https://dinqor-agent.dinqor.workers.dev/internal/admin/external-diagnostics/document-converter",
     intervalSeconds: 1800,
     failureThreshold: 3,
   },
@@ -1581,11 +1603,21 @@ const CANONICAL_REGISTRY_SERVICES = [
     environment: "production",
     owner: "dinqor-cluster",
     description: "Python Code Sandbox Container via Agent Authenticated Probe (auto-registered)",
-    healthUrl: "https://dinqor-agent.dinqor.workers.dev/internal/admin/external-diagnostics/code-sandbox",
     intervalSeconds: 1800,
     failureThreshold: 3,
   },
 ] as const;
+
+function registryEntries(env: GatewayClusterEnv) {
+  const pin = pinnedAgent(env);
+  return CANONICAL_REGISTRY_SERVICES.map(entry => {
+    if ("healthUrl" in entry) return entry;
+    const path = agentProbePaths.get(entry.name);
+    if (!path) throw new Error("Missing managed Agent probe path");
+    return { ...entry, healthUrl: (pin?.origin ?? sourceAgentOrigin) + path,
+      ...(pin?.previous ? { previousHealthUrl: pin.previous + path } : {}) };
+  });
+}
 
 async function bootstrapDownstreamService(
   serviceName: DownstreamServiceName,
@@ -1611,7 +1643,8 @@ async function bootstrapDownstreamService(
         operator: operatorId,
         defaults: CANONICAL_SERVICE_DEFAULTS[serviceName],
         ...(serviceName === "core"
-          ? { mergeCsv: { SERVICE_REGISTRY_ALLOWED_HOSTS: [...CANONICAL_REGISTRY_ALLOWED_HOSTS] } }
+          ? { mergeCsv: { SERVICE_REGISTRY_ALLOWED_HOSTS: [...CANONICAL_REGISTRY_ALLOWED_HOSTS,
+              new URL(pinnedAgent(env)?.origin ?? sourceAgentOrigin).hostname] } }
           : {}),
       }),
       redirect: "manual",
@@ -1640,6 +1673,9 @@ export async function handleClusterBootstrapRequest(
   operatorId: number,
   env: GatewayClusterEnv,
 ): Promise<Response> {
+  if (hasWriterPin(env) && (!pinnedAgent(env) || !(await resolveDownstreamTarget("agent", env)).token)) {
+    return apiError(503, "Agent 写入端配置不完整");
+  }
   const extraOrigins = env.CORS_ALLOWED_ORIGINS
     ? env.CORS_ALLOWED_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean)
     : [];
@@ -1697,12 +1733,21 @@ export async function handleClusterBootstrapRequest(
       method: "POST",
       body: JSON.stringify({
         operator: operatorId,
-        entries: CANONICAL_REGISTRY_SERVICES,
+        entries: registryEntries(env),
       }),
     },
   );
 
   await refreshGatewayDynamicConfig(env);
+  if (pinnedAgent(env)?.previous) {
+    const registry = registryRes.data;
+    const verified = registry?.verified;
+    if (!registryRes.ok || !Array.isArray(registry?.review) || registry.review.length !== 0 ||
+        !Array.isArray(verified) || verified.length !== agentProbePaths.size ||
+        ![...agentProbePaths.keys()].every(name => verified.includes(name))) {
+      return apiError(503, "Agent 监控地址未全部确认，请核对服务注册表");
+    }
+  }
 
   return adminSuccess({
     gateway: {

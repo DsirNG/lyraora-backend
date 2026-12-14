@@ -338,3 +338,35 @@ test('tasks stop on live consumers, expired windows, mismatched targets, digest 
     }}),/incomplete/);
   }
 });
+
+test('legacy deployment guard stops before a mixed release, transfer, writer pin or database change',async()=>{
+  const {verifyOriginalAgent}=await import('./agent-deploy-guard.mjs');
+  const agentDatabase=crypto.randomUUID(),policyDatabase=crypto.randomUUID();
+  const releaseId=crypto.randomUUID();
+  function fixture(change,drift=false){
+    const agent=[{name:'CORE_SERVICE',type:'service',service:'dinqor-core'},
+      {name:'DB',type:'d1',id:agentDatabase},{name:'AGENT_RUNS',type:'queue'}];
+    const gateway=[{name:'AGENT_SERVICE',type:'service',service:'dinqor-agent'},
+      {name:'GATEWAY_CONFIG_DB',type:'d1',id:policyDatabase},{name:'GATEWAY_CONFIG_MODE',type:'plain_text',text:'local'}];
+    const versions=[{version_id:releaseId,percentage:100}];
+    change?.({agent,gateway,versions});
+    let n=0;
+    return {agentDatabase,policyDatabase,deployGateway:true,policyMode:'local',async read(cmd,action,...args){
+      if(cmd==='deployments' && action==='status') {
+        if(++n===3 && drift) versions[0].version_id=crypto.randomUUID();
+        return {versions};
+      }
+      assert.equal(cmd,'versions');assert.equal(action,'view');
+      return {resources:{bindings:args.at(-1)==='dinqor-agent'?agent:gateway}};
+    }};
+  }
+  await verifyOriginalAgent(fixture());
+  for(const change of [({agent})=>agent.push({name:'AGENT_CUTOVER_MODE',text:'drain'}),
+    ({agent})=>agent.push({name:'AGENT_TRANSFER_ROLE',text:'source'}),({agent})=>agent[1].id=crypto.randomUUID(),
+    ({gateway})=>gateway.push({name:'AGENT_WRITER_MODE',text:'isolated'}),({gateway})=>gateway.shift(),
+    ({gateway})=>gateway[2].text='mirror',({versions})=>versions[0].percentage=90]) {
+    await assert.rejects(verifyOriginalAgent(fixture(change)),/single-writer/);
+  }
+  await assert.rejects(verifyOriginalAgent(fixture(null,true)),/single-writer/);
+  await assert.rejects(verifyOriginalAgent({...fixture(),policyMode:undefined}),/single-writer/);
+});

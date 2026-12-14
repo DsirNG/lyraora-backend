@@ -1,3 +1,4 @@
+import { verifyOriginalAgent } from "./agent-deploy-guard.mjs";
 import { createHmac, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { access, readFile, unlink, writeFile } from "node:fs/promises";
@@ -333,13 +334,12 @@ async function fetchExistingWorkerSecrets(workerName, accountCtx) {
       { captureStdout: true, extraEnv: accountCtx.extraEnv },
     );
     const list = JSON.parse(stdout);
-    return new Set(
-      Array.isArray(list)
-        ? list.map((item) => String(item.name ?? "")).filter(Boolean)
-        : [],
-    );
+    if (!Array.isArray(list) || list.some(item => typeof item?.name !== "string" || !item.name)) {
+      throw new Error("Invalid secret inventory");
+    }
+    return new Set(list.map(item => item.name));
   } catch {
-    return new Set();
+    throw new Error(`Cannot verify existing secret names for ${workerName}; refusing to replace them`);
   }
 }
 
@@ -402,6 +402,7 @@ async function main() {
   const skipSecrets = args.has("--skip-secrets");
   const forceSecrets = args.has("--force-secrets");
   const offlineCheck = args.has("--offline");
+  if (offlineCheck && !dryRun) throw new Error("--offline requires --dry-run");
   const onlyIndex = process.argv.indexOf("--only");
   const onlyNames = onlyIndex === -1
     ? null
@@ -434,6 +435,11 @@ async function main() {
   }
   const envMap = { ...fileEnv, ...process.env };
 
+  const touchesAgent = DEPLOY_PLAN.some(step => ["gateway", "agent"].includes(step.name)) || !args.has("--skip-bootstrap");
+  if (touchesAgent && Object.keys(envMap).some(k => k.startsWith("AGENT_TRANSFER_") ||
+      ["AGENT_WRITER_MODE", "AGENT_PREVIOUS_ORIGIN", "AGENT_CUTOVER_MODE", "AGENT_SERVICE_URL"].includes(k))) {
+    throw new Error("deploy:all cannot change Agent topology or writer state");
+  }
   const core = DEPLOY_PLAN.find(step => step.name === "core");
   if (core && envMap.CONFIG_CENTER_MODE) {
     const mode = envMap.CONFIG_CENTER_MODE;
@@ -509,19 +515,32 @@ async function main() {
     console.log("\n[DRY RUN] Split-Account Cluster Deployment Plan (Topological Order):");
     for (const [index, step] of DEPLOY_PLAN.entries()) {
       const map = remoteD1Maps.get(step.accountTarget) ?? new Map();
-      const d1Id = step.hasD1
-        ? map.get(step.remoteDatabaseName) ?? "(offline-placeholder)"
-        : "none";
+      const d1Id = !step.hasD1 ? "none" : map.has(step.remoteDatabaseName) ? "resolved" : "unverified";
       console.log(
         `  ${index + 1}. [${step.accountTarget}] ${step.name} (${step.workerName}) | D1: ${step.remoteDatabaseName ?? "none"} [${d1Id}] | Root secrets: ${step.secrets.join(", ")}`,
       );
     }
-    console.log("\n[DRY RUN] All checks passed. Existing live Worker vars & secrets are preserved automatically.");
+    console.log("\n[DRY RUN] Plan only. No live writer, secret or deployment approval was verified.");
     return;
   }
 
   const tempFiles = [];
   const { cmd: wranglerCmd, prefix: wranglerPrefix } = wranglerInvocation();
+  const guardAgent = async () => {
+    if (!touchesAgent) return;
+    const ctx = accountContexts.get("dinqor");
+    const databases = remoteD1Maps.get("dinqor");
+    await verifyOriginalAgent({
+      agentDatabase: databases.get("dinqor-agent"), policyDatabase: databases.get("dinqor-gateway-config"),
+      policyMode: gateway?.policyMode, deployGateway: Boolean(gateway),
+      read: async (...args) => {
+        const raw = await runCommand(wranglerCmd, [...wranglerPrefix, ...args, "--json", ...ctx.profileArgs],
+          { captureStdout: true, extraEnv: ctx.extraEnv });
+        try { return JSON.parse(raw); } catch { throw new Error("Worker deployment metadata unavailable"); }
+      },
+    });
+  };
+  await guardAgent();
 
   try {
     const deployConfigs = new Map();
@@ -621,6 +640,7 @@ async function main() {
       const accountCtx = accountContexts.get(step.accountTarget);
       const cwd = resolve(workspace, `services/${step.name}`);
       const cfgFile = basename(deployConfigs.get(step.name));
+      if (step.name === "gateway" || step.name === "agent") await guardAgent();
       console.log(`  -> Deploying [${step.accountTarget}] ${step.workerName}...`);
       await runCommand(wranglerCmd, [
         ...wranglerPrefix,
@@ -633,6 +653,7 @@ async function main() {
     }
 
     if (!args.has("--skip-bootstrap")) {
+      await guardAgent();
       const gatewayOrigin = envMap.GATEWAY_PUBLIC_URL || "https://api.xiaodongding.dpdns.org";
       console.log(`5/5 Bootstrapping managed D1 cluster & service configurations via ${gatewayOrigin}...`);
       const token = signClusterGatewayToken(envMap.CLUSTER_INTERNAL_SECRET);

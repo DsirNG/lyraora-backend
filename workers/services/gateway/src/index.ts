@@ -842,7 +842,9 @@ export default {
 
     const upstreamUrl = new URL(`${url.pathname}${url.search}`, dest.baseUrl ?? `https://${route.service}.internal`);
     try {
-      const upstreamRequest = new Request(upstreamUrl, request);
+      const forwarded = new Request(upstreamUrl, request);
+      const upstreamRequest = route.service === "agent" && env.AGENT_WRITER_MODE === "isolated"
+        ? new Request(forwarded, { redirect: "manual" }) : forwarded;
       removeUntrustedHeaders(upstreamRequest.headers);
       addTrustedIdentity(upstreamRequest.headers, identity);
       upstreamRequest.headers.set("x-trace-id", traceId);

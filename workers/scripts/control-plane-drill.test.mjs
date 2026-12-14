@@ -16,7 +16,10 @@ import { CoreModelGatewayMapper } from '../services/agent/.test-build/mappers/co
 import content from '../services/content-automation/.test-build/index.js';
 
 // Only Redis and the network transport are doubles. Each Worker has its own migrated SQLite store.
-for (const split of [false,true]) test((split ? 'HTTPS split' : 'bound') + ' control outage: cold login, conversation, hot topics, admin isolation, recovery and forward rollback', async t => {
+for (const mode of ['bound','HTTPS split','source','isolated']) test(mode + ' control outage: cold login, conversation, hot topics, admin isolation, recovery and forward rollback', async t => {
+  const split=mode==='HTTPS split'||mode==='isolated';
+  const pinned=mode==='source'||mode==='isolated';
+  const agentHost=mode==='isolated'?'dinqor-agent.fixture-target.workers.dev':'agent.test';
   const database = name => {
     const db = testD1(new URL(`../services/${name}/migrations/`,import.meta.url));
     t.after(()=>db.close());
@@ -28,7 +31,10 @@ for (const split of [false,true]) test((split ? 'HTTPS split' : 'bound') + ' con
   const config = clusterService(centerEnv,'gateway');
   const origin = 'https://workspace.example', adminOrigin = 'https://admin.example';
   const publish = (revision,allowed) => config.save({revision,values:{CORS_ALLOWED_ORIGINS:allowed,GATEWAY_RATE_LIMIT_ENABLED:'true'},reset:[]},1);
-  await publish(0,origin);
+  if (pinned) {
+    await config.save({revision:0,values:{CORS_ALLOWED_ORIGINS:origin,GATEWAY_RATE_LIMIT_ENABLED:'true',
+      GATEWAY_MAINTENANCE_SERVICES:JSON.stringify({agent:{upstreamUrlOverride:'https://retired.example'}})},reset:[]},1);
+  } else await publish(0,origin);
   const base = {JWT_SECRET:'integration-fixture-key-only-not-for-production', AUTH_PASSWORD_PEPPER:'integration-fixture-pepper-only-not-for-production'};
   const password = 'offline-fixture-password';
   const hashed = await hashPassword(password,base.AUTH_PASSWORD_PEPPER);
@@ -54,9 +60,10 @@ for (const split of [false,true]) test((split ? 'HTTPS split' : 'bound') + ' con
   const hops=[];
   t.mock.method(globalThis,'fetch',async (input,init)=>{
     const req = new Request(input,init), url = new URL(req.url);
-    if (split && ['https://agent.test','https://core.test'].includes(url.origin)) {
+    if (split && ['https://'+agentHost,'https://core.test'].includes(url.origin)) {
       const toCore=url.hostname==='core.test';
       assert.equal(req.headers.get('x-dinqor-service-token'),toCore?'fixture-core':'fixture-agent');
+      if (mode==='isolated' && !toCore) assert.equal(req.redirect,'manual');
       hops.push(url.hostname+url.pathname);
       const reply=await (toCore?coreBinding:agentBinding).fetch(req);
       if (url.pathname.endsWith('/charge-tokens') && reply.ok && loseAck) {
@@ -80,7 +87,8 @@ for (const split of [false,true]) test((split ? 'HTTPS split' : 'bound') + ' con
   });
   const env={...base,CORE_SERVICE:coreBinding,CORE_SERVICE_TOKEN:'fixture-core', ADMIN_SITE_ORIGIN:adminOrigin,
     GATEWAY_CONFIG_MODE:'local',GATEWAY_CONFIG_DB:policy.binding,GATEWAY_RATE_LIMITER:{async limit(){return {success:true};}},
-    ...(split ? {AGENT_SERVICE_URL:'https://agent.test'} : {AGENT_SERVICE:agentBinding}),
+    ...(split ? {AGENT_SERVICE_URL:'https://'+agentHost} : {AGENT_SERVICE:agentBinding}),
+    ...(pinned?{AGENT_WRITER_MODE:mode}:{}),
     AGENT_SERVICE_TOKEN:'fixture-agent',CONTENT_AUTOMATION_SERVICE_URL:'https://content.test',CONTENT_AUTOMATION_SERVICE_TOKEN:'fixture-content'};
   const call=async(path,{manage=false,token,method='GET',body,expected=200,site=manage?adminOrigin:origin}={})=>{
     const req=new Request('https://gateway.test'+path,{method,headers:{origin:site,'content-type':'application/json','cf-connecting-ip':'192.0.2.12',...(token?{authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});
@@ -102,7 +110,7 @@ for (const split of [false,true]) test((split ? 'HTTPS split' : 'bound') + ' con
   const token=await login('reader',false);
   assert.equal((await call('/api/agent/conversations/313',{token})).conversation.title,'offline fixture');
   if (split) {
-    assert.ok(hops.includes('agent.test/api/agent/conversations/313'));
+    assert.ok(hops.includes(agentHost+'/api/agent/conversations/313'));
     conversations.sqlite.exec("INSERT INTO agent_conversation(id,user_id,title) VALUES(314,1,'not owned')");
     await call('/api/agent/conversations/314',{token,expected:404});
     const auth=new CoreAuthMapper(agentEnv);
@@ -123,6 +131,15 @@ for (const split of [false,true]) test((split ? 'HTTPS split' : 'bound') + ' con
     await billing.chargeTokens(charge);
     assert.equal(users.sqlite.prepare('SELECT balance FROM sys_user_points WHERE user_id=2').get().balance,8750);
     assert.equal(users.sqlite.prepare("SELECT count(*) n FROM points_ledger WHERE biz_key='fixture-call-313'").get().n,1);
+  }
+  if(pinned) {
+    const created=await call('/api/agent/conversations',{token,method:'POST',body:{content:'single fixture write'}});
+    assert.equal((await call('/api/agent/conversations/'+created.conversation.id,{token})).conversation.title,'single fixture write');
+    assert.equal(conversations.sqlite.prepare('SELECT count(*) n FROM agent_conversation WHERE user_id=2 AND title=?').get('single fixture write').n,1);
+    if(split) assert.equal(hops.filter(p=>p===agentHost+'/api/agent/conversations').length,1);
+    await call('/api/admin/services/agent/governance',{manage:true,token:operator,method:'PUT',
+      body:{upstreamUrlOverride:'https://retired.example'},expected:409});
+    assert.equal(centerCalls,before);
   }
   const board=await call('/api/hot-topics/boards?platform=weibo',{token});
   const topic=board.boards[0].items[0];
@@ -208,4 +225,68 @@ test('AdminAuthV1 private login, current role, refresh, revocation and route bou
     assert.equal((await handleAdminAuth(new Request('https://test'+path),env)).status,404);
   }
   assert.equal((await core.fetch(new Request('https://test/api/auth/me'),env,{waitUntil(){}})).status,401);
+});
+
+test('cluster bootstrap moves the five managed Agent probes together, then restores the original registry',async t=>{
+  const {handleClusterBootstrapRequest}=await import('../services/gateway/.test-build/cluster-control.js');
+  const {D1ServiceRegistryMapper}=await import('../services/core/.test-build/mappers/d1-service-registry-mapper.js');
+  const {ServiceRegistryService}=await import('../services/core/.test-build/services/service-registry-service.js');
+  const {agentProbePaths,sourceAgentOrigin}=await import('../packages/runtime/src/agent-topology.ts');
+  const db=testD1(new URL('../services/core/migrations/',import.meta.url));
+  t.after(()=>db.close());
+  const origin='https://dinqor-agent.fixture-target.workers.dev';
+  const repo=new D1ServiceRegistryMapper(db.binding),allowed=new Set(),sync=[],probe=[];
+  const handler=async req=>{
+    const url=new URL(req.url),body=req.body?await req.json():{};
+    let data={revision:1,values:{}};
+    if(url.pathname==='/internal/admin/bootstrap-runtime-settings' && body.mergeCsv) {
+      for(const host of body.mergeCsv.SERVICE_REGISTRY_ALLOWED_HOSTS) allowed.add(host);
+    }
+    if(url.pathname==='/internal/admin/services/auto-register') {
+      const registry=new ServiceRegistryService(repo,{async check(target){
+        probe.push(target);return {success:true,httpStatus:200,latencyMs:1,reason:'ok'};
+      }},[...allowed].join(','));
+      data=await registry.autoRegister(body.entries,1);
+    }
+    if(url.hostname!=='core.internal') sync.push([url.origin,url.pathname,req.redirect]);
+    return Response.json({code:200,data});
+  };
+  t.mock.method(globalThis,'fetch',async(input,init)=>handler(new Request(input,init)));
+  const bound={AGENT_SERVICE:{fetch:handler}};
+  const env={CORE_SERVICE:{fetch:handler},CLUSTER_INTERNAL_SECRET:'synthetic-cluster-test-only-secret-0001'};
+  for(const invalid of [{AGENT_WRITER_MODE:'isolated',...bound,AGENT_SERVICE_URL:origin},
+    {AGENT_WRITER_MODE:'isolated',AGENT_SERVICE_URL:sourceAgentOrigin},{AGENT_WRITER_MODE:'source'},
+    {AGENT_WRITER_MODE:'stale'},{AGENT_WRITER_MODE:'isolated',AGENT_SERVICE_URL:'https://dinqor-agent-staging.fixture-target.workers.dev'}]) {
+    assert.equal((await handleClusterBootstrapRequest(1,{...env,...invalid})).status,503);
+  }
+  assert.equal((await repo.list()).length,0);
+  assert.equal(sync.length,0);
+  for(const [settings,active,transport] of [[bound,sourceAgentOrigin,'https://agent.internal'],
+    [{AGENT_WRITER_MODE:'isolated',AGENT_SERVICE_URL:origin},origin,origin],
+    [{...bound,AGENT_WRITER_MODE:'source',AGENT_PREVIOUS_ORIGIN:origin},sourceAgentOrigin,'https://agent.internal']]) {
+    probe.length=sync.length=0;
+    const result=await handleClusterBootstrapRequest(1,{...env,...settings});
+    assert.equal(result.status,200);
+    const report=(await result.json()).data;
+    assert.equal(report.syncResults.agent,'ok');
+    assert.equal(report.services.agent.status,'ok');
+    if(settings.AGENT_WRITER_MODE) {
+      assert.equal(report.registry.moved.length,5);
+      assert.equal(report.registry.verified.length,5);
+      assert.deepEqual(report.registry.review,[]);
+    }
+    assert.deepEqual(sync,[[transport,'/internal/admin/shared-runtime-settings','manual'],
+      [transport,'/internal/admin/bootstrap-runtime-settings','manual']]);
+    const records=await repo.list();
+    assert.equal(agentProbePaths.size,5);
+    for(const [name,path] of agentProbePaths){
+      assert.equal(records.find(row=>row.name===name).healthUrl,active+path);
+      assert.ok(probe.includes(active+path));
+    }
+  }
+  const edited=(await repo.list()).find(row=>row.name==='dinqor-storage');
+  await repo.save(edited.id,{...edited,lifecycle:'paused',healthUrl:sourceAgentOrigin+'/operator'},edited.revision,2,new Date().toISOString());
+  const partial=await handleClusterBootstrapRequest(1,{...env,AGENT_WRITER_MODE:'isolated',AGENT_SERVICE_URL:origin});
+  assert.equal(partial.status,503);
+  assert.equal((await repo.find(edited.id)).healthUrl,sourceAgentOrigin+'/operator');
 });

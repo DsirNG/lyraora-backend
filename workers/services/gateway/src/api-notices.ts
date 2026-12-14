@@ -1,6 +1,9 @@
 /** Additional public business notices shared by the API language boundary. */
 export const businessNotices: Record<string, string> = Object.fromEntries(`
 模型供应商管理未启用，请在管理端“模型接入与默认回退”中开启模型网关|Model provider management is disabled. Enable the model gateway in the administration model connection settings.
+Agent 写入端由部署配置固定，不能通过服务治理切换|The Agent writer is fixed by the deployment and cannot be changed in service settings
+Agent 写入端配置不完整|The Agent writer configuration is incomplete
+Agent 监控地址未全部确认，请核对服务注册表|Some Agent monitoring endpoints could not be confirmed. Check the service registry
 日志来源无效|Invalid log source
 历史日志仅供查阅|Archived logs are read-only
 日志清理范围无效|Invalid log retention period
