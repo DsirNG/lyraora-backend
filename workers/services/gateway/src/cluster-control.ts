@@ -392,13 +392,18 @@ function checkedPolicy(revision: number, input: unknown) {
   return values;
 }
 
-export async function syncGatewayPolicy(env: GatewayClusterEnv): Promise<void> {
-  const db = env.GATEWAY_CONFIG_DB;
-  if (!db) throw new Error("Missing Gateway policy store");
+async function readAuthoritativePolicy(env: GatewayClusterEnv) {
   const result = await fetchCoreInternalJson("/internal/admin/cluster-settings/gateway", env);
   if (!result.ok || !result.data || result.data.enabled !== true || result.data.scope !== "gateway" || typeof result.data.revision !== "number") throw new Error("Gateway policy source unavailable");
   const revision = result.data.revision;
   const values = checkedPolicy(revision, result.data.values);
+  return { revision, values };
+}
+
+export async function syncGatewayPolicy(env: GatewayClusterEnv): Promise<void> {
+  const db = env.GATEWAY_CONFIG_DB;
+  if (!db) throw new Error("Missing Gateway policy store");
+  const {revision, values} = await readAuthoritativePolicy(env);
   const write = await db.prepare(`INSERT INTO gateway_policy(id,revision,policy,verified_at) VALUES(1,?,?,?)
     ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,policy=excluded.policy,verified_at=excluded.verified_at
     WHERE excluded.revision > gateway_policy.revision OR
@@ -408,20 +413,45 @@ export async function syncGatewayPolicy(env: GatewayClusterEnv): Promise<void> {
   dynamicConfigCache.delete(cacheNamespace(env));
 }
 
+const retryPolicyAfter = new WeakMap<D1Binding, number>();
+
+function cacheVerifiedPolicy(ns: string, config: GatewayDynamicConfig, expiresAt: number) {
+  const previous = dynamicConfigCache.get(ns)?.config;
+  if (previous && (previous.revision > config.revision || (previous.revision === config.revision &&
+      JSON.stringify(previous) !== JSON.stringify(config)))) throw new Error("Inconsistent Gateway policy");
+  dynamicConfigCache.set(ns, { config, refreshing: false, expiresAt });
+  return config;
+}
+
 async function localPolicy(env: GatewayClusterEnv): Promise<GatewayDynamicConfig> {
   const db = env.GATEWAY_CONFIG_DB;
   if (!db) throw new Error("Missing Gateway policy store");
   const ns = cacheNamespace(env);
   const hit = dynamicConfigCache.get(ns);
   if (hit && hit.expiresAt > Date.now()) return hit.config;
-  const row = await db.prepare("SELECT revision,policy,verified_at FROM gateway_policy WHERE id=1")
-    .first<{revision: number; policy: string; verified_at: number}>();
+  let row: { revision: number; policy: string; verified_at: number } | null;
+  try {
+    row = await db.prepare("SELECT revision,policy,verified_at FROM gateway_policy WHERE id=1")
+      .first<{revision: number; policy: string; verified_at: number}>();
+  } catch (error) {
+    // Only a failed read may use the authenticated publication source. Missing,
+    // expired or invalid snapshots still fail closed; never use env defaults.
+    if (!env.CORE_SERVICE || (retryPolicyAfter.get(db) ?? 0) > Date.now()) throw error;
+    try {
+      const {revision, values} = await readAuthoritativePolicy(env);
+      const config = parseDynamicConfigFromValues(revision, values);
+      return cacheVerifiedPolicy(ns, config, Date.now() + CONFIG_CACHE_TTL_MS);
+    } catch (failure) {
+      // Do not send every request to the control plane during a dual outage.
+      retryPolicyAfter.set(db, Date.now() + 5000);
+      throw failure;
+    }
+  }
   if (!row || !Number.isSafeInteger(row.verified_at) || row.verified_at > Date.now() + 60_000 || row.verified_at + MAX_POLICY_AGE <= Date.now()) {
     throw new Error("Gateway policy missing or expired");
   }
   const config = parseDynamicConfigFromValues(row.revision, checkedPolicy(row.revision, JSON.parse(row.policy)));
-  dynamicConfigCache.set(ns, { config, refreshing: false, expiresAt: Math.min(row.verified_at + MAX_POLICY_AGE, Date.now() + CONFIG_CACHE_TTL_MS) });
-  return config;
+  return cacheVerifiedPolicy(ns, config, Math.min(row.verified_at + MAX_POLICY_AGE, Date.now() + CONFIG_CACHE_TTL_MS));
 }
 
 export async function refreshGatewayDynamicConfig(

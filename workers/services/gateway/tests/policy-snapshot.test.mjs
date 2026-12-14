@@ -82,3 +82,43 @@ test('policy outage exposes only readable failure to exact production workspaces
   }
   assert.equal(fetch.mock.callCount(), 0);
 });
+
+test('a D1 read failure can use only verified policy from the authenticated Core binding', async t => {
+  const {env,fetch,policy}=setup(t);
+  env.GATEWAY_CONFIG_MODE='local';
+  env.GATEWAY_CONFIG_DB={prepare:()=>({async first(){throw Error('D1 unavailable');}})};
+  const url='https://gateway.test/healthz';
+  const request=()=>gateway.fetch(new Request(url,{headers:{Origin:'https://workspace.example'}}),env);
+  const ready=await request();
+  assert.equal(ready.status,200);
+  assert.equal(ready.headers.get('access-control-allow-origin'),'https://workspace.example');
+  assert.equal((await resolveGatewayDynamicConfig(env)).governance.agent.maintenance,true);
+  assert.equal(fetch.mock.callCount(),1);
+  const upstream=fetch.mock.calls[0].arguments[0];
+  assert.equal(new URL(upstream.url).pathname,'/internal/admin/cluster-settings/gateway');
+  assert.equal(upstream.headers.get('x-dinqor-service-token'),'test');
+  let now=Date.now()+16000; t.mock.method(Date,'now',()=>now);
+  policy.revision=4;
+  assert.equal((await request()).status,503);
+  assert.equal((await request()).status,503);
+  assert.equal(fetch.mock.callCount(),2); // One failed read, then short backoff.
+  now+=6000;
+  policy.revision=5;policy.values.GATEWAY_MAINTENANCE_SERVICES='{}';
+  assert.equal((await request()).status,503);
+  now+=6000;policy.revision=6;policy.enabled=false;
+  assert.equal((await request()).status,503);
+  now+=6000;fetch.mock.mockImplementation(async()=>Response.json({}, {status:503}));
+  assert.equal((await request()).status,503);
+});
+
+test('no HTTPS fallback or unverified policy on a local D1 outage',async t=>{
+  const {env,fetch}=setup(t);
+  const broken={prepare:()=>({async first(){throw Error('offline');}})};
+  env.GATEWAY_CONFIG_MODE='local';env.GATEWAY_CONFIG_DB=broken;
+  await assert.rejects(resolveGatewayDynamicConfig({...env,CORE_SERVICE:undefined,CORE_SERVICE_URL:'https://core.example'}));
+  await assert.rejects(resolveGatewayDynamicConfig({...env,CORE_SERVICE_TOKEN:undefined}));
+  assert.equal(fetch.mock.callCount(),0);
+  fetch.mock.mockImplementation(async()=>Response.json({data:{scope:'gateway',enabled:true,revision:1,values:{}}}));
+  await assert.rejects(resolveGatewayDynamicConfig({...env,GATEWAY_CONFIG_DB:{...broken}}));
+  assert.equal(fetch.mock.callCount(),1);
+});
