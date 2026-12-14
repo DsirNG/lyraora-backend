@@ -26,7 +26,19 @@ function isEndpoint(value: unknown): value is AgentModelEndpoint {
 export class CoreModelGatewayMapper implements AgentModelGateway {
   constructor(private readonly env: AgentModelEnvironment) {}
 
+  // Scoped to the execution graph, never shared across users, workers or configuration epochs.
+  private cached?: { until: number; value: Promise<{ managed: boolean; endpoints: AgentModelEndpoint[] }> };
+
   async candidates(): Promise<{ managed: boolean; endpoints: AgentModelEndpoint[] }> {
+    if (!this.cached || this.cached.until <= Date.now()) {
+      const value = this.loadCandidates();
+      this.cached = { until: Date.now() + 30_000, value };
+      value.catch(() => { if (this.cached?.value === value) this.cached = undefined; });
+    }
+    return structuredClone(await this.cached.value);
+  }
+
+  private async loadCandidates(): Promise<{ managed: boolean; endpoints: AgentModelEndpoint[] }> {
     if (this.env.CORE_SERVICE_URL && this.env.CORE_SERVICE_TOKEN) {
       const url = new URL("/internal/agent/model-config", this.env.CORE_SERVICE_URL);
       if (url.protocol !== "https:" && url.hostname !== "127.0.0.1" && url.hostname !== "localhost") {

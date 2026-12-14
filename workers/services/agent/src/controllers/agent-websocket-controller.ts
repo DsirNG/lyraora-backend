@@ -1,3 +1,4 @@
+import { replayDelay, replayPage } from "../services/agent-replay.js";
 import { apiError } from "@dinqor/worker-runtime";
 import type { WorkerExecutionContextLike } from "@dinqor/worker-runtime";
 import type { AgentRunService } from "../services/agent-run-service.js";
@@ -15,7 +16,6 @@ type UserResolver = () => Promise<number | Response>;
 type PairFactory = () => SocketPairLike | null;
 type UpgradeFactory = (client: SocketLike) => Response;
 
-const POLL_INTERVAL_MS = 500;
 const HEARTBEAT_INTERVAL_MS = 20_000;
 
 function positiveInteger(value: string | null): number | null {
@@ -94,8 +94,10 @@ export async function handleAgentWebSocketRequest(
 
   const stream = (async () => {
     try {
+      let emptyPages = 0, draining = false;
       while (open) {
-        const events = await service.listEventsAfter(conversationId, runVersion, cursor);
+        const {events, running} = await replayPage(service, userId, conversationId, runVersion, cursor);
+        emptyPages = events.length ? 0 : emptyPages + 1;
         for (const event of events) {
           if (!open) break;
           const frame = {
@@ -111,16 +113,14 @@ export async function handleAgentWebSocketRequest(
           }
         }
         if (!open) break;
-        const current = await service.getConversation(userId, conversationId);
-        if (!current || current.runVersion !== runVersion) {
-          close(1000, "turn superseded");
-          break;
-        }
+        if (events.length >= 100) continue;
+        if (draining) { close(1000, "turn ended"); break; }
+        if (!running) { draining = true; continue; }
         if (Date.now() - lastHeartbeatAt >= HEARTBEAT_INTERVAL_MS) {
           pair.server.send(JSON.stringify({ event: "ping" }));
           lastHeartbeatAt = Date.now();
         }
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+        await new Promise((resolve) => setTimeout(resolve, replayDelay(emptyPages)));
       }
     } catch {
       close(1011, "event stream unavailable");

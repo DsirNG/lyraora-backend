@@ -896,6 +896,10 @@ export class AgentRunService {
     return this.repository.findOwnedConversation(userId, conversationId);
   }
 
+  ownedEventPage(userId: number, conversationId: number, runVersion: number, cursor: number) {
+    return this.repository.ownedEventPage?.(userId, conversationId, runVersion, cursor);
+  }
+
   listEventsAfter(conversationId: number, runVersion: number, afterEventId: number): Promise<AgentRunEvent[]> {
     return this.repository.listEventsAfter(conversationId, runVersion, afterEventId);
   }

@@ -62,10 +62,10 @@ for (const count of [1, 100, 204]) {
       await repo.finishTurn(42, 7, v!, 'done');
     };
     if (count === 1) {
-      const list = repo.listEventsAfter.bind(repo);
-      repo.listEventsAfter = async (...args) => {
+      const list = repo.ownedEventPage.bind(repo);
+      repo.ownedEventPage = async (...args) => {
         const page = await list(...args);
-        repo.listEventsAfter = list;
+        repo.ownedEventPage = list;
         await finish();
         return page;
       };

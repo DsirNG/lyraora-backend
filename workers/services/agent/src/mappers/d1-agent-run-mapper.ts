@@ -571,6 +571,33 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     return !row || row.cancelRequested === 1;
   }
 
+  async ownedEventPage(userId: number, conversationId: number, runVersion: number, cursor: number) {
+    // Keep the owner row even for an empty page. One indexed read returns both the
+    // event cursor and a consistent state, without loading titles, plans or messages.
+    const page = await this.db.prepare(`
+      SELECT e.id, e.event_type AS eventType, e.data_content AS dataContent, e.created_at AS createdAt,
+             c.status, c.run_version AS activeVersion, c.updated_at AS updatedAt
+      FROM agent_conversation c LEFT JOIN agent_event e
+        ON e.conversation_id=c.id AND e.run_version=? AND e.id>?
+      WHERE c.id=? AND c.user_id=? ORDER BY e.id ASC LIMIT 100
+    `).bind(runVersion, cursor, conversationId, userId)
+      .all<{id:number|null;eventType:string;dataContent:string;createdAt:string;status:string;activeVersion:number;updatedAt:string}>();
+    recordD1Usage('agent.replay', page);
+    const state = page.results[0];
+    if (!state) return { events: [], running: false };
+    let running = state.activeVersion === runVersion && state.status === 'running';
+    if (running && Date.parse(state.updatedAt) < Date.now() - 180_000) {
+      // Preserve the stale-turn recovery and its conditional writes, including the final error event.
+      const current = await this.findOwnedConversation(userId, conversationId);
+      running = current?.runVersion === runVersion && current.status === 'running';
+    }
+    const events: AgentRunEvent[] = [];
+    for (const {id, eventType, dataContent, createdAt} of page.results) {
+      if (id !== null) events.push({id, eventType, dataContent, createdAt});
+    }
+    return { events, running };
+  }
+
   async listEventsAfter(conversationId: number, runVersion: number, afterEventId: number): Promise<AgentRunEvent[]> {
     const result = await this.db.prepare(`
       SELECT id, event_type AS eventType, data_content AS dataContent,

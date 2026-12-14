@@ -1,3 +1,4 @@
+import { replayDelay, replayPage } from "../services/agent-replay.js";
 import { apiError, jsonResponse } from "@dinqor/worker-runtime";
 import { AgentRunService, ResponseError } from "../services/agent-run-service.js";
 import type { AgentRunDispatcher } from "../agent-run-dispatcher.js";
@@ -134,9 +135,11 @@ function eventsResponse(
       let nextId = Number.isSafeInteger(cursor) && cursor > 0 ? cursor : 0;
       try {
         if (acknowledge) controller.enqueue(encoder.encode(sseFrame(null, "accepted", { runVersion })));
-        let draining = false;
+        let draining = false, emptyPages = 0;
         while (open) {
-          const events = await service.listEventsAfter(conversationId, runVersion, nextId);
+          const {events, running} = await replayPage(service, userId, conversationId, runVersion, nextId);
+          if (!open) break;
+          emptyPages = events.length ? 0 : emptyPages + 1;
           for (const event of events) {
             if (event.id <= nextId) continue;
             nextId = event.id;
@@ -148,8 +151,7 @@ function eventsResponse(
           }
           if (events.length >= 100) continue;
           if (draining) break;
-          const current = await service.getConversation(userId, conversationId);
-          if (!current || current.runVersion !== runVersion || current.status !== "running") {
+          if (!running) {
             // A terminal batch can commit between the page read and the status read.
             // Drain from the cursor once more, including all full pages.
             draining = true;
@@ -159,7 +161,7 @@ function eventsResponse(
             controller.enqueue(encoder.encode(": heartbeat\n\n"));
             lastHeartbeat = Date.now();
           }
-          await new Promise((resolve) => setTimeout(resolve, 500));
+          await new Promise((resolve) => setTimeout(resolve, replayDelay(emptyPages)));
         }
       } catch {
         // The durable event log remains available to a later reconnect.

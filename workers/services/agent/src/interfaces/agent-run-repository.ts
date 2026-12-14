@@ -120,5 +120,6 @@ export interface AgentTurnRepository {
   releaseRunLease?(userId: number, conversationId: number, runVersion: number, owner?: string): Promise<void>;
   cancelTurn(userId: number, conversationId: number, expectedRunVersion?: number): Promise<AgentConversationRecord | null>;
   isCancellationRequested(userId: number, conversationId: number, runVersion: number): Promise<boolean>;
+  ownedEventPage?(userId: number, conversationId: number, runVersion: number, cursor: number): Promise<{events: AgentRunEvent[]; running: boolean}>;
   listEventsAfter(conversationId: number, runVersion: number, afterEventId: number): Promise<AgentRunEvent[]>;
 }
