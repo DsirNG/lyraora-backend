@@ -341,3 +341,33 @@ A failed check must stop deployment, not be worked around using raw deploy comma
 Use `--offline` only with `--dry-run`. No deployment tool here approves migration, data
 rollback, activating a new writer or starting consumers. Those require independent evidence
 and the approved operator window above.
+
+## Sealed production destination (before import only)
+
+The isolated production Worker is named `dinqor-agent` just like the original. The **account**
+selects the target. Never deploy the original `wrangler.jsonc` there. Do not rename or reuse
+staging. Do not run the staging migration command against this destination: the reviewed full
+archive contains its own schema, history, triggers and sequences and needs an empty D1.
+
+For a first installation, independently verify the account selection, the staging release and its
+D1 binding, the account workers.dev subdomain and absence of the target Worker and namespaces.
+Reserve a new empty D1 `dinqor-agent`, plus `dinqor-agent-runs` and `dinqor-agent-runs-dlq`
+with no producers, consumers or backlog. Check the remote schema directly, not just the D1 name.
+Use `sealedDestination` in `scripts/agent-destination.mjs` with fresh observations and the
+reviewed Agent config. It constructs only the initial private, frozen configuration. Use a
+private temporary config directory immediately below `services/agent` and a clean environment.
+Dry-run, recheck that the script is still absent and D1 is empty, then install only this Worker.
+Keep the destination config out of Git. This helper is not an update, restore or activation path.
+
+After installation, while still selecting the independent Agent account, run:
+
+```sh
+node scripts/agent-storage-check.mjs destination <independently-recorded-version-uuid>
+```
+
+This mode checks the active version before and after, the exact nine bindings, disabled
+workers.dev and preview URLs, empty cron list, two empty object namespaces and both empty
+queues without consumers. It is intentionally invalid after provisioning secrets or importing
+objects. Also verify no custom routes, the untouched D1 schema, the source account release,
+and private health (200) vs readiness (503). Neither a frozen deployment nor a healthy process
+is authorization to copy data, enable a scheduler, register a consumer or change the gateway.
