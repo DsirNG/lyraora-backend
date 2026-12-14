@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
-import coreWorker from "../.test-build/index.js";
+import coreWorker, { handleAdminAuth } from "../.test-build/index.js";
 import { IdentitySessionService } from "../.test-build/services/identity-session-service.js";
 import {
   signJwtToken,
@@ -572,4 +572,95 @@ test("Core resolves Agent access tokens only for active users", async () => {
   );
   assert.equal(disabled.status, 200);
   assert.deepEqual(await disabled.json(), { userId: null });
+});
+
+function isolatedIdentity() {
+  const account = { ...user, role: "ADMIN" };
+  const db = createDb(account);
+  const reads = { identity: 0, other: 0, failIdentity: false };
+  const env = {
+    INTERNAL_SERVICE_TOKEN: "fixture-service",
+    JWT_SECRET: secret,
+    RUNTIME_SETTINGS_ENABLED: "true",
+    RUNTIME_SETTINGS_ENCRYPTION_KEY: "invalid-fixture",
+    DB: {
+      prepare(sql) {
+        if (!sql.includes("FROM sys_user WHERE id = ? AND NOT EXISTS") || !sql.includes("FROM auth_token_revocation")) {
+          reads.other++;
+          throw new Error("configuration unavailable");
+        }
+        reads.identity++;
+        if (reads.failIdentity) throw new Error("identity unavailable");
+        return db.prepare(sql);
+      },
+    },
+  };
+  const token = signToken({ sub: String(user.id), exp: 2_000_000_000, type: "access" });
+  const invoke = (path, { admin = false, access = token, service = true, method = "GET" } = {}) => {
+    const headers = {};
+    if (access) headers.authorization = `Bearer ${access}`;
+    if (service && !admin) headers["x-dinqor-service-token"] = env.INTERNAL_SERVICE_TOKEN;
+    const request = new Request(`https://core.test${path}`, {
+      method, headers, body: method === "GET" ? undefined : JSON.stringify({ accessToken: access }),
+    });
+    return admin ? handleAdminAuth(request, env) : coreWorker.fetch(request, env);
+  };
+  return { invoke, reads, account, db, token };
+}
+
+test("read-only identity routes skip settings, never skip service or live identity checks", async () => {
+  const { invoke, reads } = isolatedIdentity();
+  const agent = "/internal/agent/auth/resolve";
+  for (const admin of [false, true]) {
+    assert.equal((await invoke("/api/auth/me", { admin, access: null })).status, 401);
+    assert.equal((await (await invoke("/api/auth/validate", { admin, access: null })).json()).data, false);
+  }
+  assert.equal((await invoke(agent, { method: "POST", service: false })).status, 401);
+  assert.equal((await invoke(agent, { method: "POST", admin: true })).status, 404);
+  assert.deepEqual(await (await invoke(agent, { method: "POST", access: null })).json(), { userId: null });
+  assert.equal(reads.identity, 0);
+  for (const admin of [false, true]) {
+    assert.equal((await invoke("/api/auth/me", { admin })).status, 200);
+    assert.equal((await (await invoke("/api/auth/validate", { admin })).json()).data, true);
+  }
+  assert.deepEqual(await (await invoke(agent, { method: "POST" })).json(), { userId: user.id });
+  assert.equal(reads.identity, 5);
+  assert.equal(reads.other, 0);
+});
+
+test("admin demotion, account disable, version changes and revocation take effect immediately", async () => {
+  const { invoke, reads, account, db, token } = isolatedIdentity();
+  const me = () => invoke("/api/auth/me", { admin: true });
+  assert.equal((await me()).status, 200);
+  account.role = "USER";
+  assert.equal((await me()).status, 403);
+  assert.equal((await (await invoke("/api/auth/validate", { admin: true })).json()).data, false);
+  assert.equal((await invoke("/api/auth/me")).status, 200);
+  account.role = "ADMIN";
+  account.status = 0;
+  assert.equal((await me()).status, 401);
+  account.status = 1;
+  account.authVersion = 1;
+  assert.equal((await me()).status, 401);
+  account.authVersion = 0;
+  const { fingerprintAccessToken } = await import("../.test-build/services/identity-auth-service.js");
+  db.revokedHashes.add(await fingerprintAccessToken(token));
+  assert.equal((await me()).status, 401);
+  assert.deepEqual(await (await invoke("/internal/agent/auth/resolve", { method: "POST" })).json(), { userId: null });
+  assert.equal(reads.other, 0);
+});
+
+test("identity outages fail closed; login, refresh and profile writes still require settings", async () => {
+  const { invoke, reads } = isolatedIdentity();
+  reads.failIdentity = true;
+  assert.equal((await invoke("/api/auth/me", { admin: true })).status, 503);
+  assert.equal((await invoke("/api/auth/validate")).status, 503);
+  assert.equal((await invoke("/internal/agent/auth/resolve", { method: "POST" })).status, 503);
+  assert.equal(reads.other, 0);
+  reads.failIdentity = false;
+  for (const [path, method, admin] of [["login", "POST", true], ["refresh", "POST", true], ["profile", "PUT", false]]) {
+    assert.equal((await invoke(`/api/auth/${path}`, { method, admin })).status, 503);
+  }
+  assert.equal(reads.identity, 3);
+  assert.ok(reads.other > 0);
 });

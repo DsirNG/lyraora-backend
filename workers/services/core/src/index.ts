@@ -52,7 +52,7 @@ import { RedisPaymentHandoffMapper } from "./mappers/redis-payment-handoff-mappe
 import { handleAdminNotificationRequest } from "./controllers/admin-notification-controller.js";
 import { handleIdentityAccountRequest } from "./controllers/identity-account-controller.js";
 import { handleWechatAuthRequest } from "./controllers/wechat-auth-controller.js";
-import { handleIdentityProfileRequest } from "./controllers/identity-profile-controller.js";
+import { handleIdentityMeRequest, handleIdentityProfileRequest } from "./controllers/identity-profile-controller.js";
 import { handleRecitationRequest } from "./controllers/recitation-controller.js";
 import { handleOssSmokeTestRequest } from "./controllers/oss-smoke-test-controller.js";
 import { handleRecitationWorkerRequest } from "./controllers/recitation-worker-controller.js";
@@ -287,8 +287,24 @@ async function handleCoreRequest(
   adminAuth = false,
 ): Promise<Response | null> {
   try {
+    // Read-only identity checks use deployment trust roots and live account/revocation state.
+    // They must not depend on unrelated runtime configuration or its decryption.
+    const url = new URL(request.url);
+    const identityMapper = new D1IdentityMapper(env.DB);
+    const identityAuth = new IdentityAuthService(identityMapper);
+    const internalAuthResolve = await handleInternalAgentAuthResolve(request, env, identityAuth);
+    if (internalAuthResolve) return internalAuthResolve;
+    const identityAuthResponse = await handleIdentityAuthRequest(request, env, identityAuth, adminAuth);
+    if (identityAuthResponse) return identityAuthResponse;
+    const resolveProfileUser = async (authRequest: Request) => {
+      const user = await resolveCurrentUser(authRequest, env, identityAuth);
+      return adminAuth && !(user instanceof Response) && user.role !== "ADMIN" ? apiError(403, "无权访问") : user;
+    };
+    const me = await handleIdentityMeRequest(request, resolveProfileUser);
+    if (me) return me;
+
     const authorizeCoreAdmin = async () => {
-      const user = await resolveCurrentUser(request, env, new IdentityAuthService(new D1IdentityMapper(env.DB)));
+      const user = await resolveCurrentUser(request, env, identityAuth);
       return user instanceof Response ? user : user.role === "ADMIN" ? user.id : apiError(403, "无权访问");
     };
     const runtimeResponse = await handleRuntimeSettings(request, env, "core", authorizeCoreAdmin);
@@ -313,10 +329,7 @@ async function handleCoreRequest(
       systemLogs,
     );
     if (clusterTrafficResponse) return clusterTrafficResponse;
-    const url = new URL(request.url);
-    const identityMapper = new D1IdentityMapper(env.DB);
     const billingService = new BillingService(new D1BillingMapper(env.DB));
-    const identityAuth = new IdentityAuthService(identityMapper);
     const identityAccounts = new IdentityAccountService(identityMapper, identityMapper);
     const phoneBindingService = new PhoneBindingService(
       new RedisPhoneBindingMapper(env),
@@ -389,8 +402,6 @@ async function handleCoreRequest(
       if (request.method === 'POST' && operationsResponse.ok) await new AdminPointsNotificationMapper(env.DB,env).flush();
       return operationsResponse;
     }
-    const internalAuthResolve = await handleInternalAgentAuthResolve(request, env, identityAuth);
-    if (internalAuthResolve) return internalAuthResolve;
     const internalAgentRecitation = await handleAgentRecitationRequest(request, agentRecitation);
     if (internalAgentRecitation) return internalAgentRecitation;
     const internalAgentModelConfig = await handleInternalAgentModelConfig(request, env);
@@ -497,14 +508,7 @@ async function handleCoreRequest(
       grantRegistrationPoints: (userId) => grantRegistrationPoints(env, billingService, userId),
     });
     if (wechatAuthResponse) return wechatAuthResponse;
-    const identityProfile = await handleIdentityProfileRequest(
-      request,
-      identityProfiles,
-      async (authRequest) => {
-        const user = await resolveCurrentUser(authRequest, env, identityAuth);
-        return adminAuth && !(user instanceof Response) && user.role !== "ADMIN" ? apiError(403, "无权访问") : user;
-      },
-    );
+    const identityProfile = await handleIdentityProfileRequest(request, identityProfiles, resolveProfileUser);
     if (identityProfile) return identityProfile;
     const profileOverviewResponse = await handleProfileOverviewRequest(
       request, env, identityAuth, profileOverview,
@@ -519,8 +523,6 @@ async function handleCoreRequest(
       (authRequest) => resolveCurrentUser(authRequest, env, identityAuth),
     );
     if (authenticatorResponse) return authenticatorResponse;
-    const identityAuthResponse = await handleIdentityAuthRequest(request, env, identityAuth, adminAuth);
-    if (identityAuthResponse) return identityAuthResponse;
     const sessionResponse = await handleIdentitySessionRequest(
       request,
       sessionSettings,

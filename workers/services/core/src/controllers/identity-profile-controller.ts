@@ -49,9 +49,8 @@ async function readProfileRequest(request: Request): Promise<IdentityProfileInpu
   }
 }
 
-export async function handleIdentityProfileRequest(
+export async function handleIdentityMeRequest(
   request: Request,
-  profiles: IdentityProfileService,
   resolveUser: (request: Request) => Promise<IdentityUser | Response>,
 ): Promise<Response | null> {
   const url = new URL(request.url);
@@ -59,6 +58,15 @@ export async function handleIdentityProfileRequest(
     const user = await resolveUser(request);
     return user instanceof Response ? user : success(userInfo(user));
   }
+  return null;
+}
+
+export async function handleIdentityProfileRequest(
+  request: Request,
+  profiles: IdentityProfileService,
+  resolveUser: (request: Request) => Promise<IdentityUser | Response>,
+): Promise<Response | null> {
+  const url = new URL(request.url);
   if (request.method === "PUT" && url.pathname === "/api/auth/profile") {
     const user = await resolveUser(request);
     if (user instanceof Response) return user;
