@@ -9,6 +9,7 @@ import type {
 import type { AgentConversationRecord } from "../interfaces/agent-run-repository.js";
 
 const toolEventsSql = TOOL_RESULT_EVENTS.map(event => `'${event}'`).join(",");
+const membership = `(SELECT project_id FROM agent_project_binding WHERE conversation_id=agent_conversation.id)`;
 const CONVERSATION_COLUMNS = `
   id, user_id AS userId, title, status, error_message AS errorMessage,
   run_version AS runVersion, cancel_requested AS cancelRequested,
@@ -105,6 +106,9 @@ export class D1AgentConversationMapper implements AgentConversationRepository {
         WHERE c.user_id = ? AND c.id = ? AND m.id = ? AND m.role = 'user' AND m.kind = 'message'
           AND NOT EXISTS (SELECT 1 FROM agent_conversation WHERE user_id = ? AND fork_key = ?)`)
         .bind(title, temporaryKey, userId, conversationId, messageId, userId, key),
+      this.db.prepare(`INSERT INTO agent_project_binding(conversation_id,project_id)
+        SELECT c.id,b.project_id FROM agent_conversation c JOIN agent_project_binding b ON b.conversation_id=c.fork_source_id
+        WHERE c.user_id=? AND c.fork_key=?`).bind(userId,temporaryKey),
       ...this.snapshot(userId, temporaryKey, false),
       this.db.prepare(`UPDATE agent_conversation SET fork_key = ? WHERE user_id = ? AND fork_key = ?`)
         .bind(key, userId, temporaryKey),
@@ -114,7 +118,54 @@ export class D1AgentConversationMapper implements AgentConversationRepository {
       .bind(userId, key, conversationId, messageId).first<AgentConversationRecord>();
   }
 
-  createConversation(userId: number, title: string): Promise<AgentConversationRecord | null> {
+  async listProjects(userId: number, offset: number) {
+    return (await this.db.prepare(`SELECT id,name FROM agent_project WHERE user_id=? ORDER BY id DESC LIMIT 51 OFFSET ?`)
+      .bind(userId, offset).all<{id:number;name:string}>()).results;
+  }
+
+  async createProject(userId: number, name: string) {
+    await this.db.prepare(`INSERT INTO agent_project(user_id,name) VALUES(?,?) ON CONFLICT(user_id,name) DO NOTHING`)
+      .bind(userId,name).run();
+    return this.db.prepare(`SELECT id,name FROM agent_project WHERE user_id=? AND name=?`)
+      .bind(userId,name).first<{id:number;name:string}>();
+  }
+
+  async moveProject(userId: number, id: number, from: number | null, to: number | null) {
+    // No intermediate unbound state; a stale tab cannot overwrite another move.
+    const idle = `SELECT id FROM agent_conversation WHERE user_id=? AND id=? AND status IN ('ready','failed')`;
+    const statement = to === null
+      ? this.db.prepare(`DELETE FROM agent_project_binding WHERE conversation_id IN (${idle}) AND project_id=?`)
+          .bind(userId,id,from)
+      : this.db.prepare(`INSERT INTO agent_project_binding(conversation_id,project_id)
+          SELECT ?,id FROM agent_project WHERE user_id=? AND id=? AND EXISTS(${idle})
+          AND (SELECT project_id FROM agent_project_binding WHERE conversation_id=?) IS ?
+          ON CONFLICT(conversation_id) DO UPDATE SET project_id=excluded.project_id`)
+          .bind(id,userId,to,userId,id,id,from);
+    return (await statement.run()).meta.changes === 1;
+  }
+
+  async createConversation(userId: number, title: string, projectId?: number, requestId?: string): Promise<AgentConversationRecord | null> {
+    if (projectId !== undefined) {
+      if (!requestId) return null;
+      // A temporary key exists only within the atomic batch. Replaying a previous request
+      // must never reattach a conversation the user subsequently removed or moved.
+      const pending = `pending:${crypto.randomUUID()}`;
+      const results = await this.db.batch([
+        this.db.prepare(`INSERT INTO agent_conversation(user_id,title,run_version,project_create_key)
+          SELECT user_id,?,1,? FROM agent_project WHERE id=? AND user_id=?
+          AND NOT EXISTS(SELECT 1 FROM agent_conversation WHERE user_id=? AND project_create_key=?)`)
+          .bind(title,pending,projectId,userId,userId,requestId),
+        this.db.prepare(`INSERT INTO agent_project_binding(conversation_id,project_id)
+          SELECT id,? FROM agent_conversation WHERE user_id=? AND project_create_key=?`)
+          .bind(projectId,userId,pending),
+        this.db.prepare(`UPDATE agent_conversation SET project_create_key=? WHERE user_id=? AND project_create_key=?`)
+          .bind(requestId,userId,pending),
+        this.db.prepare(`SELECT ${CONVERSATION_COLUMNS},${membership} AS projectId FROM agent_conversation
+          WHERE user_id=? AND project_create_key=? AND ${membership}=? AND title=?`)
+          .bind(userId,requestId,projectId,title),
+      ]);
+      return (results[3]?.results?.[0] as unknown as AgentConversationRecord) ?? null;
+    }
     return this.db.prepare(`
       INSERT INTO agent_conversation (user_id, title, status, run_version, cancel_requested, is_pinned)
       VALUES (?, ?, 'ready', 1, 0, 0)
@@ -127,17 +178,24 @@ export class D1AgentConversationMapper implements AgentConversationRepository {
     limit: number,
     offset: number,
     search: string | null,
+    projectId?: number,
   ): Promise<AgentConversationRecord[]> {
+    if (projectId !== undefined) {
+      return (await this.db.prepare(`SELECT ${CONVERSATION_COLUMNS},? AS projectId FROM agent_conversation
+        WHERE user_id=? AND id IN (SELECT conversation_id FROM agent_project_binding WHERE project_id=?)
+        AND instr(lower(title),lower(?))>0 ORDER BY is_pinned DESC,updated_at DESC,id DESC LIMIT ? OFFSET ?`)
+        .bind(projectId,userId,projectId,search ?? "",limit,offset).all<AgentConversationRecord>()).results;
+    }
     const escapedSearch = search?.replace(/[!%_]/g, (character) => `!${character}`);
     const statement = search
       ? this.db.prepare(`
-          SELECT ${CONVERSATION_COLUMNS} FROM agent_conversation
+          SELECT ${CONVERSATION_COLUMNS},${membership} AS projectId FROM agent_conversation
           WHERE user_id = ? AND title LIKE ? ESCAPE '!'
           ORDER BY is_pinned DESC, updated_at DESC, id DESC
           LIMIT ? OFFSET ?
         `).bind(userId, `%${escapedSearch}%`, limit, offset)
       : this.db.prepare(`
-          SELECT ${CONVERSATION_COLUMNS} FROM agent_conversation
+          SELECT ${CONVERSATION_COLUMNS},${membership} AS projectId FROM agent_conversation
           WHERE user_id = ?
           ORDER BY is_pinned DESC, updated_at DESC, id DESC
           LIMIT ? OFFSET ?
@@ -148,7 +206,7 @@ export class D1AgentConversationMapper implements AgentConversationRepository {
 
   async findOwnedConversation(userId: number, conversationId: number): Promise<AgentConversationRecord | null> {
     const read = () => this.db.prepare(`
-      SELECT ${CONVERSATION_COLUMNS}, (SELECT client_turn_id FROM agent_turn
+      SELECT ${CONVERSATION_COLUMNS},${membership} AS projectId, (SELECT client_turn_id FROM agent_turn
         WHERE conversation_id = agent_conversation.id AND run_version = agent_conversation.run_version) AS clientTurnId
       FROM agent_conversation WHERE id = ? AND user_id = ?
     `).bind(conversationId, userId).first<AgentConversationRecord>();

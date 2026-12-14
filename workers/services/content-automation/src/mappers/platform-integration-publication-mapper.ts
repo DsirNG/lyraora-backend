@@ -129,6 +129,10 @@ export class PlatformIntegrationPublicationMapper implements PlatformPublication
         title: typeof row.title === "string" && row.title.trim() ? row.title.slice(0, 300) : "（无标题）",
         url: typeof row.url === "string" && row.url ? row.url : null,
         kind: row.kind === "draft" ? "draft" : "published",
+        ...(input.platform === "wechat_mp" && (row.articleType === "news" || row.articleType === "newspic" || row.articleType === "mixed")
+          ? { articleType: row.articleType,
+            ...(row.articleType !== "news" && typeof row.imageCount === "number" && Number.isSafeInteger(row.imageCount) && row.imageCount > 0
+              ? { imageCount: row.imageCount } : {}) } : {}),
         status: typeof row.status === "string" ? row.status : null,
         publishedAt: typeof row.publishedAt === "string" ? row.publishedAt : null,
       });

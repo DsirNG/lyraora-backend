@@ -20,7 +20,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "gateway",
     "inheritsSharedSettings": false,
-    "publicRouteCount": 384,
+    "publicRouteCount": 387,
     "routePrefixes": [],
     "sampleRoutes": []
   },
@@ -133,7 +133,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "agent",
     "inheritsSharedSettings": true,
-    "publicRouteCount": 98,
+    "publicRouteCount": 101,
     "routePrefixes": [
       "/api/admin/agent-conversations",
       "/api/admin/agent-web-search",

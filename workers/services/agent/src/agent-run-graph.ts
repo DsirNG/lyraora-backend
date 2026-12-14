@@ -1,4 +1,5 @@
 import { executionPolicy } from "./services/agent-execution-policy.js";
+import { WechatPictureMapper } from "./mappers/wechat-picture-mapper.js";
 import { GalleryStore } from "./services/agent-gallery.js";
 import { AgentAttachmentService } from "./services/agent-attachment-service.js";
 import { AgentCodeSandboxService } from "./services/agent-code-sandbox-service.js";
@@ -31,6 +32,8 @@ import { CoreAgentRecitationMapper } from "./mappers/core-agent-recitation-mappe
 import { CoreModelGatewayMapper } from "./mappers/core-model-gateway-mapper.js";
 import { D1AgentAttachmentMapper } from "./mappers/d1-agent-attachment-mapper.js";
 import { D1AgentMcpMapper } from "./mappers/d1-agent-mcp-mapper.js";
+import { AgentProjectService } from "./services/agent-project-service.js";
+import { D1ProjectMapper } from "./mappers/d1-project-mapper.js";
 import { D1AgentMemoryMapper } from "./mappers/d1-agent-memory-mapper.js";
 import { D1AgentPlanMapper } from "./mappers/d1-agent-plan-mapper.js";
 import { D1AgentPluginConnectionMapper } from "./mappers/d1-agent-plugin-connection-mapper.js";
@@ -87,6 +90,7 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     contentTools,
     weather,
     createAgentRunDispatcher(env),
+    { store: galleryStore, platform: new WechatPictureMapper(env) },
   );
   const modelGateway = new CoreModelGatewayMapper(env);
   const pluginInstalls = new D1AgentPluginMapper(env.DB);
@@ -132,7 +136,7 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     audioService,
     codeSandboxService,
     pluginService,
-    pluginOAuth, galleryStore, executionPolicy(env),
+    pluginOAuth, galleryStore, executionPolicy(env), new AgentProjectService(new D1ProjectMapper(env.DB)),
   );
   approvalService.setContinuationRunner((input) => runService.continueAfterApproval(input));
   return {

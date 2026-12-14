@@ -8,7 +8,7 @@ import {
 } from "./config.js";
 import { runLocalPlatformAdapter } from "./adapters/index.js";
 
-const EXTENSION_VERSION = "0.5.3";
+const EXTENSION_VERSION = "0.5.4";
 const TASKS_KEY = "authorizationTasks";
 const LOCAL_AUTH_CACHE_KEY = "localPlatformAuthCache";
 const LOCAL_AUTH_TTL_MS = 3 * 60_000;

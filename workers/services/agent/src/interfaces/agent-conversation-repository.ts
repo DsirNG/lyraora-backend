@@ -33,12 +33,16 @@ export interface AgentConversationRepository {
   rename(userId: number, conversationId: number, title: string): Promise<AgentConversationRecord | null>;
   fork(userId: number, conversationId: number, messageId: number, key: string, title: string): Promise<AgentConversationRecord | null>;
   rewind?(userId: number, conversationId: number, messageId: number): Promise<"ok" | "not_found" | "running" | "conflict">;
-  createConversation(userId: number, title: string): Promise<AgentConversationRecord | null>;
+  listProjects(userId: number, offset: number): Promise<{id:number;name:string}[]>;
+  createProject(userId: number, name: string): Promise<{id:number;name:string} | null>;
+  moveProject(userId: number, id: number, from: number | null, to: number | null): Promise<boolean>;
+  createConversation(userId: number, title: string, projectId?: number, requestId?: string): Promise<AgentConversationRecord | null>;
   listConversations(
     userId: number,
     limit: number,
     offset: number,
     search: string | null,
+    projectId?: number,
   ): Promise<AgentConversationRecord[]>;
   findOwnedConversation(userId: number, conversationId: number): Promise<AgentConversationRecord | null>;
   listWorkspaceResults(conversationId: number, userId?: number): Promise<AgentWorkspaceResult[]>;

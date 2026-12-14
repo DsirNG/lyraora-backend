@@ -542,6 +542,8 @@ try {
           ? {
             CORE_SERVICE_URL: `http://127.0.0.1:${services.find((target) => target.name === "core").port}`,
             CORE_SERVICE_TOKEN: tokens.core,
+            PLATFORM_INTEGRATION_SERVICE_URL: `http://127.0.0.1:${services.find((target) => target.name === "platform-integration").port}`,
+            PLATFORM_INTEGRATION_SERVICE_TOKEN: tokens["platform-integration"],
             CONTENT_AUTOMATION_SERVICE_URL: `http://127.0.0.1:${services.find((target) => target.name === "content-automation").port}`,
             CONTENT_AUTOMATION_SERVICE_TOKEN: tokens["content-automation"],
             ...Object.fromEntries(agentOssEnvironmentKeys.flatMap((key) =>

@@ -1,4 +1,8 @@
+import { clusterEvents } from "./topic-clusters.js";
+import type { TopicResearchPort } from "../interfaces/topic-research.js";
+import { researchTopics } from "./topic-research-service.js";
 import {
+  EDITORIAL_SOURCES,
   HOT_TOPIC_LIFECYCLE_LABELS,
   HOT_TOPIC_PLATFORM_NAMES,
   HOT_TOPIC_PLATFORMS,
@@ -94,7 +98,7 @@ const CAUTION_RULES: Array<{ reason: string; keywords: string[] }> = [
     keywords: [
       "政府", "政策", "外交", "军事", "战争", "选举", "主席", "总理", "外交部",
       "制裁", "领土", "台海", "两会", "反腐", "纪委", "官员", "部队", "导弹",
-      "边境", "国会", "总统", "首相", "内阁", "政变", "抗议", "示威",
+      "g20", "习近平", "特朗普", "边境", "国会", "总统", "首相", "内阁", "政变", "抗议", "示威",
     ],
   },
   {
@@ -215,6 +219,10 @@ const PLATFORM_FIT_BASE: Record<HotTopicPlatform, number> = {
   bilibili: 75,
   weibo: 65,
   toutiao: 60,
+  x: 70,
+  youtube: 70,
+  hackernews: 70,
+  bluesky: 0, github: 70, zhihu: 70, zhihudaily: 0, wired: 0, theverge: 0, arstechnica: 0,
 };
 
 const EMOTION_KEYWORDS = [
@@ -240,7 +248,20 @@ export function tokenizeForFit(text: string): Set<string> {
   return tokens;
 }
 
-/** niche 与标题/分类/发法的关键词重叠度 -> 0-100；无 niche 返回中性 50。 */
+// Expand broad AI requests only: a named product or an extra qualifier must still match.
+const AI_CONCEPT = /人工智能|大语言模型|大模型|智能体|(?<![a-z0-9])(?:ai|aigc|llms?|artificial intelligence|coding agents?|machine learning|chatgpt|openai|deepseek|claude|gemini|gpt|qwen)(?![a-z])/u;
+
+function matchesSubject(topic: Pick<HotTopic, "title" | "category">, terms: string[]): boolean {
+  const text = `${topic.title} ${topic.category ?? ""}`.normalize("NFKC").toLowerCase();
+  return terms.every((term) => term === "ai" ? AI_CONCEPT.test(text) : text.includes(term));
+}
+
+// All current boards use China Standard Time (UTC+8).
+function boardDay(ms: number): number {
+  return Math.floor((ms + 8 * 3_600_000) / 86_400_000);
+}
+
+/** niche 与标题/分类的关键词重叠度 -> 0-100；无 niche 返回中性 50。 */
 export function accountFitScore(niche: string | undefined, haystack: string): number {
   const trimmed = niche?.trim();
   if (!trimmed) return 50;
@@ -307,7 +328,7 @@ export function scoreHotTopic(input: ScoreInput): HotTopicScore {
   const hasNiche = Boolean(input.niche?.trim());
   const accountFit = accountFitScore(
     input.niche,
-    `${input.title} ${input.category ?? ""} ${input.angle}`,
+    `${input.title} ${input.category ?? ""}`,
   );
 
   const breakdown = { heat, momentum, platformFit, differentiation, emotion, accountFit };
@@ -457,6 +478,7 @@ export function sanitizeHotTopicInput(value: unknown, now: Date): HotTopic | nul
 
 export interface HotTopicsServiceOptions {
   enabled: boolean;
+  research?: TopicResearchPort;
   now?: () => Date;
 }
 
@@ -550,7 +572,7 @@ export class HotTopicsService {
     const perBoardLimit = Math.max(1, Math.min(MAX_ITEMS_PER_BOARD, query.limit ?? 20));
     const boards: HotTopicsBoardView[] = [];
     for (const platform of HOT_TOPIC_PLATFORMS) {
-      if (query.platform && query.platform !== platform) continue;
+      if (platform === "bluesky" || EDITORIAL_SOURCES.has(platform) || (query.platform && query.platform !== platform)) continue;
       const pair = snapshots.get(platform);
       if (!pair || pair.length === 0) continue;
       const items = this.buildTopics(pair, query.niche)
@@ -568,23 +590,66 @@ export class HotTopicsService {
   }
 
   /** 内部查询：跨平台扁平列表，按总分降序（同分按排名）。 */
-  async queryFlat(query: HotTopicsQuery): Promise<{ topics: HotTopic[]; generatedAt: string }> {
+  async queryFlat(query: HotTopicsQuery, owner: number) {
     this.assertEnabled();
     await this.ensureFresh();
     const snapshots = await this.repository.latestAndBaselineSnapshots();
     const limit = Math.max(1, Math.min(20, query.limit ?? 5));
     const topics: HotTopic[] = [];
     for (const platform of HOT_TOPIC_PLATFORMS) {
-      if (query.platform && query.platform !== platform) continue;
+      if (platform === "bluesky" || EDITORIAL_SOURCES.has(platform) || (query.platform && query.platform !== platform)) continue;
       const pair = snapshots.get(platform);
       if (!pair || pair.length === 0) continue;
       topics.push(...this.buildTopics(pair, query.niche));
     }
-    const filtered = topics
-      .filter((topic) => !query.verdict || topic.verdict === query.verdict)
+    const terms = query.topic?.normalize("NFKC").toLowerCase()
+      .replace(/人工智能|(?<![a-z0-9])ai(?![a-z0-9])/gu, " ai ").trim().split(/\s+/);
+    const now = this.now().getTime();
+    const candidates = topics.filter(t => {
+      if (query.verdict && t.verdict !== query.verdict) return false;
+      const fetched = Date.parse(t.fetchedAt);
+      return fetched <= now && boardDay(fetched) === boardDay(now) && Boolean(t.url);
+    });
+    const matches = (title: string, category: string | null = null) => !terms || matchesSubject({ title, category }, terms);
+    const generatedAt = this.now().toISOString();
+    const coverage = HOT_TOPIC_PLATFORMS.filter(p => p !== "bluesky" && !EDITORIAL_SOURCES.has(p) && (!query.platform || p === query.platform)).map(platform => {
+      const board = snapshots.get(platform)?.[0];
+      const time = Date.parse(board?.fetchedAt ?? "");
+      return { platform, board: board?.boardName, fetchedAt: board?.fetchedAt,
+        status: !board ? "missing" : time > now || boardDay(time) !== boardDay(now) ? "outdated"
+          : now - time > HOT_TOPIC_STALE_AFTER_MS ? "cached" : "current" };
+    });
+    if (this.options.research) {
+      // Preserve product names and multi-term constraints even under semantic reranking.
+      const semantic = Boolean(terms?.length === 1 && !/^(?:chatgpt|openai|deepseek|claude|gemini|gpt|qwen)$/i.test(terms[0]));
+      const news = [...EDITORIAL_SOURCES].flatMap(p => {
+        if (query.platform && !(query.platform === "zhihu" && p === "zhihudaily")) return [];
+        const board = snapshots.get(p)?.[0];
+        if (!board || boardDay(Date.parse(board.fetchedAt)) !== boardDay(now) || Date.parse(board.fetchedAt) > now) return [];
+        return board.items.filter(item => item.url && (!item.evidence || now - Date.parse(item.evidence.publishedAt) <= 7*86400000))
+          .map(item => ({title:item.title, url:item.url, source:board.boardName, publishedAt:item.evidence?.publishedAt, fetchedAt:board.fetchedAt}));
+      });
+      const sky = snapshots.get("bluesky")?.[0];
+      const samples = !query.platform && sky && boardDay(Date.parse(sky.fetchedAt)) === boardDay(now)
+        ? sky.items.flatMap(i => i.evidence ? [{ ...i.evidence, title:i.title, url:i.url, platform:"bluesky",
+          observedAt:sky.fetchedAt, comments:[] }] : []) : [];
+      const { ranked, evidence, embeddings } = await researchTopics(this.options.research, owner, now, query.topic ?? "",
+        candidates, matches, semantic, query.platform, news, samples);
+      const events = clusterEvents(ranked, embeddings).sort(({rows:a},{rows:b}) =>
+        Number(a.some(r => r.t.verdict === "caution")) - Number(b.some(r => r.t.verdict === "caution"))
+        || b.length-a.length || b[0].rankScore-a[0].rankScore).slice(0, limit);
+      const selected = events.map(group => group.rows[0]);
+      const crossPlatform = events.filter(group => group.rows.length > 1).map(({rows,kind}) => ({
+        id: rows[0].t.id, kind, sources: rows.map(({t}) => ({ platform: t.platform, rank: t.rank,
+          title: t.title, url: t.url, fetchedAt: t.fetchedAt, lifecycle: t.lifecycle, verdict: t.verdict })),
+      }));
+      return { topics: selected.map(row => row.t), generatedAt, research: { ...evidence, coverage, crossPlatform,
+        ranking: selected.map(({ t, history, similarity }) => ({ id: t.id, history, similarity, match: matches(t.title, t.category) ? "keyword" : "semantic" })) } };
+    }
+    const filtered = candidates.filter(t => matches(t.title, t.category))
       .sort((a, b) => b.score.total - a.score.total || a.rank - b.rank)
       .slice(0, limit);
-    return { topics: filtered, generatedAt: this.now().toISOString() };
+    return { topics: filtered, generatedAt };
   }
 
   async save(
@@ -660,7 +725,8 @@ export class HotTopicsService {
 
   /** pair = [最新快照, 对比基准快照?]；基准约 1 小时前（不够旧时为上一轮）。 */
   private buildTopics(pair: StoredHotTopicSnapshot[], niche: string | undefined): HotTopic[] {
-    const [latest, baseline] = pair;
+    const [latest, previous] = pair;
+    const baseline = previous?.boardName === latest.boardName ? previous : undefined;
     const baselineByTitle = new Map<string, StoredHotTopicItem>();
     for (const item of baseline?.items ?? []) {
       baselineByTitle.set(item.normalizedTitle, item);
@@ -686,6 +752,7 @@ export class HotTopicsService {
           platformName: HOT_TOPIC_PLATFORM_NAMES[latest.platform],
           rank: item.rank,
           title: item.title,
+          ...(item.evidence ? { evidence: item.evidence } : {}),
           url: item.url,
           hot: item.hot,
           hotLabel: item.hotLabel || formatHotLabel(item.hot),

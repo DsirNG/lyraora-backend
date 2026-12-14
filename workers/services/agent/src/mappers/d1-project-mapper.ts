@@ -1,0 +1,238 @@
+import type { D1Binding } from "@dinqor/worker-runtime";
+import type {
+  HistoryExcerpt,
+  HistoryFilter,
+  Project,
+  ProjectRepository,
+  ProjectScope,
+  Revision,
+} from "../interfaces/project-repository.js";
+
+const bound = `SELECT p.id FROM agent_project p JOIN agent_project_binding b ON b.project_id=p.id
+  JOIN agent_conversation c ON c.id=b.conversation_id AND c.user_id=p.user_id WHERE p.user_id=? AND c.id=?`;
+const active = `SELECT id FROM agent_conversation WHERE user_id=? AND id=? AND run_version=? AND cancel_requested=0`;
+const fields = `path,version,state,created_at AS createdAt,source_conversation AS conversationId,source_turn AS turn`;
+const scopeArgs = (s: ProjectScope) => [s.userId, s.conversationId, s.runVersion];
+
+export class D1ProjectMapper implements ProjectRepository {
+  constructor(private readonly db: D1Binding) {}
+
+  current(s: ProjectScope) {
+    return this.db
+      .prepare(`SELECT id,name FROM agent_project WHERE id=(${bound})`)
+      .bind(s.userId, s.conversationId)
+      .first<Project>();
+  }
+
+  async list(userId: number, query: string, offset: number) {
+    return (
+      await this.db
+        .prepare(
+          `SELECT id,name FROM agent_project WHERE user_id=? AND instr(lower(name),lower(?))>0
+      ORDER BY id DESC LIMIT 20 OFFSET ?`,
+        )
+        .bind(userId, query, offset)
+        .all<Project>()
+    ).results;
+  }
+
+  async bind(s: ProjectScope, name: string, create: boolean) {
+    const statements = [];
+    if (create)
+      statements.push(
+        this.db
+          .prepare(
+            `INSERT INTO agent_project(user_id,name)
+      SELECT ?,? WHERE EXISTS(${active}) AND NOT EXISTS(SELECT 1 FROM agent_project_binding WHERE conversation_id=?)
+      ON CONFLICT(user_id,name) DO NOTHING`,
+          )
+          .bind(s.userId, name, ...scopeArgs(s), s.conversationId),
+      );
+    statements.push(
+      this.db
+        .prepare(
+          `INSERT INTO agent_project_binding(conversation_id,project_id)
+      SELECT ?,id FROM agent_project WHERE user_id=? AND name=? AND EXISTS(${active})
+      ON CONFLICT(conversation_id) DO NOTHING`,
+        )
+        .bind(s.conversationId, s.userId, name, ...scopeArgs(s)),
+    );
+    await this.db.batch(statements);
+    return this.db
+      .prepare(`SELECT id,name FROM agent_project WHERE id=(${bound}) AND name=? AND EXISTS(${active})`)
+      .bind(s.userId, s.conversationId, name, ...scopeArgs(s))
+      .first<Project>();
+  }
+
+  async media(s: ProjectScope, query: string, position: number, offset: number) {
+    // Newer gallery snapshots replace older pages, including deleted or missing pages.
+    const rows = await this.db.prepare(`WITH sources AS (
+      SELECT c.id AS conversationId,c.title AS sourceTitle,m.id AS messageId,m.kind,m.content,m.attachments_json
+      FROM agent_project_binding b JOIN agent_conversation c ON c.id=b.conversation_id
+      JOIN agent_message m ON m.conversation_id=c.id
+      WHERE b.project_id=(${bound}) AND c.user_id=? AND c.id<>? AND
+        ((m.role='assistant' AND m.kind='artifact' AND json_valid(m.content)) OR
+         (m.role='user' AND m.attachments_json IS NOT NULL))
+    ), snapshots AS (
+      SELECT *,row_number() OVER(PARTITION BY conversationId,json_extract(content,'$.id') ORDER BY messageId DESC) AS revisionRank
+      FROM sources WHERE CASE WHEN kind='artifact' AND json_valid(content) THEN json_extract(content,'$.kind')='gallery' ELSE 0 END
+    ), media AS (
+      SELECT conversationId,sourceTitle,messageId,json_extract(content,'$.title') AS title,
+        json_extract(content,'$.id') AS galleryId,json_extract(j.value,'$.position') AS position,
+        json_extract(j.value,'$.assetId') AS assetId,json_extract(j.value,'$.attachmentId') AS attachmentId
+      FROM snapshots JOIN json_each(snapshots.content,'$.items') j WHERE revisionRank=1 AND j.type='object'
+      UNION ALL
+      SELECT conversationId,sourceTitle,messageId,a.name,NULL,NULL,a.media_asset_id,a.id
+      FROM sources JOIN json_each(CASE WHEN json_valid(attachments_json) THEN attachments_json ELSE '[]' END) j
+      JOIN agent_attachment a ON a.id=json_extract(j.value,'$.id') AND a.user_id=?
+      WHERE sources.kind='message' AND a.content_type LIKE 'image/%'
+    ) SELECT * FROM media WHERE (assetId IS NOT NULL OR attachmentId IS NOT NULL)
+      AND instr(lower(coalesce(title,'')||' '||sourceTitle),lower(?))>0 AND (?=0 OR position=?)
+      ORDER BY messageId DESC,position,attachmentId LIMIT 12 OFFSET ?`)
+      .bind(s.userId,s.conversationId,s.userId,s.conversationId,s.userId,query,position,position,offset)
+      .all<Record<string, unknown>>();
+    return rows.results;
+  }
+
+  async history(s: ProjectScope, f: HistoryFilter) {
+    // Resolve both ends on every read. Removing a binding immediately revokes future lookups.
+    // Limit each sibling's indexed tail before sorting across conversations. Full-text scans
+    // are only performed on explicit searches, never as part of the turn bootstrap.
+    if (!f.query && !f.messageId && !f.beforeId && !f.conversationId) {
+      return (
+        await this.db
+          .prepare(
+            `SELECT c.id AS conversationId,c.title,m.id AS messageId,m.role,0 AS start,
+          length(m.content) AS length,substr(m.content,1,800) AS excerpt
+        FROM agent_project_binding b JOIN agent_conversation c ON c.id=b.conversation_id
+        JOIN agent_message m ON m.id IN (SELECT id FROM agent_message WHERE conversation_id=b.conversation_id
+          AND kind IN ('message','answer') AND role IN ('user','assistant') AND length(content)>0 ORDER BY id DESC LIMIT 6)
+        WHERE b.project_id=(${bound}) AND c.user_id=? AND c.id<>? ORDER BY m.id DESC LIMIT 6`,
+          )
+          .bind(s.userId, s.conversationId, s.userId, s.conversationId)
+          .all<HistoryExcerpt>()
+      ).results;
+    }
+    const query = f.query ?? "";
+    const start = f.messageId ? "?" : "max(0,instr(lower(m.content),lower(?))-161)";
+    const clauses = [
+      "b.project_id=(" + bound + ")",
+      "c.user_id=?",
+      "c.id<>?",
+      "m.kind IN ('message','answer')",
+      "m.role IN ('user','assistant')",
+      "length(m.content)>0",
+    ];
+    const args: (string | number)[] = [
+      f.messageId ? (f.offset ?? 0) : query,
+      s.userId,
+      s.conversationId,
+      s.userId,
+      s.conversationId,
+    ];
+    if (f.conversationId) {
+      clauses.push("c.id=?");
+      args.push(f.conversationId);
+    }
+    if (f.messageId) {
+      clauses.push("m.id=?");
+      args.push(f.messageId);
+    }
+    if (f.beforeId) {
+      clauses.push("m.id<?");
+      args.push(f.beforeId);
+    }
+    if (query) {
+      clauses.push("instr(lower(m.content),lower(?))>0");
+      args.push(query);
+    }
+    return (
+      await this.db
+        .prepare(
+          `WITH hits AS (
+      SELECT c.id AS conversationId,c.title,m.id AS messageId,m.role,${start} AS start,m.content
+      FROM agent_project_binding b JOIN agent_conversation c ON c.id=b.conversation_id
+      JOIN agent_message m ON m.conversation_id=c.id WHERE ${clauses.join(" AND ")}
+      ORDER BY m.id DESC LIMIT 6)
+      SELECT conversationId,title,messageId,role,start,length(content) AS length,substr(content,start+1,800) AS excerpt
+      FROM hits ORDER BY messageId DESC`,
+        )
+        .bind(...args)
+        .all<HistoryExcerpt>()
+    ).results;
+  }
+
+  async search(s: ProjectScope, query: string, offset: number, historyPath?: string) {
+    const filter = historyPath
+      ? `path=?`
+      : `NOT EXISTS(SELECT 1 FROM agent_project_revision n
+      WHERE n.project_id=r.project_id AND n.path=r.path AND n.version>r.version)
+      AND (instr(lower(path),lower(?))>0 OR instr(lower(content),lower(?))>0)`;
+    return (
+      await this.db
+        .prepare(
+          `SELECT ${fields},substr(content,1,150) AS content FROM agent_project_revision r
+      WHERE project_id=(${bound}) AND ${filter} ORDER BY ${historyPath ? "version DESC" : "(state='locked') DESC,id DESC"}
+      LIMIT 12 OFFSET ?`,
+        )
+        .bind(s.userId, s.conversationId, ...(historyPath ? [historyPath] : [query, query]), offset)
+        .all<Revision>()
+    ).results;
+  }
+
+  read(s: ProjectScope, path: string, version?: number) {
+    return this.db
+      .prepare(
+        `SELECT ${fields},content FROM agent_project_revision WHERE project_id=(${bound})
+      AND path=? AND (? IS NULL OR version=?) ORDER BY version DESC LIMIT 1`,
+      )
+      .bind(s.userId, s.conversationId, path, version ?? null, version ?? null)
+      .first<Revision>();
+  }
+
+  async append(s: ProjectScope, project: string, r: Revision, key: string) {
+    // Compare and append in one statement. Confirmation copies a specific immutable revision.
+    const result = await this.db
+      .prepare(
+        `INSERT INTO agent_project_revision
+      (project_id,path,version,state,content,source_conversation,source_turn,request_key)
+      SELECT p.id,?,?,?,?,?,?,? FROM agent_project p WHERE p.id=(${bound}) AND p.name=? AND EXISTS(${active})
+      AND ?=1+coalesce((SELECT max(version) FROM agent_project_revision WHERE project_id=p.id AND path=?),0)
+      AND ((?=1 AND ?='proposal') OR EXISTS(SELECT 1 FROM agent_project_revision prev
+        WHERE prev.project_id=p.id AND prev.path=? AND prev.version=? AND prev.state!='locked'
+        AND ((?='proposal' AND prev.state='proposal') OR (?!='proposal' AND prev.content=?))))
+      ON CONFLICT DO NOTHING`,
+      )
+      .bind(
+        r.path,
+        r.version,
+        r.state,
+        r.content,
+        s.conversationId,
+        s.runVersion,
+        key,
+        s.userId,
+        s.conversationId,
+        project,
+        ...scopeArgs(s),
+        r.version,
+        r.path,
+        r.version,
+        r.state,
+        r.path,
+        r.version - 1,
+        r.state,
+        r.state,
+        r.content,
+      )
+      .run();
+    if (result.meta.changes) return true;
+    return !!(await this.db
+      .prepare(
+        `SELECT 1 FROM agent_project_revision WHERE project_id=(${bound}) AND path=? AND version=?
+      AND state=? AND content=? AND source_conversation=? AND source_turn=? AND request_key=?`,
+      )
+      .bind(s.userId, s.conversationId, r.path, r.version, r.state, r.content, s.conversationId, s.runVersion, key)
+      .first());
+  }
+}

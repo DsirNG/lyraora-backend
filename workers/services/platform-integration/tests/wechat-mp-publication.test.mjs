@@ -936,6 +936,19 @@ test("WechatMpPublicationMapper skips uploadimg for >1MB PNGs, uploads sequentia
   });
 });
 
+test("both WeChat lists recognize native picture posts, mixed bundles and missing counts", async context => {
+  const {port} = await createFixture(context, {}, async input => {
+    if (new URL(input).pathname === "/cgi-bin/stable_token") return Response.json({access_token:"wx"});
+    const picture = {title:"外部贴图", article_type:"newspic",image_info:{image_list:[{},{}]}};
+    const rows = [[picture],[{title:"文章"},picture],[{article_type:"newspic"}],[{title:"旧文章"}]];
+    return Response.json({total_count:4,item:rows.map((news_item,i)=>({media_id:`m${i}`,article_id:`a${i}`,content:{news_item}}))});
+  });
+  for (const method of ["listDrafts","listPublished"]) {
+    const page=await port[method]({appId:"wx",appSecret:"fixture",accountType:"verified"},"0",20);
+    assert.deepEqual(page.records.map(r=>[r.articleType,r.imageCount]),[["newspic",2],["mixed",2],["newspic",undefined],["news",undefined]]);
+  }
+});
+
 test("draft box listing maps media_id, title and update time, and pages by offset", async (context) => {
   const calls = [];
   const { service } = await createFixture(context, {}, async (input, init = {}) => {
@@ -971,6 +984,7 @@ test("draft box listing maps media_id, title and update time, and pages by offse
   assert.deepEqual(page.records[0], {
     externalId: "media-1",
     title: "第一篇",
+    articleType: "news",
     url: null,
     kind: "draft",
     status: "草稿箱",
@@ -1052,6 +1066,7 @@ test("published listing keeps the real public URL and maps the article id", asyn
   assert.deepEqual(page.records[0], {
     externalId: "1000000123",
     title: "已发布的一篇",
+    articleType: "news",
     url: "https://mp.weixin.qq.com/s/abc",
     kind: "published",
     status: "已发布",
@@ -1060,4 +1075,57 @@ test("published listing keeps the real public URL and maps the article id", asyn
   assert.equal(page.hasMore, false);
   const batch = calls.find((call) => call.pathname === "/cgi-bin/freepublish/batchget");
   assert.deepEqual(batch.body, { offset: 0, count: 20, no_content: 1 });
+});
+
+import { handleInternalPublicationRequest } from "../.test-build/controllers/platform-internal-publication-controller.js";
+
+test("newspic reads owned originals, keeps order, deduplicates receipts and never calls freepublish", async context => {
+  const drafts = [], reads = [];
+  let uncertain = false, mismatch = false;
+  const {db,env,service} = await createFixture(context, {
+    INTERNAL_SERVICE_TOKEN:"internal", CONTENT_AUTOMATION_SERVICE_TOKEN:"media", CONTENT_AUTOMATION_SERVICE_URL:"https://content.test",
+    CONTENT_AUTOMATION_SERVICE: {async fetch(request) {
+      const {userId,id} = await request.json();
+      assert.equal(userId,42);
+      reads.push(id);
+      if (id === 99) return new Response(null,{status:404});
+      return new Response(String(id), {headers:{"content-type":"image/png"}});
+    }},
+  },async (input,init)=>{
+    const path = new URL(input).pathname;
+    if (path === "/cgi-bin/stable_token") return Response.json({access_token:"token"});
+    if (path === "/cgi-bin/material/add_material") return Response.json({media_id:`pic-${await init.body.get("media").text()}`});
+    if (path === "/cgi-bin/draft/get") {
+      assert.equal(JSON.parse(init.body).media_id,"draft-id");
+      const item=structuredClone(drafts.at(-1));
+      if (mismatch) item.image_info.image_list.reverse();
+      return Response.json({news_item:[item]});
+    }
+    assert.equal(path,"/cgi-bin/draft/add");
+    drafts.push(JSON.parse(init.body).articles[0]);
+    return Response.json(uncertain ? {} : {media_id:"draft-id"});
+  });
+  db.exec(await readFile(new URL("../migrations/0015_wechat_picture_drafts.sql",import.meta.url),"utf8"));
+  const appId="wx8fb8580b51eada51";
+  await service.saveConfig(42,{appId,appSecret:"abcdef0123456789abcdef0123456789",accountNickname:"故事",accountType:"verified",publishAction:"freepublish"},"https://platform.test");
+  const body={userId:42,appId,previewId:crypto.randomUUID(),title:"第三集",caption:"回家\n#故事",assetIds:[8,2]};
+  const send=(args,action="draft",token="internal")=>handleInternalPublicationRequest(new Request(`https://platform.test/internal/platform-integration/v1/wechat-pictures/${action}`,{
+    method:"POST", headers:{"x-dinqor-service-token":token},body:JSON.stringify(args),
+  }),env,{wechat:service});
+  assert.equal((await send(body,"target","wrong")).status,401);
+  assert.deepEqual(await (await send({userId:42},"target")).json(),{appId,nickname:"故事"});
+  assert.equal((await send({...body,appId:"different"})).status,409);
+  assert.equal((await send({...body,assetIds:[99]})).status,422);
+  for(let i=0;i<2;i++) assert.deepEqual(await (await send(body)).json(),{externalId:"draft-id",articleType:"newspic",delivery:"draft"});
+  assert.deepEqual(reads,[99,8,2]);
+  assert.deepEqual(drafts,[{article_type:"newspic",title:body.title,content:body.caption,image_info:{image_list:[{image_media_id:"pic-8"},{image_media_id:"pic-2"}]},need_open_comment:0,only_fans_can_comment:0}]);
+  mismatch=true;
+  assert.equal((await send(body)).status,409);
+  assert.equal(drafts.length,1);
+  mismatch=false;
+  uncertain=true;
+  body.previewId=crypto.randomUUID();
+  assert.equal((await send(body)).status,502);
+  assert.equal((await send(body)).status,409);
+  assert.equal(drafts.length,2);
 });

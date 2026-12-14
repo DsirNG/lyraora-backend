@@ -1,4 +1,5 @@
-import { apiError, jsonResponse } from "@dinqor/worker-runtime";
+import { PictureDraftLedger } from "../mappers/d1-picture-draft-mapper.js";
+import { apiError, jsonResponse, verifyServiceRequestToken } from "@dinqor/worker-runtime";
 import type { PlatformEnvironment } from "../interfaces/platform-environment.js";
 import type { CsdnPublicationService } from "../services/csdn-publication-service.js";
 import type { JuejinPublicationService } from "../services/juejin-publication-service.js";
@@ -25,12 +26,34 @@ export async function handleInternalPublicationRequest(
   services: { csdn: CsdnPublicationService; juejin: JuejinPublicationService; wechat: WechatMpService },
 ): Promise<Response | null> {
   const match = new URL(request.url).pathname.match(PUBLICATION_PATH);
-  if (!match) return null;
+  const picture = new URL(request.url).pathname.match(/^\/internal\/platform-integration\/v1\/wechat-pictures\/(target|draft)$/);
+  if (!match && !picture) return null;
   if (request.method !== "POST") return apiError(405, "Method not allowed");
-  if (!env.INTERNAL_SERVICE_TOKEN || request.headers.get("x-dinqor-service-token") !== env.INTERNAL_SERVICE_TOKEN) {
+  if (!(await verifyServiceRequestToken(request.headers.get("x-dinqor-service-token"), "platform-integration", env))) {
     return apiError(401, "Service authentication required");
   }
 
+  if (picture) {
+    const blocked = publicationReadinessResponse(env, "wechat_mp");
+    if (blocked) return blocked;
+    const body = await readBody(request);
+    if (body instanceof Response) return body;
+    const {userId, previewId, appId, title, caption, assetIds} = body;
+    if (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId < 1) return apiError(400, "用户无效");
+    try {
+      if (picture[1] === "target") return jsonResponse(await services.wechat.pictureTarget(userId));
+      if (typeof previewId !== "string" || !/^[a-f0-9-]{36}$/.test(previewId) || typeof appId !== "string" || !appId
+        || typeof title !== "string" || !title.trim() || title.length > 32 || typeof caption !== "string" || !caption.trim() || caption.length > 1000
+        || !Array.isArray(assetIds) || !assetIds.length || assetIds.length > 20 || new Set(assetIds).size !== assetIds.length
+        || !assetIds.every(id => Number.isSafeInteger(id) && id > 0)) return apiError(400, "贴图预览参数无效");
+      const externalId = await services.wechat.syncPicture({userId, previewId, appId, title, caption, assetIds}, new PictureDraftLedger(env.DB));
+      return jsonResponse({ externalId, delivery: "draft", articleType: "newspic" });
+    } catch (error) {
+      if (error instanceof PlatformCredentialError) return apiError(error.status, error.message, {outcomeUnknown:error.outcomeUnknown});
+      return apiError(503, "无法确认微信贴图草稿结果", {outcomeUnknown:true});
+    }
+  }
+  if (!match) return null;
   const postId = Number(match[1]);
   const platform = match[2] as InternalPlatform;
   const blocked = publicationReadinessResponse(env, platform);

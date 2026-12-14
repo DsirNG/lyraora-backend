@@ -102,7 +102,7 @@ test("tool definitions and builtin skill are registered", () => {
   const query = CONTENT_QUERY_TOOLS.find((tool) => tool.name === "query_hot_topics");
   assert.ok(query);
   assert.deepEqual(query.parameters.properties.platform.enum,
-    ["xiaohongshu", "douyin", "weibo", "bilibili", "toutiao"]);
+    ["xiaohongshu", "douyin", "weibo", "bilibili", "toutiao", "x", "youtube", "hackernews", "github", "zhihu"]);
   assert.deepEqual(query.parameters.properties.verdict.enum, ["recommend", "format", "caution"]);
   assert.match(query.description, /不是爆款概率/);
   assert.ok(CONTENT_MUTATION_TOOLS.some((tool) => tool.name === "save_hot_topic"));
@@ -113,4 +113,25 @@ test("tool definitions and builtin skill are registered", () => {
   assert.ok(skill.toolNames.includes("save_hot_topic"));
   assert.match(skill.instructions, /不是爆款概率/);
   assert.match(skill.instructions, /绝不自动发布/);
+});
+
+test("318: pass a hard subject, keep audience separate and distinguish an empty board from disabled service", async () => {
+  const { mapper } = mapperWith(async (_, request) => {
+    assert.equal((await request.json()).topic, "AI");
+    return Response.json({ topics: [], generatedAt: TOPIC.fetchedAt, research: { site: { samples: 2 }, feed: "unconfigured" } });
+  });
+  for (const args of [{ topic: "AI", niche: "职场" }, { niche: "AI 相关话题，面向公众号读者", limit: 5 }]) {
+    const result = await new AgentContentToolsService(mapper).execute(42, "query_hot_topics", args);
+    assert.equal(result.data.hasBoardMatch, false);
+    assert.equal(result.data.research.site.samples, 2);
+    assert.match(result.data.hint, /search_web/);
+    assert.doesNotMatch(result.answer, /未启用/);
+  }
+});
+
+test("topic research skill exposes evidence tools and separates all three evidence levels", () => {
+  const skill = BUILTIN_AGENT_SKILLS.find(s => s.skillKey === "daily-viral-topics");
+  assert.equal(CONTENT_QUERY_TOOLS.find(t => t.name === "query_hot_topics").parameters.properties.topic.type, "string");
+  for (const name of ["search_web", "read_webpage"]) assert.ok(skill.toolNames.includes(name));
+  for (const label of ["今日热榜", "近期趋势", "原创策划", "只输出一个"]) assert.ok(skill.instructions.includes(label));
 });

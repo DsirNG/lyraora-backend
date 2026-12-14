@@ -13,6 +13,8 @@ export interface AgentRunQueueProducer {
 
 export interface AgentEnvironment extends ServiceEnvironment, AgentModelEnvironment, AgentImageModelEnvironment, AgentWebResearchEnvironment, ContentAgentPublicationEnvironment {
   DB: D1Binding;
+  PLATFORM_INTEGRATION_SERVICE_URL?: string;
+  PLATFORM_INTEGRATION_SERVICE_TOKEN?: string;
   IMAGE_TASKS?: AgentImageTaskNamespace;
   PRESENTATION_TASKS?: PresentationNamespace;
   /** Present only when the queue transport is configured; absence keeps turns inline in the request. */

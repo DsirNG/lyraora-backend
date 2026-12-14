@@ -543,6 +543,11 @@ export const ROUTES =
     "service": "agent"
   },
   {
+    "method": "PUT",
+    "path": "/api/agent/conversations/{id}/project",
+    "service": "agent"
+  },
+  {
     "method": "POST",
     "path": "/api/agent/plugins/oauth/complete",
     "service": "agent"
@@ -1605,6 +1610,16 @@ export const ROUTES =
   {
     "method": "DELETE",
     "path": "/api/agent/plugins/{key}",
+    "service": "agent"
+  },
+  {
+    "method": "GET",
+    "path": "/api/agent/projects",
+    "service": "agent"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agent/projects",
     "service": "agent"
   },
   {

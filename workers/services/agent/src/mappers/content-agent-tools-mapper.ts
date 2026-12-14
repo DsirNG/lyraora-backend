@@ -576,9 +576,12 @@ export class ContentAgentToolsMapper implements AgentContentToolsPort {
 
   async queryHotTopics(userId: number, args: Record<string, unknown>): Promise<AgentContentQueryResult> {
     const payload: Record<string, unknown> = { userId };
-    for (const key of ["platform", "verdict", "niche", "limit"] as const) {
+    for (const key of ["platform", "verdict", "topic", "niche", "limit"] as const) {
       if (args[key] !== undefined) payload[key] = args[key];
     }
+    // Older calls folded the subject and audience into a single niche.
+    const legacySubject = text(payload.niche).match(/^([^，,]{1,100}?)\s*相关话题(?:[，,]|$)/u);
+    if (!text(payload.topic) && legacySubject) payload.topic = legacySubject[1].trim();
     // 查询可能顺带触发一轮受名额保护的榜单刷新，给足超时但仍有界。
     const root = object(await this.call("/internal/hot-topics/query", userId, "POST", payload, 20_000));
     if (!root || !Array.isArray(root.topics)) {
@@ -592,12 +595,16 @@ export class ContentAgentToolsMapper implements AgentContentToolsPort {
     });
     const answer = lines.length
       ? `今日爆款选题（评分仅为排序参考，不是爆款概率）：\n${lines.join("\n")}\n选一条告诉我，我可以按你的目标平台和形式指定生成草稿，发布前让你确认；也可以让我把某条存入选题库。`
-      : "暂时没有可用的热榜选题（榜单可能尚未刷新或功能未启用）。不要编造热点，请稍后再试。";
+      : payload.topic
+        ? "本次热榜未找到符合主题的可用条目，不代表全网没有热点。请结合 search_web 近期来源判断，不能编造名次。"
+        : "暂时没有可用的热榜选题（榜单可能尚未刷新或功能未启用）。不要编造热点，请稍后再试。";
     return {
       data: {
         ok: true,
         topics,
         generatedAt,
+        ...(object(root.research) ? { research: root.research } : {}),
+        ...(payload.topic ? { topic: payload.topic, hasBoardMatch: topics.length > 0 } : {}),
         note: "评分仅为排序参考，不是爆款概率",
         hint: answer,
       },

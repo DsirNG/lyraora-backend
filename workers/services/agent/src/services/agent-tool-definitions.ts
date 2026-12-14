@@ -358,11 +358,12 @@ export const CONTENT_QUERY_TOOLS: AgentFunctionTool[] = [
   },
   {
     name: "query_hot_topics",
-    description: "查询今日各平台热榜并给出爆款选题判定（小红书/抖音/微博/B站/头条）。用户问今日热点、热搜、爆款选题、今天发什么、蹭热点时必须先调用本工具，排名/热度/链接只能来自工具结果，严禁编造。调用时把用户账号定位/方向（来自用户说明或长期记忆）作为 niche 传入，账号契合度占评分 25%；不知道定位时先问一句或不传 niche 并说明。verdict 只传英文枚举：recommend=推荐发、format=借格式、caution=慎蹭。score 只是排序参考，不是爆款概率，向用户展示时必须说明。展示选题后主动提供「指定生成」：让用户选一条，你再问目标平台和形式（或按其账号方向直接给草稿），发布前必须让用户确认，绝不自动发布。",
+    description: "查询今日各平台热榜。用户指定主题时必须传 topic（如 AI），先按主题过滤再排名；niche 只表示账号定位。选题研究同时调用 search_web 补充近期事件，不能把搜索结果说成上榜。排名、热度、链接只引用工具结果。评分仅为排序参考，不是爆款概率。发布前必须确认。",
     parameters: {
       type: "object", properties: {
-        platform: { type: "string", enum: ["xiaohongshu", "douyin", "weibo", "bilibili", "toutiao"], description: "可选，只看单个平台：xiaohongshu=小红书、douyin=抖音、weibo=微博、bilibili=B站、toutiao=头条" },
+        platform: { type: "string", enum: ["xiaohongshu", "douyin", "weibo", "bilibili", "toutiao", "x", "youtube", "hackernews", "github", "zhihu"], description: "可选，只看单个平台：xiaohongshu=小红书、douyin=抖音、weibo=微博、bilibili=B站、toutiao=头条、x=X、youtube=YouTube、hackernews=Hacker News、github=GitHub Trending、zhihu=知乎热榜。默认不传，跨平台合并" },
         verdict: { type: "string", enum: ["recommend", "format", "caution"], description: "可选，按判定筛选：recommend=推荐发、format=借格式、caution=慎蹭" },
+        topic: { type: "string", minLength: 1, maxLength: 100, description: "用户本次明确要求的核心主题，如 AI、旅游、AI 编程。多个词须同时满足，不拼接受众、平台或相关话题等修饰语。泛榜查询省略。" },
         niche: { type: "string", maxLength: 200, description: "用户账号定位/方向，如「AI 工具效率」；从用户说明或记忆中取，不要编造" },
         limit: { type: "integer", minimum: 1, maximum: 20, description: "返回条数，默认 5" },
       }, additionalProperties: false,
@@ -434,6 +435,11 @@ export const READ_SKILL_TOOL: AgentFunctionTool = {
 };
 
 export const CONTENT_MUTATION_TOOLS: AgentFunctionTool[] = [
+  {
+    name: "sync_wechat_pictures",
+    description: "仅当用户看过本会话上一版微信贴图并明确要求同步草稿时，申请审批后原样保存至公众号草稿箱。不公开发表，不接受改图或改文案参数。",
+    parameters: { type: "object", properties: {}, additionalProperties: false, required: [] },
+  },
   {
     name: "create_blog_draft",
     description: "把全新撰写的完整博客内容首次保存为当前用户的本地博客草稿。注意：如果当前对话已经创建过这篇草稿、或用户要求修改/补充配图/调整已有草稿，必须调用 update_blog_draft 原地更新，严禁反复调用 create_blog_draft 产生多篇同名重复草稿。此工具只创建草稿，不直接公开发布，也不调用外部平台。必须有真实的 title 和 content；如果只有文件名而没有文件正文，先请用户提供正文，不得生成占位文章或把错误提示保存成草稿。content 支持「单份稿 + 可剥离微信排版规范」：写普通技术文章用纯标准 Markdown 即可；写微信公众号文章或用户要求自定义视觉、配色、导语、卡片、引用、表格风格时，可自由搭配安全的语义标签（section/div/p/span/strong/em/blockquote/table/h2/h3/br/hr 等）与内联 style（严禁 <style>、class、<script> 和事件属性；微信公众号正文不支持站外 <a> 超链接，文章中的链接一律用 Markdown [文字](URL)、图片一律用 ![图注](URL)，不要手写 <a> 或 <img> 标签，系统会自动为微信转成文末参考链接脚注；底色优先透明或低饱和半透明 rgba(...) 以兼容微信暗色模式；仅微信展示的引导/装饰块统一用 <section data-wechat-only=\"1\">...</section> 包裹，本站网页、CSDN 与掘金会自动隐藏剔除微信专属块并剥离内联样式，无需拆分两份稿）。",
@@ -568,7 +574,7 @@ export const CONTENT_MUTATION_TOOLS: AgentFunctionTool[] = [
           description: "query_hot_topics 结果中原样的 HotTopic 对象",
           properties: {
             id: { type: "string", maxLength: 300 },
-            platform: { type: "string", enum: ["xiaohongshu", "douyin", "weibo", "bilibili", "toutiao"] },
+            platform: { type: "string", enum: ["xiaohongshu", "douyin", "weibo", "bilibili", "toutiao", "x", "youtube", "hackernews", "github", "zhihu"] },
             title: { type: "string", minLength: 1, maxLength: 300 },
             url: { type: "string", maxLength: 2000 },
           },

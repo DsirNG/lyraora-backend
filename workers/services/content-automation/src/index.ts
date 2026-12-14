@@ -55,6 +55,7 @@ import { EmailReminderService } from "./services/email-reminder-service.js";
 import { BlogMediaService } from "./services/blog-media-service.js";
 import { BlogMcpService } from "./services/blog-mcp-service.js";
 import { handleHotTopicsRequest } from "./controllers/hot-topics-controller.js";
+import { topicResearch } from "./mappers/topic-research-mapper.js";
 import { HotTopicsService } from "./services/hot-topics-service.js";
 import { D1HotTopicsMapper } from "./mappers/d1-hot-topics-mapper.js";
 import { HttpHotTopicsSource } from "./mappers/hot-topics-source-mapper.js";
@@ -64,8 +65,12 @@ const PUBLIC_MEDIA_PATH = "/api/public/blog/media/";
 function createHotTopicsService(env: ContentEnvironment): HotTopicsService {
   return new HotTopicsService(
     new D1HotTopicsMapper(env.DB),
-    new HttpHotTopicsSource({ aggregatorUrl: env.HOT_TOPICS_AGGREGATOR_URL }),
-    { enabled: env.HOT_TOPICS_ENABLED === "true" },
+    new HttpHotTopicsSource({
+      aggregatorUrl: env.HOT_TOPICS_AGGREGATOR_URL,
+      xBearer: env.HOT_TOPICS_X_BEARER, xWoeid: env.HOT_TOPICS_X_WOEID,
+      youtubeKey: env.HOT_TOPICS_YOUTUBE_KEY, youtubeRegion: env.HOT_TOPICS_YOUTUBE_REGION,
+    }),
+    { enabled: env.HOT_TOPICS_ENABLED === "true", research: topicResearch(env.DB, env.TOPIC_AI, env.HOT_TOPICS_PEER_FEED_URL) },
   );
 }
 

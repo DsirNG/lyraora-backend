@@ -2,6 +2,7 @@
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "dinqor-content-automation",
   "main": "src/index.ts",
+  "ai": { "binding": "TOPIC_AI", "remote": false },
   "compatibility_date": "2026-10-10",
   // Keep OSS traffic on the Hong Kong route; LAX-to-Beijing uploads stalled.
   "placement": { "region": "aws:ap-southeast-1" },

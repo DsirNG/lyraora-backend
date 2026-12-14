@@ -1,3 +1,5 @@
+import { initBoard } from "./board.js";
+
 const PLATFORMS = [
   { id: "csdn", track: "cloud", zh: "CSDN", en: "CSDN", icon: "icons/platforms/csdn.svg" },
   { id: "juejin", track: "cloud", zh: "掘金", en: "Juejin", icon: "icons/platforms/juejin.svg" },
@@ -92,7 +94,10 @@ const els = {
   securityFoot: document.getElementById("securityFoot"),
 };
 
+const renderBoard = initBoard(() => lang);
+
 function render() {
+  renderBoard();
   const c = COPY[lang] || COPY.zh;
   const readyCount = PLATFORMS.filter((p) => authMap[p.id]?.authenticated).length;
   const unauthCount = PLATFORMS.length - readyCount;

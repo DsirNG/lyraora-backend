@@ -4,6 +4,7 @@ export interface AgentModelContext {
   semantic: boolean;
   /** false: legacy layout; true: also enable developer input on compatible Responses endpoints. */
   cacheLayout?: boolean;
+  promptCacheKey?: boolean;
 }
 
 export interface AgentModelEndpoint {

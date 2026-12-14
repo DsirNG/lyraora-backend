@@ -32,6 +32,7 @@ export function contextFor(raw: string | undefined, model: string): AgentModelCo
     const output = Number.isSafeInteger(value.output) && value.output >= 256 && value.output <= window / 2
       ? value.output : Math.min(DEFAULT_CONTEXT.output, Math.floor(window / 4));
     return { window, output, semantic: value.semantic === true,
+      ...(value.promptCacheKey === true ? { promptCacheKey: true } : {}),
       ...(typeof value.cacheLayout === "boolean" ? { cacheLayout: value.cacheLayout } : {}) };
   } catch { return DEFAULT_CONTEXT; }
 }

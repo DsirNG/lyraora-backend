@@ -5,7 +5,7 @@ import { AgentToolApprovalService } from "../.test-build/services/agent-tool-app
 import { AgentContentToolsError } from "../.test-build/services/agent-content-tools-service.js";
 import { AgentPublicationError } from "../.test-build/mappers/content-agent-publication-mapper.js";
 
-function createHarness({ existing = null, syncResult = null, syncError = null, lookupError = null, mcp = null, contentTools = null } = {}) {
+function createHarness({ existing = null, syncResult = null, syncError = null, lookupError = null, mcp = null, pictures, contentTools = null } = {}) {
   const state = { pending: null, decision: null, failed: [], completed: [], finished: [], syncs: [] };
   const repository = {
     async createPendingApproval(input) {
@@ -48,8 +48,31 @@ function createHarness({ existing = null, syncResult = null, syncError = null, l
       return syncResult;
     },
   };
-  return { service: new AgentToolApprovalService(repository, turns, publication, mcp, contentTools), state };
+  return { service: new AgentToolApprovalService(repository, turns, publication, mcp, contentTools, undefined, undefined, pictures), state };
 }
+
+test("picture approval only delivers the prior preview, in order, after confirmation", async () => {
+  const sent = [];
+  const snapshot = {id:crypto.randomUUID(), title:"第三集", wechatCaption:"猫与花", items:[{assetId:9},{assetId:4}]};
+  const pictures = {store:{latestPicture:async (owner,conversation) => owner===42 && conversation===7 ? {turn:2,snapshot} : undefined},
+    platform:{target:async()=>({appId:"wx1",nickname:"我的号"}),draft:async body=>{sent.push(body);return "draft-1";}}};
+  const {service,state} = createHarness({contentTools:{},pictures});
+  const request = (turn, args={}) => service.requestContentMutation(42,7,turn,"sync_wechat_pictures",args);
+  await assert.rejects(request(2));
+  await assert.rejects(request(3,{assetIds:[7]}));
+  const result = await request(3);
+  assert.match(result.approval.summary.reason,/第三集.*2 张.*我的号.*不公开/);
+  assert.equal(sent.length,0);
+  await service.decide(42,7,11,true,null);
+  assert.deepEqual(sent,[{userId:42,appId:"wx1",previewId:snapshot.id,title:"第三集",caption:"猫与花",assetIds:[9,4]}]);
+  assert.equal(state.completed[0][4].externalId,"draft-1");
+  assert.equal(state.syncs.length,0);
+  await request(4);
+  snapshot.id=crypto.randomUUID();
+  await service.decide(42,7,11,true,null);
+  assert.equal(sent.length,1);
+  assert.equal(state.failed.length,1);
+});
 
 test("publisher approval stores a canonical, owner-bound summary and fingerprint", async () => {
   const { service, state } = createHarness();

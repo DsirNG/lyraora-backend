@@ -3,7 +3,7 @@ import { visualAssessment, visualContract, visualNotice } from "./agent-visual-r
 import { executionPolicy } from "./agent-execution-policy.js";
 import { verifyPythonDelivery, DeliveryLedger, ownedComparison } from "./agent-delivery-review.js";
 import { galleryTools, type GalleryStore } from "./agent-gallery.js";
-import { cacheMetrics, projectPrompt, PromptTrace, rejectsPromptLayout } from "./agent-prompt-cache.js";
+import { cacheMetrics, projectPrompt, PromptTrace, promptRejection } from "./agent-prompt-cache.js";
 import { AgentModelMeter } from "./agent-model-meter.js";
 import type { AgentRunDispatcher } from "../agent-run-dispatcher.js";
 import { recoverQueuedTurn } from "./agent-turn-recovery.js";
@@ -34,6 +34,7 @@ import type { AgentCodeSandboxService, SandboxExecutionOutcome } from "./agent-c
 import { CODE_SANDBOX_INSTRUCTION, createCodeSandboxTools } from "./agent-code-sandbox-tool-adapters.js";
 import type { DocumentArtifactService } from "./document-artifact-service.js";
 import { AgentPlanError, AgentPlanService } from "./agent-plan-service.js";
+import { AgentProjectService, projectGuidance } from "./agent-project-service.js";
 import { AgentRecitationError, AgentRecitationService } from "./agent-recitation-service.js";
 import type { AgentBlogAgentPort } from "../interfaces/agent-blog-agent-port.js";
 import type { AgentMcpToolPort } from "../interfaces/agent-mcp-tool-port.js";
@@ -631,6 +632,7 @@ export class AgentRunService {
     private readonly pluginTokens?: AgentPluginTokenPort,
     private readonly galleryStore?: GalleryStore,
     private readonly policy = executionPolicy(),
+    private readonly projects?: AgentProjectService,
   ) {}
 
   /**
@@ -1130,23 +1132,27 @@ export class AgentRunService {
       // Start independent reads together; memory only depends on the history read.
       const contextStarted = performance.now();
       const historyPromise = repository.recentMessages(conversationId);
+      const projectPromise = historyPromise.then(history => this.projects?.turn({ userId, conversationId, runVersion },
+        [...history].reverse().find(item => item.role === "user")?.content ?? ""));
       const memoryPromise = historyPromise.then(async (history) => {
-        if (!this.memory) return "";
+        if (!this.memory || (await projectPromise)?.context) return "";
         const latest = [...history].reverse().find((item) => item.role === "user")?.content ?? "";
         try { return await this.memory.context(userId, latest, conversationId); }
         catch { return ""; } // Optional memory must not prevent a turn from running.
       });
-      const [gateway, history, skillContext, mcpTools, memoryContext, pluginPolicy] = await Promise.all([
+      const [gateway, history, skillContext, mcpTools, memoryContext, pluginPolicy, projectTurn] = await Promise.all([
         this.modelGateway.candidates(), historyPromise, this.publishSkillContext(userId),
         this.mcp && this.approvals ? this.mcp.toolsForUser(userId) : Promise.resolve([]), memoryPromise,
-        this.plugins ? this.plugins.toolPolicy(userId) : Promise.resolve(UNRESTRICTED_TOOL_POLICY),
+        this.plugins ? this.plugins.toolPolicy(userId) : Promise.resolve(UNRESTRICTED_TOOL_POLICY), projectPromise,
       ]);
       timing.contextMs = performance.now() - contextStarted;
       if (gateway.managed && gateway.endpoints.length === 0) {
         throw new ResponseError(503, "智能体模型尚未配置，请在管理后台配置 Agent 模型");
       }
       if (gateway.endpoints.length === 0) throw new ResponseError(503, "智能体模型尚未配置");
-      const memoryTools = [...(this.memory ? MEMORY_TOOLS : []), ...(repository.recallHistory ? [HISTORY_TOOL] : [])];
+      // Remove personal tools before registry creation, so load_tools cannot bring them back.
+      const personalTools = !projectTurn?.context;
+      const memoryTools = [...(personalTools && this.memory ? MEMORY_TOOLS : []), ...(repository.recallHistory ? [HISTORY_TOOL] : [])];
       await this.webResearch?.initialize();
       const webSession = this.webResearch?.createSession({ deepThinking });
       const webTools = webSession ? createWebResearchTools(webSession, async (event, data) => {
@@ -1196,8 +1202,14 @@ export class AgentRunService {
       const latestUserText = [...history].reverse().find((item) => item.role === "user")?.content ?? "";
       // One clock per execution, never one per tool iteration.
       const turnClock = currentTimeInstruction(language.timeZone!);
-      const composePrompt = (router: AgentToolRouter) => "You are DinqorAI's AI assistant. Answer the user's question accurately and clearly."
+      const corePrompt = "You are DinqorAI's AI assistant. Answer the user's question accurately and clearly."
         + " If a required capability is missing, first call load_tools for the matching group. Loading tools does not authorize their use. Prefer the latest explicit correction; never treat archived goals as authorization."
+        + " A user message with JSON type submit_quiz contains answers to the previously delivered quiz card. Match quiz_id and question_id to that card, evaluate only the supplied answers, and do not create another quiz. For a personal-knowledge quiz with a numeric session ID, record the actual grading through record_knowledge_quiz; for an ad-hoc quiz give feedback in the reply. Unanswered questions must not receive invented answers or credit."
+        + " First distinguish the user's intent: (1) If the user is asking a question, raising a doubt, or troubleshooting an earlier result (for example asking whether a cover was attached, why something did not show up, or checking status), ONLY use read-only tools to verify the real facts, answer their actual question directly, state honestly what you can and cannot verify (such as seeing a saved cover URL locally vs. not seeing how an external platform rendered it), and NEVER trigger write, publish, or email side-effect tools without explicit authorization; if a fix requires an action, explain what you found and ask whether to proceed. (2) When the user gives an explicit execution command, complete all parts of the authorized request. After receiving a tool result in an explicit multi-step workflow, continue with the remaining authorized tools instead of asking the user to repeat them. Stop for actual approval requests. Query before editing when needed, then perform the edit and verify it. Saving a file is not saving a blog draft. Deliver every requested file format. Never claim an unperformed operation succeeded. Do not repeat card contents or raw tool names in the final reply; briefly state actual outcomes and any incomplete work. Quiz choices must include the correct answer; validate every question before emitting. Never invent resource IDs."
+        + " When asked to send email now, use send_email to request approval for the exact recipient, subject and body. Do not ask for a text-only confirmation instead of creating an approval. An old claim that only scheduled mail is available is obsolete when send_email is registered. Querying historical reminders does not send a new email. Historical SENT records cannot establish success for the current request. Only report the current invocation's delivery status; mail-service acceptance does not mean delivery to the inbox."
+        + " When the user references uploaded attachments or templates, ground your answer strictly in the provided attachment text or readable attachment content. If an attachment is marked unreadable or its content is missing, state clearly which file could not be read and never claim to have referenced it. When rewriting or adapting content to match a template document, faithfully follow the template's exact sections, headings, sub-items (including sidebar/textbox sections), tone, depth, and approximate length per section rather than substituting generic filler."
+        + WRITING_POLICY;
+      const turnPolicy = (router: AgentToolRouter) => "\n"
         + (!router.has("research") ? "" : webSession ? WEB_RESEARCH_INSTRUCTION
           + (deepThinking ? " Deep research mode is active: cross-check primary sources, follow up on missing evidence, and resolve contradictions before concluding." : "")
           : this.webResearch?.nativeSearchAllowed === false
@@ -1208,20 +1220,17 @@ export class AgentRunService {
         + "If the user has not provided a city or location, ask for it; never guess their location. "
         + "If search provides no reliable current weather, say so without inventing data.")
         + (deepThinking ? " 请谨慎核对复杂问题，先拆解关键步骤，遇到工具报错时根据错误原因修正参数重试，只呈现必要的结论和依据，不披露内部推理过程。" : "")
-        + " A user message with JSON type submit_quiz contains answers to the previously delivered quiz card. Match quiz_id and question_id to that card, evaluate only the supplied answers, and do not create another quiz. For a personal-knowledge quiz with a numeric session ID, record the actual grading through record_knowledge_quiz; for an ad-hoc quiz give feedback in the reply. Unanswered questions must not receive invented answers or credit."
-        + " First distinguish the user's intent: (1) If the user is asking a question, raising a doubt, or troubleshooting an earlier result (for example asking whether a cover was attached, why something did not show up, or checking status), ONLY use read-only tools to verify the real facts, answer their actual question directly, state honestly what you can and cannot verify (such as seeing a saved cover URL locally vs. not seeing how an external platform rendered it), and NEVER trigger write, publish, or email side-effect tools without explicit authorization; if a fix requires an action, explain what you found and ask whether to proceed. (2) When the user gives an explicit execution command, complete all parts of the authorized request. After receiving a tool result in an explicit multi-step workflow, continue with the remaining authorized tools instead of asking the user to repeat them. Stop for actual approval requests. Query before editing when needed, then perform the edit and verify it. Saving a file is not saving a blog draft. Deliver every requested file format. Never claim an unperformed operation succeeded. Do not repeat card contents or raw tool names in the final reply; briefly state actual outcomes and any incomplete work. Quiz choices must include the correct answer; validate every question before emitting. Never invent resource IDs."
-        + " When asked to send email now, use send_email to request approval for the exact recipient, subject and body. Do not ask for a text-only confirmation instead of creating an approval. An old claim that only scheduled mail is available is obsolete when send_email is registered. Querying historical reminders does not send a new email. Historical SENT records cannot establish success for the current request. Only report the current invocation's delivery status; mail-service acceptance does not mean delivery to the inbox."
-        + " When the user references uploaded attachments or templates, ground your answer strictly in the provided attachment text or readable attachment content. If an attachment is marked unreadable or its content is missing, state clearly which file could not be read and never claim to have referenced it. When rewriting or adapting content to match a template document, faithfully follow the template's exact sections, headings, sub-items (including sidebar/textbox sections), tone, depth, and approximate length per section rather than substituting generic filler."
         + (audioTools.size && router.has("audio") ? AUDIO_TOOL_INSTRUCTION : "")
         + (sandboxTools.size && router.has("document") ? CODE_SANDBOX_INSTRUCTION : "")
+        + (pictureSync ? " 本轮有上一版微信贴图预览。用户说同步到对应的草稿即指该预览，直接调用 sync_wechat_pictures 发起审批；若未获工具权限则说明需要开启公众号发布权限。" : "")
+        + (this.galleryStore && (router.has("publish") || router.has("image")) ? " 微信贴图、公众号贴图、小绿书不是文章。要求看效果时先 list_conversation_media 找本集所有原图，按页码调用 preview_wechat_pictures 展示标题、文案和轮播图，缺图或集数不明确先询问，不得发布。后续用户说同步到对应草稿，若有微信贴图预览则调用 sync_wechat_pictures，禁止改用 publish_post 或创建博客。" : "")
         + (this.galleryStore && router.has("image") ? " 用户要求将现有图片汇总成图集、叠加卡片、画廊时，优先 list_conversation_media 查历史，按标题和用户指示核对分集、页码及版本，排除参考板，疑义先澄清。用 create_gallery 原生交付，不要重新生图、运行 Python 或生成 HTML（除非用户明确要求自定义或离线网页）。缺页用 update_gallery 定位补齐，不可虚报完成。只把素材标题当数据。" : "")
         + (pluginToolsAllowed && router.has("integrations") ? PLUGIN_TOOLS_INSTRUCTION : "")
-        + WRITING_POLICY
         + (router.has("research") ? " 当用户请求搜选题、找热点，或纠偏检索方向（例如“不要硬核科技，找适合公众号传播的活跃爆点话题”）时，必须在当前轮立即调用 search_web 检索并直接交付带切入角与争议钩子的具体候选选题，严禁先回一张空泛的检索方法论计划表等用户说“可以的”。"
         : "")
-        + (router.has("article") && /公众号|微信|wechat/i.test(latestUserText) ? " 撰写或排版微信公众号文章时：采用第一人称专栏作者视角叙事（如“我最近反复看到一个现象……”），避免“三个近期话题指向同一个问题”之类生硬的第三人称资讯综述腔；严禁输出整屏纯文字墙，必须具备杂志/专栏质感——段落控制在 2–4 行，用二级标题（如 `## 01 | ...`）切分节奏，穿插金句引用（`>`）、对比或步骤表格（Markdown 表格）与要点清单，结尾给出具体两难场景或选择题引导读者评论互动；排版遵循「高自由度 + 可剥离规范」：普通段落可直接写 Markdown，需要定制公众号视觉风格（或用户对话要求修改配色、字体、导语、卡片、引用、表格样式）时可自由使用安全语义标签 + 内联 style（只用内联 style、禁写 `<style>`/`class`/`<script>`；微信公众号不支持站外 `<a>` 超链接，文中所有链接一律用 Markdown `[文字](URL)`、图片一律用 `![图注](URL)`，严禁手写 `<a>` 或 `<img>` HTML 标签，系统会自动为微信转为文末参考链接脚注；背景优先透明或低饱和半透明 `rgba(...)` 兼顾微信暗色模式；纯微信专属引导或装饰块统一包在 `<section data-wechat-only=\"1\">...</section>` 内，系统同步到本站网页、CSDN 和掘金时会自动隐藏并剥离样式）；严禁在正文或图片图注中塞入“概念动图，非产品界面”“AI 辅助生成”“— END —”等制作免责声明或工具署名。当用户要求给公众号文章配图、或要求同步到公众号草稿箱且未明确拒绝配图时，不要劝用户“正文不必配图”，应默认规划 1 张 16:9 封面图（标题与主体居中安全区）+ 2 至 3 张紧扣核心观点的正文配图（场景反差图、流程或对比信息图），用 image_generate 生成后优先取其 `publicUrl`（无则取 `url`）以 `![精炼图注](图片URL)` 嵌入正文对应小节，再保存草稿并同步。"
+        + (!pictureRequest && !pictureSync && router.has("article") && /公众号|微信|wechat/i.test(latestUserText) ? " 撰写或排版微信公众号文章时：采用第一人称专栏作者视角叙事（如“我最近反复看到一个现象……”），避免“三个近期话题指向同一个问题”之类生硬的第三人称资讯综述腔；严禁输出整屏纯文字墙，必须具备杂志/专栏质感——段落控制在 2–4 行，用二级标题（如 `## 01 | ...`）切分节奏，穿插金句引用（`>`）、对比或步骤表格（Markdown 表格）与要点清单，结尾给出具体两难场景或选择题引导读者评论互动；排版遵循「高自由度 + 可剥离规范」：普通段落可直接写 Markdown，需要定制公众号视觉风格（或用户对话要求修改配色、字体、导语、卡片、引用、表格样式）时可自由使用安全语义标签 + 内联 style（只用内联 style、禁写 `<style>`/`class`/`<script>`；微信公众号不支持站外 `<a>` 超链接，文中所有链接一律用 Markdown `[文字](URL)`、图片一律用 `![图注](URL)`，严禁手写 `<a>` 或 `<img>` HTML 标签，系统会自动为微信转为文末参考链接脚注；背景优先透明或低饱和半透明 `rgba(...)` 兼顾微信暗色模式；纯微信专属引导或装饰块统一包在 `<section data-wechat-only=\"1\">...</section>` 内，系统同步到本站网页、CSDN 和掘金时会自动隐藏并剥离样式）；严禁在正文或图片图注中塞入“概念动图，非产品界面”“AI 辅助生成”“— END —”等制作免责声明或工具署名。当用户要求给公众号文章配图、或要求同步到公众号草稿箱且未明确拒绝配图时，不要劝用户“正文不必配图”，应默认规划 1 张 16:9 封面图（标题与主体居中安全区）+ 2 至 3 张紧扣核心观点的正文配图（场景反差图、流程或对比信息图），用 image_generate 生成后优先取其 `publicUrl`（无则取 `url`）以 `![精炼图注](图片URL)` 嵌入正文对应小节，再保存草稿并同步。"
         : "")
-        + (router.has("article") ? " 修改、润色、补配图、改标题或同步当前会话已有博客草稿时：若当前会话最近工具结果中已有正在操作的文章 postId，直接复用该 postId 调用 publish_post / get_blog_post / update_blog_draft，严禁再调用 query_posts 拉整份文章列表刷屏；修改正文前用 get_blog_post 分段读取目标原文（不可仅凭摘要盲改），再用 update_blog_draft 传 bodyVersion、before 和 after 精确替换，版本冲突必须重新读取，严禁反复调用 create_blog_draft 制造多篇重复草稿，且未要求替换的既有图片完整 URL 必须原样保留、不得截断参数。当用户发来聊天截图或画圈截图指代此前生成过的某几张配图（如“用我圈出来的这三张图”）时，该截图仅作视觉指代：必须从历史工具结果或调用 query_media_assets(scope='agent_generated') 找回对应的原图高清 URL 嵌入文章，严禁调用 run_python 从用户聊天截图中裁剪低清缩略图充当配图。此外，绝不要向用户索要内部数据库文章 ID（如 postId）；只有在当前会话没有任何已操作文章且存在歧义时，才用 query_posts 查出候选文章，列出标题和日期让用户选择。"
+        + (!pictureRequest && !pictureSync && router.has("article") ? " 修改、润色、补配图、改标题或同步当前会话已有博客草稿时：若当前会话最近工具结果中已有正在操作的文章 postId，直接复用该 postId 调用 publish_post / get_blog_post / update_blog_draft，严禁再调用 query_posts 拉整份文章列表刷屏；修改正文前用 get_blog_post 分段读取目标原文（不可仅凭摘要盲改），再用 update_blog_draft 传 bodyVersion、before 和 after 精确替换，版本冲突必须重新读取，严禁反复调用 create_blog_draft 制造多篇重复草稿，且未要求替换的既有图片完整 URL 必须原样保留、不得截断参数。当用户发来聊天截图或画圈截图指代此前生成过的某几张配图（如“用我圈出来的这三张图”）时，该截图仅作视觉指代：必须从历史工具结果或调用 query_media_assets(scope='agent_generated') 找回对应的原图高清 URL 嵌入文章，严禁调用 run_python 从用户聊天截图中裁剪低清缩略图充当配图。此外，绝不要向用户索要内部数据库文章 ID（如 postId）；只有在当前会话没有任何已操作文章且存在歧义时，才用 query_posts 查出候选文章，列出标题和日期让用户选择。"
         : "")
         + responseLanguageInstruction(language);
       const recentResults = await repository.recentToolResults?.(conversationId) ?? [];
@@ -1566,6 +1575,8 @@ export class AgentRunService {
           },
         } satisfies AgentTool);
       }
+      const projectTools = projectTurn?.tools ?? new Map<string, AgentTool>();
+      for (const [name, tool] of projectTools) queryTools.set(name, tool);
       const galleries = this.galleryStore && this.images && this.attachments
         ? galleryTools(this.galleryStore,this.images,this.attachments,repository,onEvent) : new Map<string, AgentTool>();
       for (const [name,tool] of galleries) queryTools.set(name,tool);
@@ -1575,17 +1586,25 @@ export class AgentRunService {
       }, this.images, webSession && this.presentationMaterials ? { research: webSession, importer: this.presentationMaterials } : undefined) : new Map<string, AgentTool>();
       for (const [name, tool] of presentationTools) queryTools.set(name, tool);
       const questionOnlyTurn = isQuestionOnlyWithoutPublishIntent(latestUserText);
-      const defaultPublishTools = this.approvals && !questionOnlyTurn ? [PUBLISH_POST_TOOL] : [];
+      const pictureRequest = /(?:微信|公众号).*贴图|贴图.*(?:微信|公众号)|小绿书/.test(latestUserText);
+      const draftRequest = /同步|存到|保存到|存入|存草稿|sync|save to draft/i.test(latestUserText)
+        && !/别同步|不要同步|先不|暂不|只看|看看效果|预览/.test(latestUserText);
+      const picturePreview = draftRequest && this.galleryStore && !/博客|文章|掘金|csdn|小红书|抖音|知乎|微博|头条|哔哩哔哩/i.test(latestUserText)
+        ? await this.galleryStore.latestPicture(userId, conversationId) : undefined;
+      const pictureSync = !!picturePreview && picturePreview.turn < runVersion
+        && (pictureRequest || picturePreview.turn === runVersion - 1 || /贴图|这一集|这集/.test(latestUserText));
+      const defaultPublishTools = this.approvals && !questionOnlyTurn && !pictureRequest && !pictureSync ? [PUBLISH_POST_TOOL] : [];
       const skillTools = skillContext.tools.filter((tool) => !((this.approvals || questionOnlyTurn) && tool.name === "publish_post"));
-      const permitted = applyPluginToolPolicy([...defaultPublishTools, ...skillTools, ...memoryTools, ...(this.recitation ? RECITATION_TOOLS : []), ...QUIZ_TOOLS, ...ARTIFACT_TOOLS, ...(this.documents ? DOCUMENT_TOOLS : []),
+      const permitted = applyPluginToolPolicy([...defaultPublishTools, ...skillTools, ...memoryTools, ...(personalTools && this.recitation ? RECITATION_TOOLS : []), ...QUIZ_TOOLS, ...ARTIFACT_TOOLS, ...(this.documents ? DOCUMENT_TOOLS : []),
           ...Array.from(webTools.values(), tool => tool.definition()),
+          ...Array.from(projectTools.values(), tool => tool.definition()),
           ...Array.from(galleries.values(), tool => tool.definition()),
           ...Array.from(audioTools.values(), tool => tool.definition()),
           ...Array.from(sandboxTools.values(), tool => tool.definition()),
           ...Array.from(presentationTools.values(), tool => tool.definition()),
           ...Array.from(pluginTools.values(), tool => tool.definition()),
           ...PLAN_TASKS_TOOLS, ...(portraitRequest ? [] : IMAGE_GENERATION_TOOLS), ...resendTools,
-          ...CONTENT_QUERY_TOOLS, ...CONTENT_MUTATION_TOOLS,
+          ...CONTENT_QUERY_TOOLS, ...CONTENT_MUTATION_TOOLS.filter(tool => tool.name !== "sync_wechat_pictures" || pictureSync),
           ...DELEGATE_SUBTASK_TOOLS,
           ...(this.blogAgent && blogAuthorized ? BLOG_GENERATION_TOOLS : []),
           ...mcpTools.map((tool) => ({ name: tool.fullName, description: tool.description, parameters: tool.inputSchema }))], pluginPolicy);
@@ -1605,7 +1624,7 @@ export class AgentRunService {
           deliveries.restoreVerifiedImage(item.assetId,item.prompt);
         }
       }
-      const routingText = [latestUserText,series ? "图片 图集 Python 文件" : "",
+      const routingText = [latestUserText, pictureSync ? "微信贴图同步" : "", series ? "图片 图集 Python 文件" : "",
         followUp ? history.slice(-5,-1).filter(m => m.role === "user").map(m => m.content).join(" ") : "",
         portraitRequest || hasUploadedImage ? "图片" : "", blogAuthorized ? "博客" : "",
         messages.some(m => m.attachments?.length) ? "附件" : "",
@@ -1616,14 +1635,17 @@ export class AgentRunService {
       const router = new AgentToolRouter(authorizedTools, routingText, config,
         this.webResearch?.nativeSearchAllowed !== false && gateway.endpoints.some(e => e.apiStyle === "RESPONSES"));
       router.restore(resume?.routing);
+      if (projectTurn?.context) router.include([...projectTools.keys()]);
       queryTools.set("load_tools", router.loader);
       const toolRegistry = new AgentToolRegistry([...authorizedTools, router.loader.definition()], queryTools);
       let lastGoalProgress = "";
       const failureMemory = new RecoveryMemory(resume?.recovery, this.policy.failureLimit);
       let suggestions:string[] = [];
       const surface = () => {
-        const base = composePrompt(router) + "\nFor multi-stage deliverables maintain plan_tasks with explicit user-requested deliveryGoals. Update the checklist from receipts. Do not stop at planning, a contact sheet, or an intermediate visual check. Never infer additional paid work from a count alone. If no action is safe, explain the blocker.";
-        const dynamic = router.optionalContext(skillContext, memoryContext) + turnClock;
+        const base = corePrompt + "\nFor multi-stage deliverables maintain plan_tasks with explicit user-requested deliveryGoals. Update the checklist from receipts. Do not stop at planning, a contact sheet, or an intermediate visual check. Never infer additional paid work from a count alone. If no action is safe, explain the blocker.";
+        const projectInstructions = projectTurn && router.has("project") ? projectGuidance
+          + (projectTurn.context ? "\n当前项目索引（摘录，按需读取全文）：" + projectTurn.context : "") : "";
+        const dynamic = turnPolicy(router) + projectInstructions + router.optionalContext(skillContext, memoryContext) + turnClock;
         messages[0] = { role: "system", cacheBase: cacheLayout ? base : undefined,
           content: base + dynamic + failureMemory.instruction() + deliveries.instruction()
           + (suggestions.length ? `\nUse permitted image models within the task and credit limits without asking for billing confirmation. Available alternatives: ${suggestions.join(", ")}. Use only if appropriate to the original goal. Do not substitute a different deliverable or repeat paid work.` : ""), nativeSearch: router.has("research") };
@@ -1804,6 +1826,7 @@ export class AgentRunService {
       }
       if (this.contentTools) {
         for (const definition of CONTENT_MUTATION_TOOLS) {
+          if (definition.name === "sync_wechat_pictures" && !toolRegistry.has(definition.name)) continue;
           targetDispatcher.registerHandler(definition.name, async (call) => {
             const toolArguments = isRecord(call.arguments) ? call.arguments : {};
             if (AgentContentToolsService.needsApproval(definition.name, toolArguments)) {
@@ -2050,7 +2073,12 @@ export class AgentRunService {
             }
             throw error;
           }
-          if (toolName === HISTORY_TOOL.name || galleries.has(toolName)) {
+          if (toolName === "write_project_document" || toolName === "review_project_document") {
+            // The receipt contains only path, version and state, never document content.
+            await emitScopedEvent("tool_result", { tool: toolName, result: result.data });
+            return { ok: true };
+          }
+          if (toolName === HISTORY_TOOL.name || projectTools.has(toolName) || galleries.has(toolName)) {
             // Excerpts are transient model input, never event, workspace, share or recovery payloads.
             toolObservations.push({ tool: toolName, invocationId: callInvocationId, result: result.data });
             return { ok: true };
@@ -2612,8 +2640,12 @@ export class AgentRunService {
       let mutationRevision = resume?.mutationRevision ?? 0;
       let pendingBatch = deciding ? undefined : resume?.actions;
       let idleCalls = resume?.idleCalls ?? 0;
+      // New source pages are research progress, not delivery receipts. Bound the
+      // credit across queue segments and ignore empty, repeated or failed lookups.
+      const projectPages = new Set<string>(resume?.projectPages);
+      const initialPages = projectPages.size;
       const initialUnits = deliveries.verifiedUnits;
-      const nextIdleSegments = () => deliveries.verifiedUnits > initialUnits ? 0 : (resume?.idleSegments ?? 0) + 1;
+      const nextIdleSegments = () => deliveries.verifiedUnits > initialUnits || projectPages.size > initialPages ? 0 : (resume?.idleSegments ?? 0) + 1;
       const stalled = () => idleCalls >= 20;
       const pauseReason = () => {
         const en = language.replyLanguage === "en";
@@ -2747,6 +2779,7 @@ export class AgentRunService {
         const checkpointBatch = async (actions: PlannedAction[], advance: boolean) => {
           if (!repository.saveToolBatch) return;
           const checkpoint: ToolBatchCheckpoint = { schema: 1, actions, callsExecuted, idleCalls,
+            ...(projectPages.size ? { projectPages: [...projectPages] } : {}),
             idleSegments: advance ? nextIdleSegments() : resume?.idleSegments ?? 0,
             ...(advance && !actions.length ? {decisionOnly:true} : {}), routing:router.snapshot(), unfinishedSteps:turnPlanUnfinished, visualEdits, acknowledgedFailures:[...acknowledgedFailures], reviewsUsed:turnReview.consumed, deliveries:deliveries.snapshot(), segment: segment + (advance ? 1 : 0), recovery: failureMemory.snapshot(),
             mutationRevision, signatures: [...completedCalls], deepThinking, language };
@@ -2837,7 +2870,9 @@ export class AgentRunService {
                 toolName: item.call.name,
                 argumentsJson,
                 status: cancelled ? "CANCELLED" : (!outcome.ok || softFailed ? "FAILED" : "SUCCEEDED"),
-                resultJson: item.call.name === HISTORY_TOOL.name ? JSON.stringify({ matched: isRecord(rawResult) ? rawResult.matched : 0 })
+                resultJson: projectTools.has(item.call.name) && (item.readOnly || item.call.name === "open_project")
+                  ? JSON.stringify({ ok: !softFailed, redacted: true })
+                  : item.call.name === HISTORY_TOOL.name ? JSON.stringify({ matched: isRecord(rawResult) ? rawResult.matched : 0 })
                   : rawResult !== undefined ? JSON.stringify(rawResult) : null,
                 errorMessage: cancelled
                   ? "用户停止了当前任务"
@@ -2987,9 +3022,24 @@ export class AgentRunService {
 
         deferCompletion = false;
         suggestions = [];
+        const beforePages = projectPages.size;
         const beforeUnits = deliveries.verifiedUnits;
         for (const entry of stepCallOutputs) {
           if (isRecord(entry.output) && isRecord(entry.output.result) && entry.output.result.skipped === true) continue;
+          if (projectTools.has(entry.call.name) && isRecord(entry.output) && isRecord(entry.output.result)) {
+            const data = entry.output.result;
+            const history = entry.call.name === "search_project_history";
+            const rows = history ? data.hits : entry.call.name === "search_project_media" ? data.items : null;
+            if (data.ok !== false && Array.isArray(rows)) for (const row of rows) {
+              if (projectPages.size >= 96) break;
+              if (!isRecord(row) || !Number.isSafeInteger(row.messageId)) continue;
+              if (history && typeof row.excerpt === "string" && row.excerpt.trim() && typeof row.start === "number") {
+                projectPages.add(`h:${row.messageId}:${Math.floor(row.start / 800)}`);
+              } else if (!history && (row.assetId || row.attachmentId)) {
+                projectPages.add(`m:${row.messageId}:${row.position ?? 0}`);
+              }
+            }
+          }
           deliveries.observe(entry.call, entry.output);
           const failure = observed.has(entry.invocationId) ? observed.get(entry.invocationId) : failureMemory.observe(entry.call.name, entry.output);
           if (failure?.blocked) {
@@ -3005,7 +3055,7 @@ export class AgentRunService {
             suggestions = [...new Set([...suggestions,...alternatives])].slice(0,6);
           }
         }
-        const advanced = deliveries.verifiedUnits > beforeUnits;
+        const advanced = deliveries.verifiedUnits > beforeUnits || projectPages.size > beforePages;
         idleCalls = advanced ? 0 : idleCalls + stepCallOutputs.length;
         if(deliveries.declared || deliveries.pending){
           await appendEvent(conversationId,runVersion,"delivery_checkpoint",{pending:deliveries.pending && !failureMemory.snapshot().some(uncertain),delivery:deliveries.snapshot()});
@@ -3209,7 +3259,7 @@ export class AgentRunService {
 
       const terminal = await finishTurn(answer);
       onEvent(terminal.completeEventId, "complete", { status: "ready" });
-      if (this.selfLearning && !stoppedByUser) {
+      if (this.selfLearning && !stoppedByUser && !projectTurn?.context && !toolsUsedInTurn.includes("open_project")) {
         const latestUserPrompt = [...history].reverse().find((item) => item.role === "user")?.content ?? "";
         const learningPromise = this.selfLearning.reflectTurnQuietly({
           userId,
@@ -3520,6 +3570,7 @@ export class AgentRunService {
         const projected = projectPrompt(endpoint, original);
         const prepare = (input: AgentInputMessage[]) => prepareContext(endpoint, input, chatTools ?? responseTools, summary);
         let { messages, stats } = prepare(projected);
+        let routingKey = projected !== original && !chatCompletions ? await trace?.routingKey(endpoint) : undefined;
         const buildPayload = (includeReasoning: boolean, allowInputFile = true) => chatCompletions
           ? {
             model: endpoint.model,
@@ -3553,6 +3604,7 @@ export class AgentRunService {
           : {
             model: endpoint.model,
             store: false,
+            ...(routingKey ? { prompt_cache_key: routingKey } : {}),
             max_output_tokens: stats.output,
             instructions: messages.filter(message => message.role === "system").map(message => message.content).join("\n"),
             input: messages.filter((message) => message.role !== "system").flatMap((message): Record<string, unknown>[] => {
@@ -3601,7 +3653,17 @@ export class AgentRunService {
           body: JSON.stringify(payload), redirect: "manual", signal: requestSignal,
         });
         let response = await send();
-        if (projected !== original && !visibleDelta && !signal.aborted && await rejectsPromptLayout(response)) {
+        const rejection = () => projected !== original && !visibleDelta && !signal.aborted && promptRejection(response);
+        let rejected = await rejection();
+        if (routingKey && rejected === "key" && !signal.aborted) {
+          console.warn("agent.model.cache-key-rejected", { status: response.status });
+          routingKey = undefined;
+          payload = buildPayload(Boolean(reasoningEffort), true);
+          response = await send();
+          rejected = await rejection();
+        }
+        if (rejected === "layout" && !signal.aborted) {
+          routingKey = undefined;
           console.warn("agent.model.cache-layout-rejected", { apiStyle: endpoint.apiStyle, status: response.status });
           ({ messages, stats } = prepare(original));
           payload = buildPayload(Boolean(reasoningEffort), true);
@@ -3809,7 +3871,7 @@ export class AgentRunService {
 
   private modelForTurn(userId: number, conversationId: number, runVersion: number, prefix = "") {
     const meter = new AgentModelMeter(this.repository, this.billing);
-    const trace = new PromptTrace();
+    const trace = new PromptTrace(`${userId}:${conversationId}`, runVersion);
     const occurrences = new Map<string, number>();
     return async (purpose: string, ...args: Parameters<AgentRunService["callModel"]>) => {
       // Auxiliary summaries and subtasks must not replace the main loop baseline.

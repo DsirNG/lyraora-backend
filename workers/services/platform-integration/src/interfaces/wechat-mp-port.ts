@@ -63,7 +63,24 @@ export class WechatMpProviderError extends Error {
   }
 }
 
+export interface PictureReceipt { externalId: string; mediaIds: string[] }
+export interface PictureLedger {
+  claim(input: PictureDraft): Promise<{claimed: true} | {claimed: false; receipt?: PictureReceipt}>;
+  finish(input: PictureDraft, receipt: PictureReceipt | null): Promise<void>;
+}
+
+export interface PictureDraft {
+  userId: number;
+  previewId: string;
+  appId: string;
+  title: string;
+  caption: string;
+  assetIds: number[];
+}
+
 export interface WechatMpPort {
+  createPictureDraft(input: PictureDraft, appSecret: string): Promise<PictureReceipt>;
+  verifyPictureDraft(input: PictureDraft, appSecret: string, receipt: PictureReceipt): Promise<boolean>;
   verifyAccessToken(appId: string, appSecret: string): Promise<void>;
   publishArticle(credential: WechatMpDeveloperCredential, input: WechatMpArticleInput): Promise<WechatMpPublicationResult>;
   listDrafts(credential: WechatMpDeveloperCredential, cursor: string, size: number): Promise<PlatformArticlePage>;

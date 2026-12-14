@@ -1,3 +1,5 @@
+import { fetchWithServiceBinding } from "@dinqor/worker-runtime";
+import type { PictureDraft, PictureReceipt } from "../interfaces/wechat-mp-port.js";
 import { Marked, Renderer, type Tokens } from "marked";
 import { inferOssRegion, signedOssGetHeaders } from "@dinqor/worker-runtime/oss";
 import type { PlatformEnvironment } from "../interfaces/platform-environment.js";
@@ -9,6 +11,23 @@ import {
   type WechatMpPublicationResult,
 } from "../interfaces/wechat-mp-port.js";
 import type { PlatformArticlePage, PlatformArticleSummary } from "../interfaces/platform-article-page.js";
+
+function wechatContentType(items: unknown[]): Pick<PlatformArticleSummary, "articleType" | "imageCount"> {
+  let articles = 0, pictures = 0, imageCount = 0;
+  let complete = true;
+  for (const item of items) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const { article_type, image_info } = item as Record<string, unknown>;
+    const list = (image_info as { image_list?: unknown } | null)?.image_list;
+    if (article_type === "newspic" || (!article_type && Array.isArray(list) && list.length)) {
+      pictures++;
+      if (Array.isArray(list) && list.length) imageCount += list.length;
+      else complete = false;
+    } else if (!article_type || article_type === "news") articles++;
+  }
+  if (!pictures) return articles ? { articleType: "news" } : {};
+  return { articleType: articles ? "mixed" : "newspic", ...(complete ? { imageCount } : {}) };
+}
 
 const DEFAULT_WECHAT_ORIGIN = "https://api.weixin.qq.com";
 const MAX_JSON_BYTES = 512 * 1024;
@@ -483,6 +502,7 @@ export class WechatMpPublicationMapper implements WechatMpPort {
       const updateTime = Number(row.update_time ?? 0);
       records.push({
         externalId: mediaId,
+        ...wechatContentType(news),
         title: typeof rawTitle === "string" && rawTitle.trim()
           ? rawTitle.trim().slice(0, 300) : "（无标题）",
         url: null,
@@ -552,6 +572,7 @@ export class WechatMpPublicationMapper implements WechatMpPort {
       const updateTime = Number(row.update_time ?? first?.update_time ?? 0);
       records.push({
         externalId: articleId,
+        ...wechatContentType(news),
         title: typeof rawTitle === "string" && rawTitle.trim()
           ? rawTitle.trim().slice(0, 300) : "（无标题）",
         url: typeof rawUrl === "string" && /^https?:\/\//.test(rawUrl) ? rawUrl : null,
@@ -1077,10 +1098,64 @@ export class WechatMpPublicationMapper implements WechatMpPort {
     return mediaId;
   }
 
+  async verifyPictureDraft(input: PictureDraft, appSecret: string, receipt: PictureReceipt): Promise<boolean> {
+    const token = await this.fetchStableToken(input.appId, appSecret, false);
+    const {origin, proxyToken} = this.resolveOrigin();
+    const url = new URL("/cgi-bin/draft/get", origin);
+    url.searchParams.set("access_token", token);
+    const fetcher = this.fetcher;
+    const response = await fetcher(url.toString(), {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(20000),
+      headers: this.proxyHeaders(proxyToken, {"content-type":"application/json; charset=utf-8"}),
+      body: JSON.stringify({media_id: receipt.externalId}),
+    });
+    const data = await this.readWechatJson(response);
+    const item = Array.isArray(data.news_item) && data.news_item.length === 1 ? data.news_item[0] : null;
+    const list = item?.image_info?.image_list;
+    return response.ok && !Number(data.errcode ?? 0) && item?.article_type === "newspic" && item.title === input.title
+      && typeof item.content === "string" && item.content.replace(/\r\n/g,"\n") === input.caption.replace(/\r\n/g,"\n")
+      && Array.isArray(list) && list.length === input.assetIds.length && list.length === receipt.mediaIds.length
+      && receipt.mediaIds.every((id, index) => list[index]?.image_media_id === id);
+  }
+
+  async createPictureDraft(input: PictureDraft, appSecret: string): Promise<PictureReceipt> {
+    const { CONTENT_AUTOMATION_SERVICE: binding, CONTENT_AUTOMATION_SERVICE_URL: origin,
+      CONTENT_AUTOMATION_SERVICE_TOKEN: auth } = this.env;
+    if (!auth || !origin) throw new WechatMpProviderError(503, "图片服务未配置");
+    let token = await this.fetchStableToken(input.appId, appSecret, false);
+    const refresh = async () => token = await this.fetchStableToken(input.appId, appSecret, true);
+    const image_list = [];
+    // Read original bytes by owner and asset ID. Never substitute a cover or skip a page.
+    for (const id of input.assetIds) {
+      const url = new URL("/internal/content/media/read-owned", origin);
+      const image = await (async () => {
+        const response = await fetchWithServiceBinding(binding, url, {
+          method: "POST", redirect: "manual", signal: AbortSignal.timeout(30000),
+          headers: { "content-type": "application/json", "x-dinqor-service-token": auth },
+          body: JSON.stringify({ userId: input.userId, id }),
+        });
+        return this.readDownloadedImageResponse(response, url);
+      })().catch(() => { throw new WechatMpProviderError(503, "读取贴图原图失败，请稍后重试"); });
+      if (!image) throw new WechatMpProviderError(422, `第 ${image_list.length + 1} 张图片不可用、超过 10 MB 或格式不支持，请重新预览`);
+      const image_media_id = await this.uploadCoverMaterial(token, image.bytes, image.contentType, image.fileName, refresh);
+      image_list.push({ image_media_id });
+    }
+    const externalId = await this.addDraft(token, { article_type: "newspic", title: input.title, content: input.caption,
+      image_info: { image_list }, need_open_comment: 0, only_fans_can_comment: 0 });
+    return { externalId, mediaIds: image_list.map(image => image.image_media_id) };
+  }
+
   private async createDraft(
     accessToken: string,
     article: { title: string; author: string; digest: string; content: string; thumbMediaId: string },
   ): Promise<string> {
+    return this.addDraft(accessToken, {
+      title: article.title, author: article.author, digest: article.digest, content: article.content,
+      thumb_media_id: article.thumbMediaId, need_open_comment: 0, only_fans_can_comment: 0,
+    });
+  }
+
+  private async addDraft(accessToken: string, article: Record<string, unknown>): Promise<string> {
     const { origin, proxyToken } = this.resolveOrigin();
     const url = new URL("/cgi-bin/draft/add", origin);
     url.searchParams.set("access_token", accessToken);
@@ -1091,15 +1166,7 @@ export class WechatMpPublicationMapper implements WechatMpPort {
         method: "POST",
         headers: this.proxyHeaders(proxyToken, { "content-type": "application/json; charset=utf-8" }),
         body: JSON.stringify({
-          articles: [{
-            title: article.title,
-            author: article.author,
-            digest: article.digest,
-            content: article.content,
-            thumb_media_id: article.thumbMediaId,
-            need_open_comment: 0,
-            only_fans_can_comment: 0,
-          }],
+          articles: [article],
         }),
         redirect: "manual",
         signal: AbortSignal.timeout(20_000),

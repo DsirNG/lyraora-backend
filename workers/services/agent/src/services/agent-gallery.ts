@@ -50,6 +50,7 @@ type Page = {
 };
 type Snapshot = {
   kind: "gallery";
+  wechatCaption?: string;
   id: string;
   conversationId: number;
   title: string;
@@ -118,6 +119,14 @@ export class GalleryStore {
       .bind(conversation, owner, key)
       .first<{ content: string }>();
     return row ? JSON.parse(row.content) : undefined;
+  }
+  async latestPicture(owner: number, conversation: number) {
+    const row = await this.db.prepare(`SELECT m.content,m.run_version AS turn FROM agent_message m
+      JOIN agent_conversation c ON c.id=m.conversation_id WHERE c.id=? AND c.user_id=? AND m.kind='artifact'
+      AND m.role='assistant' AND json_valid(m.content) AND json_extract(m.content,'$.kind')='gallery'
+      AND json_type(m.content,'$.wechatCaption')='text' ORDER BY m.id DESC LIMIT 1`)
+      .bind(conversation,owner).first<{content:string;turn:number}>();
+    return row ? { snapshot: JSON.parse(row.content) as Snapshot, turn: row.turn } : undefined;
   }
   async list(
     owner: number,
@@ -204,6 +213,13 @@ export function galleryTools(
       ["galleryId"],
     ],
     [
+      "preview_wechat_pictures",
+      "微信贴图/小绿书效果预览。先用 list_conversation_media 找到本集原图，按阅读顺序传完整素材编号，不重新生成。只在聊天展示，不同步。修改后重新预览。",
+      { title: { type: "string", minLength: 1, maxLength: 32 }, caption: { type: "string", minLength: 1, maxLength: 1000, description: "必填纯文本文案，不使用 HTML" },
+        assetIds: { type: "array", items: id, minItems: 1, maxItems: 20 }, expectedCount: { ...id, maximum: 20 } },
+      ["title", "caption", "assetIds", "expectedCount"],
+    ],
+    [
       "create_gallery",
       "将已有图片按顺序直接交付为原生图集，支持叠放、轮播、宫格、连续阅读和对比。无需Python或HTML。",
       properties,
@@ -240,11 +256,17 @@ export function galleryTools(
               positive(args.before) ? args.before : Number.MAX_SAFE_INTEGER,
             ),
           };
+        const picture = name === "preview_wechat_pictures";
+        if (picture && (typeof args.title !== "string" || !args.title.trim() || args.title.length > 32
+          || typeof args.caption !== "string" || !args.caption.trim() || args.caption.length > 1000 || !Array.isArray(args.assetIds)
+          || args.assetIds.length !== args.expectedCount || args.assetIds.length > 20
+          || new Set(args.assetIds).size !== args.assetIds.length || !args.assetIds.every(positive)))
+          return {ok:false, data:{ok:false,error:"请提供标题、文案和本集完整的 1–20 张不重复原图"}};
         const base =
-          name === "create_gallery"
+          name === "create_gallery" || picture
             ? undefined
             : await store.get(userId, conversationId, label(args.galleryId));
-        if (name !== "create_gallery" && !base)
+        if (!picture && name !== "create_gallery" && !base)
           return { ok: false, data: { ok: false, error: "图集不可用" } };
         if (read) return { ok: true, data: base };
         let items: Page[];
@@ -270,7 +292,8 @@ export function galleryTools(
                         ])
                       )[0]
                     : null;
-                page.missing = !file?.contentType.startsWith("image/");
+                page.missing = picture ? !/^image\/(png|jpeg|jpg|gif|bmp)$/i.test(file?.contentType || "")
+                  : !file?.contentType.startsWith("image/");
               } catch {
                 page.missing = true;
               }
@@ -280,6 +303,8 @@ export function galleryTools(
         const missingPositions = items
           .filter((p) => p.missing)
           .map((p) => p.position);
+        if (picture && missingPositions.length) return { ok:false, data:{ok:false, missingPositions,
+          error:"贴图原图缺失或格式不支持，请补齐后再预览"} };
         const available = items.length - missingPositions.length;
         const snapshot: Snapshot = {
           kind: "gallery",
@@ -287,7 +312,8 @@ export function galleryTools(
           conversationId,
           title: label(args.title) || base?.title || "图集",
           subtitle: label(args.subtitle ?? base?.subtitle),
-          layout: layouts.includes(String(args.layout))
+          ...(picture ? { wechatCaption: String(args.caption).trim() } : {}),
+          layout: picture ? "carousel" : layouts.includes(String(args.layout))
             ? String(args.layout)
             : base?.layout || "stack",
           items,
@@ -322,6 +348,7 @@ export function galleryTools(
           ok: !!available,
           data: {
             ok: !!available,
+            ...(picture ? { previewOnly: true, synced: false } : {}),
             galleryId: available ? snapshot.id : undefined,
             title: snapshot.title,
             expectedCount: items.length,

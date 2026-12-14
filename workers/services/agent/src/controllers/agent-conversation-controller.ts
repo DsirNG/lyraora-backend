@@ -69,13 +69,27 @@ export async function handleAgentConversationRequest(
     }
   }
 
+  const projects = url.pathname === "/api/agent/projects";
   const collectionRoute = url.pathname === basePath;
-  const itemMatch = url.pathname.match(/^\/api\/agent\/conversations\/(\d+)(?:\/(messages|share|pin|read|fork|title|rewind))?$/);
-  if (!collectionRoute && !(request.method === "POST" && url.pathname === basePath) && !itemMatch) return null;
+  const itemMatch = url.pathname.match(/^\/api\/agent\/conversations\/(\d+)(?:\/(messages|share|pin|read|fork|title|rewind|project))?$/);
+  if (!projects && !collectionRoute && !(request.method === "POST" && url.pathname === basePath) && !itemMatch) return null;
   const userId = await resolveUser();
   if (userId instanceof Response) return userId;
 
   try {
+    if (projects && request.method === "GET") {
+      const page = positiveQueryInteger(url.searchParams.get("page"),1);
+      if (!page || page > MAX_CONVERSATION_PAGE) return apiError(400,"分页无效");
+      return success(await service.projects(userId,page));
+    }
+    if (projects && request.method === "POST") {
+      const body = await readJsonBody(request);
+      if (body instanceof Response) return body;
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      if (!name || name.length > 80 || /[\x00-\x1f]/.test(name)) return apiError(400,"项目名称无效");
+      const project = await service.createProject(userId,name);
+      return project ? success(project) : apiError(409,"项目创建失败");
+    }
     if (request.method === "GET" && collectionRoute) {
       const page = positiveQueryInteger(url.searchParams.get("page"), 1);
       const size = positiveQueryInteger(url.searchParams.get("size"), DEFAULT_CONVERSATION_PAGE_SIZE);
@@ -85,7 +99,9 @@ export async function handleAgentConversationRequest(
         || searchText.length > MAX_CONVERSATION_SEARCH_LENGTH) {
         return apiError(400, "会话分页参数无效");
       }
-      return success(await service.list(userId, page, size, searchText || null));
+      const projectId = url.searchParams.has("projectId") ? positiveId(url.searchParams.get("projectId")!) : undefined;
+      if (projectId === null) return apiError(400,"项目编号无效");
+      return success(await service.list(userId, page, size, searchText || null, projectId));
     }
     if (request.method === "POST" && collectionRoute) {
       const body = await readJsonBody(request);
@@ -102,6 +118,12 @@ export async function handleAgentConversationRequest(
       if (!content && (!Array.isArray(body.attachments) || body.attachments.length === 0)) {
         return apiError(400, "消息内容和附件不能同时为空");
       }
+      if (body.projectId !== undefined) {
+        if (typeof body.projectId !== "number" || !Number.isSafeInteger(body.projectId) || body.projectId <= 0
+          || typeof body.requestId !== "string" || !/^[a-zA-Z0-9_-]{16,100}$/.test(body.requestId)) return apiError(400,"项目参数无效");
+        const detail = await service.create(userId,content,body.projectId,body.requestId);
+        return detail ? success(detail) : apiError(409,"项目不存在或会话已变化");
+      }
       const created = await service.create(userId, content);
       return created ? success(created) : apiError(503, "智能体服务暂不可用");
     }
@@ -110,6 +132,14 @@ export async function handleAgentConversationRequest(
     const conversationId = positiveId(itemMatch[1]);
     if (!conversationId) return apiError(400, "会话 ID 无效");
     const action = itemMatch[2];
+    if (request.method === "PUT" && action === "project") {
+      const body = await readJsonBody(request);
+      if (body instanceof Response) return body;
+      const valid = (v:unknown): v is number | null => v === null || (typeof v === "number" && Number.isSafeInteger(v) && v > 0);
+      if (!valid(body.from) || !valid(body.to) || body.from === body.to) return apiError(400,"移动参数无效");
+      return await service.moveProject(userId,conversationId,body.from,body.to)
+        ? success({id:conversationId,projectId:body.to}) : apiError(409,"会话正在运行、归属已变化或项目不可用");
+    }
     if (request.method === "POST" && (action === "fork" || action === "title" || action === "rewind")) {
       const body = await readJsonBody(request);
       if (body instanceof Response) return body;

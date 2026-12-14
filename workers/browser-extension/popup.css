@@ -245,6 +245,11 @@ body {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
+.research-panel summary { cursor: pointer; font-weight: 600; }
+.research-panel p { color: var(--ink-secondary); font-size: 12px; }
+#boardResult { white-space: pre-line; overflow-wrap: anywhere; max-height: 128px; overflow: auto; margin: 6px 0; }
+.research-panel[open] ~ .platform-list { max-height: 96px; }
+
 .platform-list {
   display: flex;
   flex-direction: column;

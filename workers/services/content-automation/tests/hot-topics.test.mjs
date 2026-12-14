@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { handleHotTopicsRequest } from "../.test-build/controllers/hot-topics-controller.js";
+import { topicResearch } from "../.test-build/mappers/topic-research-mapper.js";
 import { D1HotTopicsMapper } from "../.test-build/mappers/d1-hot-topics-mapper.js";
 import {
   HttpHotTopicsSource,
@@ -27,9 +28,15 @@ import {
 const NOW = new Date("2026-12-14T03:00:00.000Z");
 
 /** 用真实 SQLite 跑 0024 迁移，再包成 D1Binding 形状测 mapper。 */
-function testDb() {
+function testDb(seed) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(readFileSync(new URL("../migrations/0024_hot_topics.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("../migrations/0025_hot_topic_evidence.sql", import.meta.url), "utf8"));
+  if (seed) {
+    sqlite.exec(readFileSync(new URL("../migrations/0001_publishing.sql", import.meta.url), "utf8"));
+    sqlite.exec("INSERT INTO blog_category(id,name) VALUES ('c','test')");
+    seed(sqlite);
+  }
   const wrap = (sql) => {
     let values = [];
     const statement = {
@@ -427,6 +434,212 @@ test("http source isolates aggregator failure from bilibili/toutiao", async () =
   const results = await source.fetchBoards();
   const byPlatform = Object.fromEntries(results.map((r) => [r.platform, r.ok]));
   assert.deepEqual(byPlatform, {
-    xiaohongshu: false, douyin: false, weibo: false, bilibili: true, toutiao: true,
+    xiaohongshu: false, douyin: false, weibo: false, bilibili: true, toutiao: true, hackernews: false,
+    bluesky: false, github: false, zhihudaily: false, theverge: false, arstechnica: false, wired: false,
   });
+});
+
+test("318: filter before top K, including aliases, named subjects, freshness and neutral empty results", async () => {
+  const titles = ["一起秒懂G20", "特朗普补充习近平专机抵达画面", "养老金可持续性该怎么看", "水晶宫2:1击败曼联", "提出倡议推动合作传递信心"];
+  const source = { async fetchBoards() {
+    return [
+      { platform: "douyin", ok: true, board: board("douyin", NOW.toISOString(), titles.map((title, i) => item(i + 1, title))) },
+      { platform: "weibo", ok: true, board: board("weibo", NOW.toISOString(), [item(1, "airline"), item(2, "大模型编程"), item(3, "ＡＩ办公"), item(4, "DeepSeek更新"), item(5, "旅游攻略")]) },
+      { platform: "toutiao", ok: true, board: board("toutiao", "2026-12-13T15:59:00Z", [item(1, "昨天的AI消息")]) },
+    ];
+  }};
+  const service = new HotTopicsService(new D1HotTopicsMapper(testDb()), source, { enabled: true, now: () => NOW });
+  const query = async (args) => {
+    const res = await handleHotTopicsRequest(new Request("https://content.test/internal/hot-topics/query", {
+      method: "POST", body: JSON.stringify({ userId: 42, ...args }),
+    }), service);
+    assert.equal(res.status, 200);
+    return (await res.json()).topics;
+  };
+  const raw = await query({ platform: "douyin", niche: "AI 相关话题，面向公众号读者" });
+  assert.equal(raw.length, 5);
+  assert.ok(raw.every(t => t.score.breakdown.accountFit === 25));
+  assert.equal(raw.find(t => t.title === titles[1]).verdict, "caution");
+  assert.deepEqual(await query({ platform: "douyin", topic: "AI" }), []);
+  assert.deepEqual((await query({ topic: "ai" })).map(t => t.rank).sort(), [2, 3, 4]);
+  for (const [topic, title] of [["AI编程", "大模型编程"], ["DeepSeek", "DeepSeek更新"], ["旅游", "旅游攻略"]]) {
+    assert.deepEqual((await query({ topic, limit: 1 })).map(t => t.title), [title]);
+  }
+});
+
+test("hybrid discovery: published peers, real counts and owner-specific reranking, never drafts", async () => {
+  const db = testDb(sql => {
+    const insert = sql.prepare(`INSERT INTO blog_post(user_id,title,views,status,published_at,category_id,summary,content_inline)
+      VALUES (?,?,?,?,'2026-12-05','c','','body')`);
+    for (const [title, views] of [["徒步鞋", 800], ["徒步装备", 900], ["电影", 1], ["健康", 3], ["美食", 10]]) insert.run(42,title,views,1);
+    insert.run(7,"徒步背包",500,1);
+    insert.run(7,"徒步路线",100,1);
+    insert.run(7,"徒步草稿",99999,0);
+    insert.run(42,"徒步草稿",99999,0);
+    insert.run(7,"足球",9999,1);
+  });
+  const source = { async fetchBoards() { return [{ platform: "weibo", ok: true, board: board("weibo", NOW.toISOString(),
+    [item(1,"足球"),item(2,"山野露营"),item(3,"徒步旅行"),item(4,"音乐"),item(5,"绘画")]) }]; } };
+  const port = topicResearch(db, { async run(model, {text}) {
+    assert.equal(model,"@cf/baai/bge-m3");
+    return { data: text.map(t => /徒步|户外|露营/.test(t) ? [2,0] : [0,1]) };
+  }});
+  const service = new HotTopicsService(new D1HotTopicsMapper(db), source, { enabled:true, now:()=>NOW, research:port });
+  const run = async userId => (await handleHotTopicsRequest(new Request("https://content.test/internal/hot-topics/query", {
+    method:"POST",body: JSON.stringify({userId, topic:"户外"}),
+  }),service)).json();
+  const {topics,research} = await run(42);
+  assert.equal(research.retrieval,"hybrid");
+  assert.deepEqual(topics.map(t=>t.title),["徒步旅行","山野露营"]);
+  assert.equal(research.site.samples,2);
+  assert.equal(research.site.medianViews,300);
+  assert.equal(research.site.articles[0].views,500);
+  assert.equal(research.ownSamples,5);
+  assert.equal(research.ranking[0].history.samples,2);
+  assert.ok(research.ranking[0].history.adjustment > 0);
+  const other = await run(7);
+  assert.equal(other.research.ownSamples,3);
+  assert.deepEqual(other.topics.map(t=>t.title),["山野露营","徒步旅行"]);
+  assert.ok(other.research.ranking.every(r=>!r.history));
+  assert.equal(other.research.feed,"unconfigured");
+  port.embed = async () => [[0,0]];
+  const fallback = await service.queryFlat({topic:"徒步"},42);
+  assert.equal(fallback.research.embedding,"unavailable");
+  assert.deepEqual(fallback.topics.map(t=>t.title),["徒步旅行"]);
+});
+
+test("licensed samples: exact counters, deduplicated comment needs, thresholds, freshness and failure isolation", async t => {
+  const sample = { title:"园艺浇水",platform:"示例",url:"https://example.com/p",observedAt:NOW.toISOString(),publishedAt:"2026-12-10",followers:500,likes:100,reads:872,
+    comments:["怎么用？","怎么用？","多少钱", "私密原文不回传"] };
+  const feed = t.mock.method(globalThis,"fetch", async () => Response.json({items:[sample, sample,
+    {...sample,url:"https://example.com/q",followers:0,reads:"1万+",likes:800},
+    {...sample,url:"https://example.com/r",followers:10001,likes:9999},
+    {...sample,url:"https://example.com/s",observedAt:"2026-12-05",publishedAt:"2026-12-01"},
+    {...sample,url:"https://example.com/t",title:"体育"},
+  ]}));
+  const db = testDb(()=>{});
+  const port = topicResearch(db, undefined,"https://example.com/feed");
+  const service = new HotTopicsService(new D1HotTopicsMapper(db),{async fetchBoards(){return [];}},{enabled:true,now:()=>NOW,research:port});
+  const {research,topics} = await service.queryFlat({topic:"园艺"},42);
+  assert.deepEqual(topics,[]);
+  assert.equal(research.external.length,3);
+  assert.deepEqual(research.peerReads, [{platform:"示例",samples:2,medianReads:872}]);
+  assert.deepEqual((await service.queryFlat({topic:"园艺",platform:"weibo"},42)).research.external,[]);
+  const [first] = research.external;
+  assert.equal(first.reads,872);
+  assert.equal(first.breakout,true);
+  assert.equal(first.commentSample,3);
+  assert.deepEqual(first.demands.map(d=>d.count),[1,1]);
+  assert.ok(!JSON.stringify(research).includes("私密原文"));
+  assert.ok(research.external.slice(1).every(x=>!x.breakout));
+  assert.equal(research.external.find(x=>x.followers===0).reads,undefined);
+  feed.mock.mockImplementation(async()=>new Response(null,{status:503}));
+  assert.equal((await service.queryFlat({topic:"园艺"},42)).research.feed,"unavailable");
+});
+
+test("external cross-board signal beats single rank, preserves region and ignores stale boards", async () => {
+  const source = new HttpHotTopicsSource({ now:()=>NOW, youtubeKey:"fixture", xBearer:"fixture", youtubeRegion:"SG",
+    fetchFn: async (input, init) => {
+      const url = new URL(input);
+      if (url.hostname === "api.x.com") {
+        assert.equal(init.headers.authorization,"Bearer fixture");
+        return Response.json({data:[{trend_name:"#AI 发布会",tweet_count:120}]});
+      }
+      if (url.hostname === "www.googleapis.com") {
+        assert.equal(init.headers["x-goog-api-key"],"fixture");
+        assert.equal(url.searchParams.get("regionCode"),"SG");
+        return Response.json({items:[{id:"dQw4w9WgXcQ",snippet:{title:"AI发布会"},statistics:{viewCount:"3400"}}]});
+      }
+      assert.equal(init.headers.authorization,undefined);
+      assert.equal(init.headers["x-goog-api-key"],undefined);
+      return Response.json({boards:[{platform:"weibo",fetched_at:NOW.toISOString(),items:[item(1,"其他大事"),item(2,"AI发布会！")]},
+        {platform:"douyin",fetched_at:"2026-12-13T03:00:00Z",items:[item(1,"AI发布会")]}]});
+    }});
+  const db = testDb(()=>{});
+  const service = new HotTopicsService(new D1HotTopicsMapper(db),source,{enabled:true,now:()=>NOW,research:topicResearch(db)});
+  const {topics,research} = await service.queryFlat({limit:1},42);
+  assert.equal(topics.length,1);
+  assert.equal(research.crossPlatform[0].id,topics[0].id);
+  assert.deepEqual(research.crossPlatform[0].sources.map(s=>s.platform).sort(),["weibo","x","youtube"]);
+  assert.equal(research.coverage.find(p=>p.platform==="douyin").status,"outdated");
+  assert.equal(research.coverage.find(p=>p.platform==="xiaohongshu").status,"missing");
+  assert.equal(research.coverage.find(p=>p.platform==="youtube").board,"YouTube mostPopular SG");
+  const single = await service.queryFlat({platform:"x"},42);
+  assert.equal(single.topics[0].hotLabel,"120 帖子");
+  assert.deepEqual(single.research.crossPlatform,[]);
+});
+
+test("Hacker News partial feed preserves original position and discussion URL", async () => {
+  const source = new HttpHotTopicsSource({now:()=>NOW, fetchFn:async url=> {
+    if (url.endsWith("topstories.json")) return Response.json([21,22,23]);
+    if (url.endsWith("/22.json")) return Response.json({type:"story", id:22, title:"AI inference", score:53});
+    if (url.endsWith("/23.json")) return Response.json({type:"story", id:23, title:"Unlisted",dead:true});
+    return new Response(null,{status:503});
+  }});
+  const hn = (await source.fetchBoards()).find(r=>r.platform==="hackernews");
+  assert.equal(hn.board.items.length,1);
+  assert.equal(hn.board.items[0].rank,2);
+  assert.equal(hn.board.items[0].hotLabel,"53 points");
+  assert.equal(hn.board.items[0].url,"https://news.ycombinator.com/item?id=22");
+});
+
+import { parseDiscovery, blueskySamples } from "../.test-build/mappers/topic-discovery-mapper.js";
+import { clusterEvents } from "../.test-build/services/topic-clusters.js";
+
+test("discovery: GitHub daily stars, RSS/Atom timestamps and publisher link validation", () => {
+  const [repo] = parseDiscovery("github", `<article><h2><a href="/org/repo">org/repo</a></h2><p>AI &amp; NLP</p>1,200 stars today</article>`,NOW);
+  assert.equal(repo.hot,1200);
+  assert.equal(repo.category,"AI & NLP");
+  assert.equal(repo.url,"https://github.com/org/repo");
+  const entry = `<entry><title><![CDATA[New &amp; old]]></title><link rel="alternate" href="https://www.theverge.com/test"/><published>2026-12-13T10:00:00Z</published></entry>`;
+  const articles = parseDiscovery("theverge",entry+entry.replace("2026-12-13","2025-12-13")+entry.replace("www.theverge.com","example.org"),NOW);
+  assert.equal(articles.length,1);
+  assert.equal(articles[0].title,"New & old");
+  assert.equal(parseDiscovery("wired",`<item><title>Test</title><link>https://www.wired.com/a</link><pubDate>Sun, 13 Dec 2026 12:04:00 +0000</pubDate></item>`,NOW)[0].evidence.publishedAt,"2026-12-13T12:04:00.000Z");
+  const zh = {platform:"zhihu",items:[item(1,"科技")],fetched_at:NOW.toISOString()};
+  assert.ok(parseAggregatorBoards({boards:[zh]},NOW).find(x=>x.platform==="zhihu").ok);
+  assert.ok(!parseAggregatorBoards({boards:[{...zh,fetched_at:null}]},NOW).some(x=>x.platform==="zhihu" && x.ok));
+});
+
+test("cross-language clustering checks event, version, entity, negation and platform", () => {
+  const row=(platform,title)=>({t:{platform,title}});
+  const zh=row("weibo","OpenAI 发布 GPT-5.2");
+  const en=row("x","OpenAI launches GPT-5.2");
+  const groups=clusterEvents([zh,en,row("github","OpenAI launches GPT-5.3"),row("youtube","OpenAI shuts down GPT-5.2"),row("douyin","OpenAI denies GPT-5.2 release")]);
+  assert.equal(groups.length,4);
+  assert.equal(groups[0].kind,"bilingual");
+  assert.equal(groups[0].rows.length,2);
+  const pair=[row("weibo","英伟达发布新产品"),row("x","Nvidia launches new hardware")];
+  assert.equal(clusterEvents(pair).length,2);
+  assert.equal(clusterEvents(pair,new Map(pair.map(r=>[r.t.title,[1,0]])))[0].kind,"vector");
+  assert.equal(clusterEvents([zh,zh])[0].rows.length,1);
+});
+
+test("D1: authentic metric pairings survive refresh, missing followers are unknown, editorial and discovery never count as ranked", async () => {
+  const did = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa";
+  const sample = await blueskySamples(async url=>url.includes("getProfiles") ? {profiles:[{did,followersCount:300}]} : {feed:[{post:{
+    author:{did},likeCount:180,uri:`at://${did}/app.bsky.feed.post/example`,record:{text:"AI launch",createdAt:NOW.toISOString()}
+  }}]}, NOW);
+  assert.equal(sample.ok,true);
+  const source = new HttpHotTopicsSource({now:()=>NOW,fetchFn:async url=>{
+    if (url.includes("/popular?")) return Response.json({data:{list:[1,2].map(mid=>({title:`AI测试${mid}`,pubdate:NOW.getTime()/1000-500,
+      owner:{mid},bvid:`BV${mid}`,stat:{like:200,view:50000}}))}});
+    if (url.includes("relation/stat")) return Response.json({code:0,data:{mid:1,follower:500}});
+    if (url.includes("daily.zhihu.com")) return new Response('<a href="/story/123"><span class="title">AI 日报</span></a>');
+    return new Response(null,{status:503});
+  }});
+  const boards=(await source.fetchBoards()).filter(r=>r.ok);
+  const db=testDb(()=>{});
+  const service=new HotTopicsService(new D1HotTopicsMapper(db),{async fetchBoards(){return [...boards,sample];}},{enabled:true,now:()=>NOW,research:topicResearch(db)});
+  const {topics,research}=await service.queryFlat({topic:"AI"},42);
+  assert.deepEqual(topics.map(t=>t.platform),["bilibili","bilibili"]);
+  assert.equal(research.measuredVideos,1);
+  assert.equal(research.measuredPosts,1);
+  assert.equal(research.breakoutMatches,2);
+  assert.equal(research.external.find(p=>p.platform==="bilibili").likes,200);
+  assert.equal(research.external.find(p=>p.platform==="bluesky").authorUrl,`https://bsky.app/profile/${did}`);
+  assert.equal(research.news[0].source,"知乎日报");
+  assert.equal(research.coverage.find(c=>c.platform==="zhihu").status,"missing");
+  assert.equal((await service.queryFlat({platform:"zhihu"},42)).topics.length,0);
+  assert.deepEqual((await service.boards({})).boards.map(b=>b.platform),["bilibili"]);
 });

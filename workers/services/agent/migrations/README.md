@@ -154,3 +154,27 @@ protocol fallback, semantic metering and long replay). No remote database is nee
 extra model requests set `semantic` to false for every enabled model. On application rollback,
 keep the additive schema and outbox; do not drop pending charges or rebuild the global memory table.
 See the Workers README for runtime limits and the offline benchmark.
+
+### 0030_agent_projects.sql — Agent project workspace
+
+Apply to **Agent D1 before deploying the Agent worker**. Each turn checks the current
+conversation binding. One conversation has at most one project; the same owner can
+resume it in multiple conversations. Removing a conversation removes its binding,
+not the project or revision history. There is no automatic import from prior chats.
+
+- `创建《吊脚饭》项目知识库，整理已有资料` creates/binds the project through `open_project`.
+- In a new conversation, `继续做吊脚饭第四集` opens the existing project without creating a new one.
+- `search_project_documents` returns 12 summaries per page; `historyPath` switches to version history.
+  Use `read_project_document` for full text. Bound turns include up to six short excerpts, locked first.
+- `write_project_document` creates proposals only (up to 8,000 characters each). Use expectedVersion 0
+  for creation and the latest version for updates. `确认 伏笔/铁盒子 v1` and `锁定 伏笔/铁盒子 v2`
+  each append an unchanged, protected revision via `review_project_document`. Corrections to protected
+  text require a separate proposal path. Do not store secrets or binary assets in these documents.
+
+### 0031_project_chats.sql — sidebar membership and live history
+
+Apply 0030 and 0031 in order to Agent D1 before releasing Agent, Gateway, then the web client.
+The sidebar and agent share `agent_project_binding`. Moving an idle conversation changes
+membership only: no copy, deletion, rewriting, re-embedding or automatic transfer of
+standalone project documents. In-flight model inputs and already written answers are not
+retroactively withdrawn. See [acceptance scenarios](../PROJECT_CHAT_ACCEPTANCE.md).

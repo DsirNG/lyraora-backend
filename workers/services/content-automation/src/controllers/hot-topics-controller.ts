@@ -39,6 +39,7 @@ function userIdFromHeader(request: Request): number | null {
 function parseQueryParams(params: {
   platform?: string | null;
   verdict?: string | null;
+  topic?: string | null;
   niche?: string | null;
   limit?: string | number | null;
 }): HotTopicsQuery | Response {
@@ -53,6 +54,7 @@ function parseQueryParams(params: {
     if (!VERDICTS.has(params.verdict)) return apiError(400, "判定筛选参数不正确");
     query.verdict = params.verdict as HotTopicVerdict;
   }
+  if (params.topic?.trim()) query.topic = params.topic.trim().slice(0, 100);
   if (typeof params.niche === "string" && params.niche.trim()) {
     query.niche = params.niche.trim().slice(0, 200);
   }
@@ -161,15 +163,17 @@ export async function handleHotTopicsRequest(
     if (request.method === "POST" && path === "/internal/hot-topics/query") {
       const body = await readBody(request);
       if (body instanceof Response) return body;
-      if (bodyUserId(body) === null) return apiError(400, "用户参数非法");
+      const owner = bodyUserId(body);
+      if (owner === null) return apiError(400, "用户参数非法");
       const query = parseQueryParams({
         platform: typeof body.platform === "string" ? body.platform : null,
         verdict: typeof body.verdict === "string" ? body.verdict : null,
+        topic: typeof body.topic === "string" ? body.topic : null,
         niche: typeof body.niche === "string" ? body.niche : null,
         limit: typeof body.limit === "number" ? body.limit : null,
       });
       if (query instanceof Response) return query;
-      return jsonResponse(await service.queryFlat(query));
+      return jsonResponse(await service.queryFlat(query, owner));
     }
     if (request.method === "POST" && path === "/internal/hot-topics/save") {
       const body = await readBody(request);

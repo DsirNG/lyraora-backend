@@ -11,6 +11,7 @@ const UPDATE_REMINDER_ACTIONS = new Set(["PAUSE", "PAUSED", "RESUME", "DELETE"])
 const EMAIL_REMINDER_FREQUENCIES = new Set(["ONCE", "DAILY", "WEEKLY", "MONTHLY", "CUSTOM"]);
 
 const MUTATION_FIELDS: Record<string, readonly string[]> = {
+  sync_wechat_pictures: [],
   create_blog_draft: ["title", "summary", "content", "categoryId", "tags", "coverImage"],
   update_blog_draft: ["postId", "title", "summary", "bodyVersion", "before", "after", "restorePrevious", "categoryId", "tags", "coverImage"],
   schedule_plan: ["topic", "topics", "triggerTimes", "triggerTime", "timezone", "audience", "tone", "syncCsdn", "syncJuejin", "syncWechatMp"],
@@ -45,7 +46,7 @@ export class AgentContentToolsService {
   }
 
   static needsApproval(toolName: string, input: unknown): boolean {
-    if (toolName === "schedule_plan" || toolName === "email_reminder" || toolName === "send_email") return true;
+    if (toolName === "sync_wechat_pictures" || toolName === "schedule_plan" || toolName === "email_reminder" || toolName === "send_email") return true;
     const args = argsObject(input);
     const action = typeof args.action === "string" ? args.action.trim().toUpperCase() : "";
     return (toolName === "update_blog_draft" && args.restorePrevious === true)

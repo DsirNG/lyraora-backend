@@ -46,6 +46,7 @@ export interface PointsWallet {
 export interface BillingRepository {
   wallet?(userId: number): Promise<PointsWallet>;
   findModelPrice(model: string): Promise<BillingModelPrice | null>;
+  listProviderModels(): Promise<string[]>;
   listModelPrices(): Promise<BillingModelPrice[]>;
   deleteModelPrice(model: string): Promise<void>;
   upsertModelPrice(input: BillingModelPriceInput): Promise<BillingModelPrice | null>;

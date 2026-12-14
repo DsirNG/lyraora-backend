@@ -6,6 +6,9 @@ export interface PlatformArticleRecord {
   title: string;
   url: string | null;
   kind: "draft" | "published";
+  /** 微信内容形式与发布状态独立；混合消息仍保留一个平台记录。 */
+  articleType?: "news" | "newspic" | "mixed";
+  imageCount?: number;
   /** 平台侧状态文案，直接展示。 */
   status: string | null;
   publishedAt: string | null;

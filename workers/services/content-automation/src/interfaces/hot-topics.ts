@@ -15,6 +15,10 @@ export const HOT_TOPIC_PLATFORMS = [
   "weibo",
   "bilibili",
   "toutiao",
+  "x",
+  "youtube",
+  "hackernews",
+  "bluesky", "github", "zhihu", "zhihudaily", "theverge", "arstechnica", "wired",
 ] as const;
 export type HotTopicPlatform = (typeof HOT_TOPIC_PLATFORMS)[number];
 
@@ -24,6 +28,12 @@ export const HOT_TOPIC_PLATFORM_NAMES: Record<HotTopicPlatform, string> = {
   weibo: "微博",
   bilibili: "B站",
   toutiao: "头条",
+  x: "X",
+  youtube: "YouTube",
+  hackernews: "Hacker News",
+  bluesky: "Bluesky",
+  github: "GitHub Trending", zhihu: "知乎热榜", zhihudaily: "知乎日报",
+  theverge: "The Verge", arstechnica: "Ars Technica", wired: "WIRED",
 };
 
 export type HotTopicVerdict = "recommend" | "format" | "caution";
@@ -60,7 +70,16 @@ export interface HotTopicScore {
 }
 
 /** 对外契约中的 HotTopic（camelCase），与前端卡片 / Agent 工具共用。 */
+export interface TopicEvidence {
+  publishedAt: string;
+  likes?: number;
+  followers?: number;
+  authorUrl?: string;
+}
+export const EDITORIAL_SOURCES = new Set<HotTopicPlatform>(["zhihudaily", "theverge", "arstechnica", "wired"]);
+
 export interface HotTopic {
+  evidence?: TopicEvidence;
   /** 稳定去重键：platform + ':' + normalizedTitle。 */
   id: string;
   platform: HotTopicPlatform;
@@ -88,6 +107,7 @@ export interface HotTopic {
 
 /** 抓取层归一化后的单条榜单项（尚未做判定与打分）。 */
 export interface RawHotTopicItem {
+  evidence?: TopicEvidence;
   rank: number;
   title: string;
   url: string;
@@ -184,6 +204,8 @@ export interface HotTopicsRepository {
 export interface HotTopicsQuery {
   platform?: HotTopicPlatform;
   verdict?: HotTopicVerdict;
+  /** Explicit subject constraint, independent of account preferences. */
+  topic?: string;
   niche?: string;
   limit?: number;
 }

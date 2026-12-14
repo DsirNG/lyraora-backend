@@ -7,6 +7,21 @@ import {
 import { AgentToolExecutionPipeline } from "../.test-build/services/agent-tool-runtime.js";
 import { AgentToolRouter } from "../.test-build/services/agent-tool-router.js";
 
+test("WeChat picture preview preserves episode order and never offers an incomplete snapshot",async()=>{
+  const saved=[];
+  const tools=galleryTools({}, {findOwned:async (_,id)=>id===3?null:{contentType:"image/png"}}, {},
+    {saveSpecialMessage:async (...args)=>saved.push(args.at(-1)),appendEvent:async()=>1},()=>{});
+  const router=new AgentToolRouter([...tools.values()].map(t=>t.definition()),"帮我把这一集发在微信贴图上，给我看看效果");
+  assert.ok(router.visible().some(t=>t.name==="preview_wechat_pictures"));
+  const preview=assetIds=>tools.get("preview_wechat_pictures").execute({userId:1,conversationId:2,runVersion:3,signal:new AbortController().signal},
+    {assetIds,expectedCount:2,title:"本集",caption:"下一站"});
+  for (const ids of [[1,3],[2,2],[1]]) assert.equal((await preview(ids)).ok,false);
+  assert.equal(saved.length,0);
+  assert.equal((await preview([2,1])).data.synced,false);
+  assert.equal(saved[0].wechatCaption,"下一站");
+  assert.deepEqual(saved[0].items.map(p=>p.assetId),[2,1]);
+});
+
 test("native gallery keeps positions, isolates owners and persists references, never delivery URLs", async () => {
   const snapshots = [],
     events = [];

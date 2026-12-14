@@ -24,6 +24,7 @@ interface SnapshotRow {
 
 interface ItemRow {
   snapshot_id: number;
+  evidence_json: string | null;
   rank: number;
   title: string;
   normalized_title: string;
@@ -72,8 +73,8 @@ export class D1HotTopicsMapper implements HotTopicsRepository {
           this.db
             .prepare(
               `INSERT OR IGNORE INTO hot_topic_item
-                 (snapshot_id, platform, rank, title, normalized_title, url, hot, hot_label, tag, category)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 (snapshot_id, platform, rank, title, normalized_title, url, hot, hot_label, tag, category, evidence_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .bind(
               inserted.id,
@@ -86,6 +87,7 @@ export class D1HotTopicsMapper implements HotTopicsRepository {
               item.hotLabel,
               item.tag,
               item.category,
+              item.evidence ? JSON.stringify(item.evidence) : null,
             ),
         ),
       );
@@ -173,7 +175,7 @@ export class D1HotTopicsMapper implements HotTopicsRepository {
     const itemPlaceholders = [...pickedById.keys()].map(() => "?").join(", ");
     const { results: itemRows } = await this.db
       .prepare(
-        `SELECT snapshot_id, rank, title, normalized_title, url, hot, hot_label, tag, category
+        `SELECT snapshot_id, rank, title, normalized_title, url, hot, hot_label, tag, category, evidence_json
          FROM hot_topic_item WHERE snapshot_id IN (${itemPlaceholders}) ORDER BY snapshot_id, rank`,
       )
       .bind(...pickedById.keys())
@@ -188,6 +190,7 @@ export class D1HotTopicsMapper implements HotTopicsRepository {
         hotLabel: row.hot_label,
         tag: row.tag,
         category: row.category,
+        ...(row.evidence_json ? { evidence: JSON.parse(row.evidence_json) } : {}),
       });
     }
     return perPlatform;

@@ -97,7 +97,7 @@ function settings(env: BillingEnvironment) {
 }
 
 function configuredModelPrices(env: BillingEnvironment): Record<string, TokenPrice> {
-  const configured = { ...DEFAULT_MODEL_PRICES };
+  const configured: Record<string, TokenPrice> = Object.assign(Object.create(null), DEFAULT_MODEL_PRICES);
   if (!env.BILLING_MODEL_PRICES_JSON) return configured;
   try {
     const parsed: unknown = JSON.parse(env.BILLING_MODEL_PRICES_JSON);
@@ -312,6 +312,7 @@ function modelPriceView(row: ModelPriceRow) {
 }
 
 async function adminModelPrices(
+  env: BillingEnvironment,
   request: Request,
   billing: BillingService,
   user: BillingUser,
@@ -320,7 +321,16 @@ async function adminModelPrices(
   const url = new URL(request.url);
   const base = "/api/admin/billing/model-prices";
   if (request.method === "GET" && url.pathname === base) {
-    return success((await billing.listModelPrices()).map(modelPriceView));
+    // Resolve at read time so new models follow billing-rule changes until explicitly saved.
+    const configured = configuredModelPrices(env);
+    const fallback = settings(env).price;
+    const catalog = await billing.pricingCatalog();
+    return success(catalog.map(({ model, price, listed }) => price
+      ? { ...modelPriceView(price), listed, automatic: false }
+      : {
+          model, listed, automatic: true, enabled: true, billingMode: "TOKEN", milliPerRequest: 0,
+          ...(configured[model] ?? fallback), remark: null, updatedAt: null,
+        }));
   }
 
   const match = url.pathname.match(/^\/api\/admin\/billing\/model-prices\/([^/]+)$/);
@@ -587,7 +597,7 @@ export async function handleBillingRequest(
       }
       return apiError(400,"同步请求无效");
     }
-    return adminModelPrices(request,billing,user);
+    return adminModelPrices(env, request, billing, user);
   }
   return null;
 }

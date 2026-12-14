@@ -24,6 +24,7 @@
     "AGENT_RUN_TRANSPORT": "queue",
     "PPT_RENDERER_URL": "https://api-ppt.dsircity.top",
     // Cross-account Worker hosted on dinqor-web (profile: aural-target).
+    "PLATFORM_INTEGRATION_SERVICE_URL": "https://dinqor-platform-integration.dinqor-web.workers.dev",
     "CONTENT_AUTOMATION_SERVICE_URL": "https://dinqor-content-automation.dinqor-web.workers.dev"
   },
   "triggers": { "crons": ["* * * * *"] },

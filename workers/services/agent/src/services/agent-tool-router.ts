@@ -6,16 +6,17 @@ import type { AgentTool } from "./agent-tool-runtime.js";
 // This is a projection of the already policy-filtered registry, never a source of permissions.
 const routes = {
   article: /博客|文章|草稿|正文|整理笔记|发文|配图|封面|公众号|掘金|csdn|\b(?:blogs?|posts?|articles?|drafts?)\b/i,
-  publish: /发布|同步|推送|投递|发到|公众号|掘金|csdn|\b(?:publish|sync|crosspost)\b/i,
+  publish: /贴图|小绿书|草稿箱|发布|同步|推送|投递|发到|公众号|掘金|csdn|\b(?:publish|sync|crosspost)\b/i,
   schedule: /计划|定时|系列|每天|每日|每周|自动发|\b(?:schedule|plans?|series|daily)\b/i,
   email: /邮件|邮箱|提醒|发信|\b(?:e?mail|remind\w*)\b/i,
   image:
-    /叠放|叠加卡片|叠图|图库|图集|画廊|轮播|相册|宫格|gallery|carousel|配图|封面|图片|图文|画一|出图|图像|照片|素材|形象照|原图|海报|插画|生成一个|\b(?:images?|photos?|pictures?|draw|cover|poster)\b/i,
+    /贴图|小绿书|叠放|叠加卡片|叠图|图库|图集|画廊|轮播|相册|宫格|gallery|carousel|配图|封面|图片|图文|画一|出图|图像|照片|素材|形象照|原图|海报|插画|生成一个|\b(?:images?|photos?|pictures?|draw|cover|poster)\b/i,
   presentation: /pptx?|powerpoint|演示文稿|幻灯片|presentation|汇报材料/i,
   document: /python|代码沙箱|文件|文档|下载|导出|网页|网站|表格|附件|\b(?:docx?|word|pdf|xlsx?|html|site|files?|documents?)\b/i,
   audio: /音频|语音|乐谱|录音|歌曲|audio|transcri|music/i,
   research:
     /搜索|查询|最新|检索|查找|核实|核对|调研|研究|热点|热搜|爆款|选题|蹭热点|天气|联网|来源|https?:|search|latest|research|weather|verify/i,
+  project: /项目|知识库|分集|伏笔|续作|继续|接着|设定|原稿|第.{1,5}集|project|workspace|resume|continue/i,
   knowledge: /知识|测验|测试题|答题|考我|我答|做题|我保存的|submit_quiz|quiz|knowledge|questions/i,
   memory: /记住|偏好|记忆|忘掉|忘记|以后|remember|memor(y|ies)|prefer|forget/i,
   workflow: /任务|计划|步骤|分工|并行|调研|研究|流程|\b(?:steps?|tasks?|multistep|research|delegate|migration)\b/i,
@@ -27,11 +28,12 @@ const base = new Set(["recall_history", "recall_memory", "read_skill"]);
 
 function groupOf(name: string): Group {
   if (name.startsWith("mcp__")) return "integrations";
+  if (name === "list_projects" || name === "open_project" || name === "search_project_history" || name === "search_project_media" || name.includes("_project_document")) return "project";
   if (name === "plan_tasks" || name === "delegate_subtask") return "workflow";
   if (name.includes("presentation")) return "presentation";
-  if (name.endsWith("_gallery") || name === "list_conversation_media" || name.startsWith("image_") || name === "query_media_assets") return "image";
+  if (name === "preview_wechat_pictures" || name.endsWith("_gallery") || name === "list_conversation_media" || name.startsWith("image_") || name === "query_media_assets") return "image";
   if (name.includes("email")) return "email";
-  if (name === "publish_post" || name === "query_platform_connections" || name === "query_unsynced_posts")
+  if (name === "sync_wechat_pictures" || name === "publish_post" || name === "query_platform_connections" || name === "query_unsynced_posts")
     return "publish";
   if (name.includes("plan")) return "schedule";
   if (name === "query_posts" || name.includes("blog_")) return "article";
@@ -87,7 +89,10 @@ export class AgentToolRouter {
         (nativeSearch && group === "research") ||
         allowed.some((tool) => groupOf(tool.name) === group && !base.has(tool.name)),
     );
-    for (const group of groups) if (routes[group].test(text)) this.active.add(group);
+    for (const group of groups) {
+      if (group === "project" && !this.available.includes(group)) continue;
+      if (routes[group].test(text)) this.active.add(group);
+    }
     if (this.active.has("publish") || this.active.has("schedule")) this.active.add("article");
     if (this.active.size > 1) this.active.add("workflow");
     if (this.active.has("presentation")) this.active.add("research");
@@ -206,6 +211,10 @@ export class AgentToolRouter {
       remaining -= cost;
       shown.add(tool.name);
     }
-    return [...candidates.filter((t) => shown.has(t.name)), loader];
+    // Keep authorization and budget selection unchanged. Registry discovery order can vary.
+    const visible = candidates.filter(t => shown.has(t.name));
+    const rank = (name: string) => base.has(name) ? 0 : name === loader.name ? 1 : 2;
+    return [...visible, loader].sort((a, b) => rank(a.name) - rank(b.name)
+      || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 }

@@ -12,12 +12,13 @@ export function projectPrompt(endpoint: AgentModelEndpoint, original: AgentInput
   if (endpoint.apiStyle === "RESPONSES") {
     // Leave other compatible gateways on their original top-level instructions contract.
     if (!/^gpt-6\.3-astra(?:-|$)/i.test(endpoint.model) && endpoint.context?.cacheLayout !== true) return original;
-    return [{ ...first, content: dynamic }, { role: "developer", content: base }, ...original.slice(1)];
   }
   const boundary = original.findIndex(message => message.turnBoundary);
   if (boundary < 1) return original;
+  // Responses hoists every system message into instructions. Keep turn data in input.
+  const role = endpoint.apiStyle === "RESPONSES" ? "developer" : "system";
   return [{ ...first, content: base }, ...original.slice(1, boundary),
-    { role: "system", content: dynamic }, ...original.slice(boundary)];
+    { role, content: dynamic }, ...original.slice(boundary)];
 }
 
 export function cacheMetrics(inputTokens: number, cached: number | undefined) {
@@ -29,24 +30,46 @@ export function cacheMetrics(inputTokens: number, cached: number | undefined) {
   };
 }
 
-/** Per-execution diagnostics only. No content or fingerprints leave the execution.
- * This compares wire items, not tokens, and never authorizes reuse or changes billing. */
+type Snapshot = { model: string; provider: number; style: string; tools: number;
+  instructions: number; items: number[] };
+// Best effort within one warm Worker. No prompts, keys or fingerprints are logged.
+const initialTurns = new Map<string, { version: number; expires: number; snapshot: Snapshot }>();
+
 export class PromptTrace {
-  private previous?: { model: string; provider: number; style: string; tools: number;
-    instructions: number; items: number[] };
+  private previous?: Snapshot;
+  constructor(private readonly scope?: string, private readonly version = 0) {}
+
+  async routingKey(endpoint: AgentModelEndpoint) {
+    if (!this.scope || !endpoint.context?.promptCacheKey || endpoint.context.cacheLayout === false) return;
+    const input = JSON.stringify(["agent-v1", this.scope, endpoint.providerId, endpoint.model, endpoint.apiStyle]);
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  }
 
   compare(endpoint: AgentModelEndpoint, payload: {
     messages?: unknown[]; input?: unknown[]; tools?: unknown[]; instructions?: string;
   }) {
-    const before = this.previous;
+    let before = this.previous;
+    const withinTurn = !!before;
     const current = { model: endpoint.model, provider: endpoint.providerId, style: endpoint.apiStyle,
       tools: fingerprint(payload.tools ?? []), instructions: fingerprint(payload.instructions ?? ""),
       items: (payload.messages ?? payload.input ?? []).map(fingerprint) };
+    if (!before && this.scope) {
+      const now = Date.now();
+      const saved = initialTurns.get(this.scope);
+      if (saved && saved.expires > now && saved.version + 1 === this.version) before = saved.snapshot;
+      if (!saved || saved.expires <= now || saved.version < this.version) {
+        initialTurns.delete(this.scope);
+        if (initialTurns.size >= 128) initialTurns.delete(initialTurns.keys().next().value!);
+        initialTurns.set(this.scope, { version: this.version, expires: now + 600_000,
+          snapshot: { ...current, items: current.items.slice(0, 256) } });
+      }
+    }
     this.previous = current;
     if (!before) return { comparison: "first" };
     let sameItems = 0;
     while (sameItems < before.items.length && before.items[sameItems] === current.items[sameItems]) sameItems++;
-    return { comparison: "previous", previousItems: before.items.length, sameItems,
+    return { comparison: withinTurn ? "previous" : "previous-turn", previousItems: before.items.length, sameItems,
       routeChanged: before.model !== current.model || before.provider !== current.provider || before.style !== current.style,
       toolsChanged: before.tools !== current.tools, instructionsChanged: before.instructions !== current.instructions };
   }
@@ -61,13 +84,14 @@ function fingerprint(value: unknown): number {
 }
 
 /** Only a classified schema rejection can trigger the role-layout fallback. Never log provider bodies. */
-export async function rejectsPromptLayout(response: Response): Promise<boolean> {
+export async function promptRejection(response: Response): Promise<false | "key" | "layout"> {
   if (![400, 422].includes(response.status) || !response.body) return false;
   const reader = response.body.getReader();
   try {
     const { value } = await reader.read();
     const reason = new TextDecoder().decode(value?.subarray(0, 4096));
-    return /\bdeveloper\b|\bsystem (?:message|role)|\b(?:messages|input)\W*\d+\W+role\b|\bunsupported (?:message )?role\b/i.test(reason);
+    if (/\bprompt_cache_key\b/i.test(reason)) return "key";
+    return /\bdeveloper\b|\bsystem (?:message|role)|\b(?:messages|input)\W*\d+\W+role\b|\bunsupported (?:message )?role\b/i.test(reason) ? "layout" : false;
   } finally {
     void reader.cancel().catch(() => console.warn("agent.model.rejection-stream-cancel-failed"));
   }

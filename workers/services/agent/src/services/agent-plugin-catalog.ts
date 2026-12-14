@@ -55,7 +55,7 @@ export const AGENT_PLUGIN_CATALOG: readonly AgentPluginDefinition[] = [
       { key: "blog_write", access: "WRITE", tools: ["create_blog_draft", "update_blog_draft", "blog_generate"] },
       { key: "publish_csdn", access: "WRITE", tools: ["publish_post", "query_platform_connections", "query_unsynced_posts"], publishPlatforms: ["csdn"] },
       { key: "publish_juejin", access: "WRITE", tools: ["publish_post", "query_platform_connections", "query_unsynced_posts"], publishPlatforms: ["juejin"] },
-      { key: "publish_wechat", access: "WRITE", tools: ["publish_post", "query_platform_connections", "query_unsynced_posts"], publishPlatforms: ["wechat_mp"] },
+      { key: "publish_wechat", access: "WRITE", tools: ["sync_wechat_pictures", "publish_post", "query_platform_connections", "query_unsynced_posts"], publishPlatforms: ["wechat_mp"] },
       { key: "publish_local", access: "WRITE", tools: ["publish_post", "query_platform_connections", "query_unsynced_posts"], publishPlatforms: [...LOCAL_PUBLISH_PLATFORMS] },
     ],
   },

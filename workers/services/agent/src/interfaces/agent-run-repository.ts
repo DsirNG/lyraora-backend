@@ -1,5 +1,6 @@
 import type { AgentTurnCharge } from "./agent-billing-port.js";
 export interface AgentConversationRecord {
+  projectId?: number | null;
   id: number;
   userId: number;
   title: string;

@@ -2,6 +2,8 @@ import type { PlatformEnvironment } from "../interfaces/platform-environment.js"
 import { resolvePlatformPublicOrigin } from "./public-origin.js";
 import {
   WechatMpProviderError,
+  type PictureDraft,
+  type PictureLedger,
   type WechatMpAccountType,
   type WechatMpAiReplyPort,
   type WechatMpArticleInput,
@@ -288,6 +290,40 @@ export class WechatMpService {
       }
       throw error;
     }
+  }
+
+  async pictureTarget(userId: number) {
+    const saved = await this.credentials.require(userId, "wechat_mp");
+    if (saved.authMode !== "developer_api" || !saved.appId || !saved.appSecret)
+      throw new PlatformCredentialError(409, "请先连接微信公众号开发者账号");
+    return { appId: saved.appId, nickname: saved.accountNickname || saved.appId };
+  }
+
+  async syncPicture(input: PictureDraft, ledger: PictureLedger) {
+    const saved = await this.credentials.require(input.userId, "wechat_mp");
+    if (saved.authMode !== "developer_api" || !saved.appSecret || saved.appId !== input.appId)
+      throw new PlatformCredentialError(409, "公众号绑定已变更，请重新确认目标账号");
+    const prior = await ledger.claim(input);
+    let receipt = prior.claimed ? undefined : prior.receipt;
+    if (prior.claimed) {
+      try {
+        receipt = await this.wechatPort.createPictureDraft(input, saved.appSecret);
+      } catch (error) {
+        if (!(error instanceof WechatMpProviderError)) throw error;
+        if (!error.outcomeUnknown) await ledger.finish(input, null);
+        if (error.sessionExpired) await this.credentials.markExpired(input.userId, "wechat_mp");
+        throw new PlatformCredentialError(error.status, error.message, error.outcomeUnknown);
+      }
+      // Store the remote ID before reading it back: a failed verification must never repeat draft/add.
+      await ledger.finish(input, receipt);
+    }
+    if (!receipt) throw new PlatformCredentialError(409, "该预览已提交，请先核对原公众号草稿箱，未重复投递", true);
+    const verified = await this.wechatPort.verifyPictureDraft(input, saved.appSecret, receipt).catch(() => {
+      console.warn("wechat_mp.picture_readback_failed", {previewId:input.previewId});
+      return false;
+    });
+    if (!verified) throw new PlatformCredentialError(409, "微信已返回草稿编号，但贴图内容未核实，请检查草稿箱；再次同步只会重新核对");
+    return receipt.externalId;
   }
 
   async publish(input: WechatMpArticleInput): Promise<WechatMpPublicationResult> {

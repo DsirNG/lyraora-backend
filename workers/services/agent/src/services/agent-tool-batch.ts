@@ -38,6 +38,8 @@ export interface ToolBatchCheckpoint {
   reviewsUsed?: number;
   unfinishedSteps?: number;
   visualEdits?: number;
+  // Numeric source coordinates only. Never checkpoint excerpts or signed links.
+  projectPages?: string[];
   idleCalls?: number;
   idleSegments?: number;
   decisionOnly?: boolean;
@@ -55,6 +57,8 @@ export interface ToolBatchCheckpoint {
 export function readToolBatch(raw: string): ToolBatchCheckpoint {
   const value = JSON.parse(raw) as ToolBatchCheckpoint;
   if (value?.schema !== 1 || !Array.isArray(value.actions) || !Array.isArray(value.signatures)
+    || (value.projectPages !== undefined && (!Array.isArray(value.projectPages) || value.projectPages.length > 96
+      || !value.projectPages.every(key => typeof key === "string" && /^[hm]:\d+:\d+$/.test(key))))
     || [value.segment,value.idleCalls,value.idleSegments].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 0))
     || (value.decisionOnly !== undefined && (value.decisionOnly !== true || value.actions.length !== 0 || !value.segment))
     || (value.acknowledgedFailures !== undefined && (!Array.isArray(value.acknowledgedFailures) || !value.acknowledgedFailures.every(id => typeof id === "string")))

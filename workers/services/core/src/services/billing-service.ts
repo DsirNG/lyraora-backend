@@ -16,6 +16,21 @@ export class BillingService {
     return this.billing.listModelPrices();
   }
 
+  async pricingCatalog() {
+    const [models, prices] = await Promise.all([
+      this.billing.listProviderModels(), this.billing.listModelPrices(),
+    ]);
+    const saved = new Map(prices.map(price => [price.model, price]));
+    const catalog = models.map(model => {
+      const price = saved.get(model);
+      saved.delete(model);
+      return { model, price, listed: true };
+    });
+    // Keep overrides manageable even when the last provider drops a model.
+    for (const [model, price] of saved) catalog.push({ model, price, listed: false });
+    return catalog;
+  }
+
   deleteModelPrice(model: string): Promise<void> {
     return this.billing.deleteModelPrice(model);
   }

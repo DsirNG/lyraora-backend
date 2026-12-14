@@ -1,3 +1,4 @@
+import { AgentToolRouter } from "../.test-build/services/agent-tool-router.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cacheMetrics, projectPrompt, PromptTrace } from "../.test-build/services/agent-prompt-cache.js";
@@ -33,4 +34,47 @@ test("prompt cache: diagnostics compare wire sections locally without exposing t
   assert.equal(trace.compare(endpoint,{input:[{role:"user",content:"changed"}]}).sameItems,0);
   assert.equal(new PromptTrace().compare(endpoint,{input}).comparison,"first");
   assert.doesNotMatch(JSON.stringify(result),/private|additional/);
+});
+
+test("prompt cache: changing turn policy and clock preserve Responses instructions and history", () => {
+  const endpoint = { model: "gpt-6.3-astra", apiStyle: "RESPONSES" };
+  const history = [{role:"user",content:"earlier"}, {role:"assistant",content:"answer"}];
+  const original = [{role:"system", cacheBase:"rules", content:"rules A 10:00"}, ...history];
+  assert.equal(projectPrompt(endpoint, original), original);
+  for (const turn of [" A 10:00", " B 10:01"]) {
+    const current = {role:"user",content:"continue",turnBoundary:true};
+    const projected = projectPrompt(endpoint, [{...original[0],content:"rules"+turn}, ...history, current]);
+    assert.equal(projected[0].content, "rules");
+    assert.deepEqual(projected.slice(1), [...history, {role:"developer",content:turn}, current]);
+  }
+});
+
+test("prompt cache: discovery order cannot move optional tools ahead of common tools", () => {
+  const tools = ["query_posts", "recall_memory", "read_skill", "publish_post"].map(name => ({name, parameters:{}}));
+  const names = (list, text) => new AgentToolRouter(list, text).visible().map(t => t.name);
+  const common = names(tools, "hello");
+  const article = names(tools, "article");
+  assert.deepEqual(article, names([...tools].reverse(), "article"));
+  assert.deepEqual(article, [...common,"query_posts"]);
+  assert.ok(!article.includes("publish_post"));
+});
+
+test("prompt cache: compare adjacent initial turns only, scoped by user and conversation", async () => {
+  const endpoint = {model:"x", providerId:1, apiStyle:"RESPONSES"};
+  const a = new PromptTrace("1:22", 1), b = new PromptTrace("1:22", 2), other = new PromptTrace("2:22", 2);
+  const payload = {instructions:"stable", input:["history", "clock A"]};
+  a.compare(endpoint, payload);
+  a.compare(endpoint, {input:["continuation"]});
+  const diff = b.compare(endpoint, {...payload,input:["history", "clock B"],tools:["new"]});
+  assert.equal(diff.comparison, "previous-turn");
+  assert.equal(diff.sameItems, 1);
+  assert.equal(diff.toolsChanged, true);
+  assert.equal(diff.instructionsChanged, false);
+  assert.equal(other.compare(endpoint,payload).comparison,"first");
+  assert.equal(await a.routingKey(endpoint), undefined);
+  endpoint.context = contextFor('{"x":{"promptCacheKey":true}}', "x");
+  const key = await a.routingKey(endpoint);
+  assert.match(key, /^[a-f0-9]{64}$/);
+  assert.equal(await b.routingKey(endpoint), key);
+  assert.notEqual(await other.routingKey(endpoint), key);
 });

@@ -27,6 +27,9 @@ const routeToService = {
   "admin-put-admin-virtual-pay-settings": "payment",
 };
 const workersOwnedRoutes = [
+  { method: "GET", path: "/api/agent/projects", service: "agent" },
+  { method: "POST", path: "/api/agent/projects", service: "agent" },
+  { method: "PUT", path: "/api/agent/conversations/{id}/project", service: "agent" },
   { method: "ANY", path: "/api/mcp/wechat_mp", service: "platform-integration" },
   { method: "GET", path: "/api/authenticator/accounts", service: "core" },
   { method: "POST", path: "/api/authenticator/accounts", service: "core" },

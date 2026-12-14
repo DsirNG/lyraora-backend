@@ -1,3 +1,4 @@
+import { blueskySamples, discoverSources } from "./topic-discovery-mapper.js";
 import type {
   HotTopicPlatform,
   HotTopicSourceResult,
@@ -33,6 +34,10 @@ type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface HttpHotTopicsSourceOptions {
   aggregatorUrl?: string;
+  xBearer?: string;
+  xWoeid?: string;
+  youtubeKey?: string;
+  youtubeRegion?: string;
   fetchFn?: FetchFn;
   timeoutMs?: number;
   now?: () => Date;
@@ -81,6 +86,9 @@ function aggregatorPlatform(raw: unknown): HotTopicPlatform | null {
   if (value.includes("小红书") || value.includes("xiaohongshu") || value === "xhs" || value.includes("rednote")) {
     return "xiaohongshu";
   }
+  if (value === "x" || value === "twitter") return "x";
+  if (value === "zhihu" || value === "知乎" || value === "知乎热榜") return "zhihu";
+  if (value === "youtube") return "youtube";
   if (value.includes("抖音") || value.includes("douyin")) return "douyin";
   if (value.includes("微博") || value.includes("weibo")) return "weibo";
   return null;
@@ -130,6 +138,10 @@ export function parseAggregatorBoards(payload: unknown, now: Date): HotTopicSour
     if (!isRecord(rawBoard)) continue;
     const platform = aggregatorPlatform(rawBoard.platform ?? rawBoard.name ?? rawBoard.key);
     if (!platform || byPlatform.has(platform)) continue;
+    if (platform === "zhihu") {
+      const timestamp = rawBoard.fetched_at ?? rawBoard.fetchedAt;
+      if (!timestamp || Date.parse(parseFetchedAt(timestamp, new Date(0))) <= 0) continue;
+    }
     if (rawBoard.ok === false) {
       byPlatform.set(platform, {
         platform,
@@ -162,7 +174,8 @@ export function parseAggregatorBoards(payload: unknown, now: Date): HotTopicSour
     });
   }
 
-  return AGGREGATOR_PLATFORMS.map(
+  const extras = (["x", "youtube", "zhihu"] as const).filter(p => byPlatform.has(p));
+  return [...AGGREGATOR_PLATFORMS, ...extras].map(
     (platform) =>
       byPlatform.get(platform) ?? {
         platform,
@@ -230,13 +243,32 @@ function normalizeFetchError(error: unknown): string {
   return "upstream fetch failed";
 }
 
+function parseInternational(platform: "x" | "youtube", payload: unknown, now: Date, region: string): RawHotTopicBoard {
+  const rows = isRecord(payload) ? payload[platform === "x" ? "data" : "items"] : null;
+  const items: RawHotTopicItem[] = [];
+  if (Array.isArray(rows)) for (const [i, row] of rows.slice(0, 50).entries()) {
+    if (!isRecord(row)) continue;
+    const snippet = isRecord(row.snippet) ? row.snippet : {};
+    const stats = isRecord(row.statistics) ? row.statistics : {};
+    const title = text(platform === "x" ? row.trend_name : snippet.title);
+    const id = text(row.id);
+    if (!title || (platform === "youtube" && !/^[a-zA-Z0-9_-]{11}$/.test(id))) continue;
+    const hot = parseHotValue(platform === "x" ? row.tweet_count : stats.viewCount);
+    items.push({ title, rank: i + 1, hot, tag: null, category: null,
+      hotLabel: hot === null ? "" : `${hot}${platform === "x" ? " 帖子" : " 播放"}`,
+      url: platform === "x" ? `https://x.com/search?q=${encodeURIComponent(title)}` : `https://www.youtube.com/watch?v=${id}` });
+  }
+  return { platform, boardName: platform === "x" ? `X 趋势 WOEID ${region}` : `YouTube mostPopular ${region}`,
+    fetchedAt: now.toISOString(), items };
+}
+
 export class HttpHotTopicsSource implements HotTopicsSourcePort {
   private readonly aggregatorUrl: string;
   private readonly fetchFn: FetchFn;
   private readonly timeoutMs: number;
   private readonly now: () => Date;
 
-  constructor(options: HttpHotTopicsSourceOptions = {}) {
+  constructor(private readonly options: HttpHotTopicsSourceOptions = {}) {
     this.aggregatorUrl = options.aggregatorUrl?.trim() || DEFAULT_HOT_TOPICS_AGGREGATOR_URL;
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -244,12 +276,99 @@ export class HttpHotTopicsSource implements HotTopicsSourcePort {
   }
 
   async fetchBoards(): Promise<HotTopicSourceResult[]> {
-    const [aggregator, bilibili, toutiao] = await Promise.all([
+    const { xBearer, youtubeKey } = this.options;
+    const region = this.options.youtubeRegion?.trim().toUpperCase() || "US";
+    const woeid = this.options.xWoeid?.trim() || "1";
+    const deadline = AbortSignal.timeout(this.timeoutMs);
+    const [aggregator, bilibili, toutiao, x, youtube, hn, discovery, bluesky] = await Promise.all([
       this.fetchAggregator(),
-      this.fetchSingle("bilibili", BILIBILI_POPULAR_URL, parseBilibiliBoard),
+      this.fetchBilibili(),
       this.fetchSingle("toutiao", TOUTIAO_HOT_BOARD_URL, parseToutiaoBoard),
+      xBearer && /^\d{1,12}$/.test(woeid) ? this.fetchSingle("x",
+        `https://api.x.com/2/trends/by/woeid/${woeid}?max_trends=50&trend.fields=trend_name,tweet_count`,
+        (data, now) => parseInternational("x", data, now, woeid), { authorization: `Bearer ${xBearer}` }) : null,
+      youtubeKey && /^[A-Z]{2}$/.test(region) ? this.fetchSingle("youtube",
+        `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&chart=mostPopular&regionCode=${region}&maxResults=50`,
+        (data, now) => parseInternational("youtube", data, now, region), { "x-goog-api-key": youtubeKey }) : null,
+      this.fetchHackerNews(),
+      discoverSources(this.fetchFn, this.timeoutMs, this.now),
+      blueskySamples(url => this.fetchJson(url, undefined, deadline), this.now()),
     ]);
-    return [...aggregator, bilibili, toutiao];
+    const results = new Map([...aggregator, bilibili, toutiao, hn, ...discovery, bluesky].map(r => [r.platform, r]));
+    for (const direct of [x, youtube]) {
+      if (direct && (direct.ok || !results.get(direct.platform)?.ok)) results.set(direct.platform, direct);
+    }
+    return [...results.values()];
+  }
+
+  private async fetchBilibili(): Promise<HotTopicSourceResult> {
+    const deadline = AbortSignal.timeout(this.timeoutMs);
+    try {
+      const payload = await this.fetchJson(BILIBILI_POPULAR_URL, undefined, deadline);
+      const board = parseBilibiliBoard(payload, this.now());
+      if (!board.items.length) throw new Error();
+      const rows = isRecord(payload) && isRecord(payload.data) && Array.isArray(payload.data.list) ? payload.data.list : [];
+      const authors = new Map<number, RawHotTopicItem[]>();
+      for (const item of board.items) {
+        const row = rows[item.rank-1];
+        const mid = row?.owner?.mid, likes = row?.stat?.like, date = row?.pubdate;
+        if (!Number.isSafeInteger(mid) || mid <= 0 || !Number.isSafeInteger(likes) || likes < 100
+          || !Number.isSafeInteger(date) || date <= 0 || date * 1000 > this.now().getTime()) continue;
+        item.evidence = { likes, publishedAt: new Date(date * 1000).toISOString(), authorUrl: `https://space.bilibili.com/${mid}` };
+        const items = authors.get(mid) ?? [];
+        items.push(item);
+        authors.set(mid, items);
+      }
+      // Rotate the sample; follower failures must not discard the video chart.
+      const queue = [...authors];
+      const offset = Math.floor(this.now().getTime()/600000)*8 % (queue.length || 1);
+      const sample = [...queue.slice(offset), ...queue.slice(0,offset)].slice(0,8);
+      const worker = async () => {
+        while (sample.length && !deadline.aborted) {
+          const [mid, items] = sample.shift()!;
+          const stats = await this.fetchJson(`https://api.bilibili.com/x/relation/stat?vmid=${mid}`, undefined, deadline).catch(() => null);
+          if (!isRecord(stats) || stats.code !== 0 || !isRecord(stats.data) || stats.data.mid !== mid) continue;
+          const n = stats.data.follower;
+          if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) {
+            for (const item of items) if (item.evidence) item.evidence.followers = n;
+          }
+        }
+      };
+      await Promise.all([worker(),worker()]);
+      return { platform: "bilibili", ok: true, board };
+    } catch {
+      return { platform: "bilibili", ok: false, error: "Bilibili unavailable" };
+    }
+  }
+
+  // Keep upstream positions even when individual items are unavailable. Limit fan-out per refresh.
+  private async fetchHackerNews(): Promise<HotTopicSourceResult> {
+    const base = "https://hacker-news.firebaseio.com/v0";
+    const platform = "hackernews";
+    try {
+      const deadline = AbortSignal.timeout(this.timeoutMs);
+      const ids = await this.fetchJson(`${base}/topstories.json`, undefined, deadline);
+      if (!Array.isArray(ids)) throw new Error("invalid list");
+      const items: RawHotTopicItem[] = [];
+      const queue = ids.slice(0, 12).map((id, index) => ({ id, rank: index + 1 }));
+      const worker = async () => {
+        while (queue.length && !deadline.aborted) {
+          const { id, rank } = queue.shift()!;
+          if (!Number.isSafeInteger(id) || id <= 0) continue;
+          const row = await this.fetchJson(`${base}/item/${id}.json`, undefined, deadline).catch(() => null);
+          if (!isRecord(row) || row.id !== id || row.type !== "story" || row.deleted || row.dead || !text(row.title)) continue;
+          const hot = parseHotValue(row.score);
+          items.push({ title: text(row.title), rank, hot, tag: null, category: null,
+            hotLabel: hot === null ? "" : `${hot} points`, url: `https://news.ycombinator.com/item?id=${id}` });
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      if (!items.length) throw new Error("empty list");
+      return { platform, ok: true, board: { platform, boardName: "Hacker News Top Stories",
+        fetchedAt: this.now().toISOString(), items: items.sort((a,b) => a.rank-b.rank) } };
+    } catch {
+      return { platform, ok: false, error: "Hacker News unavailable" };
+    }
   }
 
   private async fetchAggregator(): Promise<HotTopicSourceResult[]> {
@@ -270,9 +389,10 @@ export class HttpHotTopicsSource implements HotTopicsSourcePort {
     platform: HotTopicPlatform,
     url: string,
     parse: (payload: unknown, now: Date) => RawHotTopicBoard,
+    headers?: Record<string, string>,
   ): Promise<HotTopicSourceResult> {
     try {
-      const payload = await this.fetchJson(url);
+      const payload = await this.fetchJson(url, headers);
       const board = parse(payload, this.now());
       if (board.items.length === 0) {
         return { platform, ok: false, error: "upstream board empty" };
@@ -283,7 +403,7 @@ export class HttpHotTopicsSource implements HotTopicsSourcePort {
     }
   }
 
-  private async fetchJson(url: string): Promise<unknown> {
+  private async fetchJson(url: string, headers?: Record<string, string>, deadline?: AbortSignal): Promise<unknown> {
     let parsed: URL;
     try {
       parsed = new URL(url);
@@ -300,11 +420,12 @@ export class HttpHotTopicsSource implements HotTopicsSourcePort {
     const response = await this.fetchFn(parsed.toString(), {
       method: "GET",
       headers: {
+        ...headers,
         accept: "application/json",
         "user-agent": "DinQorAI-HotTopics/1.0 (+https://dinqor.workers.dev)",
       },
-      redirect: "follow",
-      signal: AbortSignal.timeout(this.timeoutMs),
+      redirect: headers ? "error" : "follow",
+      signal: deadline ?? AbortSignal.timeout(this.timeoutMs),
     });
     if (!response.ok) {
       throw new Error(`upstream HTTP ${response.status}`);

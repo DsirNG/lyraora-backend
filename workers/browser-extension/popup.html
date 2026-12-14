@@ -38,6 +38,15 @@
         <span id="trackSummary" class="track-meta">17 平台</span>
       </section>
 
+      <details class="research-panel">
+        <summary id="research"></summary>
+        <p id="boardHint"></p>
+        <button class="btn btn-secondary" id="zhBoard"></button>
+        <button class="btn btn-secondary" id="redBoard"></button>
+        <button class="btn btn-primary" id="previewBoard"></button>
+        <div id="boardResult" aria-live="polite"></div>
+        <button hidden class="btn btn-primary" id="useBoard"></button>
+      </details>
       <nav id="tabs" class="segmented" role="tablist" aria-label="平台筛选">
         <button type="button" class="seg-btn active" data-filter="all" id="tabAll">全部</button>
         <button type="button" class="seg-btn" data-filter="ready" id="tabReady">已登录</button>

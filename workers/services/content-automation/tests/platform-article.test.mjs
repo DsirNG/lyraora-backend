@@ -4,6 +4,17 @@ import { handleBlogManagementRequest } from "../.test-build/controllers/blog-man
 import { BlogManagementService } from "../.test-build/services/blog-management-service.js";
 import { PlatformArticleService } from "../.test-build/services/platform-article-service.js";
 
+import { PlatformIntegrationPublicationMapper } from "../.test-build/mappers/platform-integration-publication-mapper.js";
+
+test("the WeChat list contract preserves format and only reports known positive picture counts", async () => {
+  const mapper = new PlatformIntegrationPublicationMapper({PLATFORM_INTEGRATION_SERVICE_URL:"https://platform.test",
+    PLATFORM_INTEGRATION_SERVICE_TOKEN:"fixture", PLATFORM_INTEGRATION_SERVICE:{fetch:async()=>Response.json({records:[
+      article({articleType:"newspic",imageCount:6}), article({articleType:"news",imageCount:5}),article({articleType:"mixed",imageCount:-2}),
+    ]})}});
+  const page=await mapper.listArticles({userId:42,platform:"wechat_mp",kind:"draft",cursor:"",size:20});
+  assert.deepEqual(page.records.map(r=>[r.articleType,r.imageCount]),[["newspic",6],["news",undefined],["mixed",undefined]]);
+});
+
 function article(overrides = {}) {
   return {
     externalId: "9001",

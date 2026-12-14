@@ -13,7 +13,7 @@ import {
 import { applyPluginToolPolicy } from '../src/services/agent-plugin-policy.js';
 
 // Wire-format scenarios. Deliberately do not read dev settings or call a provider, even on failure.
-function localTurn(t: TestContext, window: number, apiStyle: string, script: { name: string; args: object }[] = []) {
+function localTurn(t: TestContext, window: number, apiStyle: string, script: { name: string; args: object }[] = [], batchSize = 1) {
   const { db } = turnFixture(t);
   const { runService } = createAgentRunGraph({ DB: db } as any);
   const stub = runService as any;
@@ -31,7 +31,8 @@ function localTurn(t: TestContext, window: number, apiStyle: string, script: { n
     const responses = apiStyle === 'RESPONSES';
     assert.equal(url, `https://local.invalid/${responses ? 'responses' : 'chat/completions'}`);
     const req = JSON.parse(String(init.body));
-    const action = script[requests.length];
+    const start = requests.length * batchSize;
+    const action = script[start];
     const id = `c${requests.push(req)}`;
     const fn = action && { name: action.name, arguments: JSON.stringify(action.args) };
     const events = responses
@@ -49,7 +50,9 @@ function localTurn(t: TestContext, window: number, apiStyle: string, script: { n
           { type: 'response.completed', response: { usage: { input_tokens: 111, output_tokens: 20 } } },
         ]
       : [
-          { choices: [{ delta: fn ? { tool_calls: [{ index: 0, id, function: fn }] } : { content: 'done' } }] },
+          { choices: [{ delta: fn ? { tool_calls: script.slice(start, start + batchSize).map((item,index) => ({
+            index, id: index ? `${id}-${index}` : id, function: {name:item.name,arguments:JSON.stringify(item.args)},
+          })) } : { content: 'done' } }] },
           { choices: [], usage: { prompt_tokens: 111, completion_tokens: 20 } },
         ];
     return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n', {
@@ -222,3 +225,44 @@ test('BUD-02 optional memory and a large skill catalog cannot fill the first cha
   assert.ok(f.tools(0).includes('read_skill'));
   assert.match(f.requests[0].instructions, /report-0/);
 });
+
+for (const style of ['CHAT_COMPLETIONS', 'RESPONSES']) {
+  test(`PROJECT-319 ${style}: production graph uses the bound folder, not personal knowledge or a title lookup`, async t => {
+    const f = localTurn(t, 128000, style, [{ name: 'search_project_history', args: { query: '乳牙' } }]);
+    f.db.raw.exec(`INSERT INTO agent_conversation(id,user_id,title) VALUES(8,42,'重试排版'),(9,42,'外部');
+      INSERT INTO agent_project(id,user_id,name) VALUES(1,42,'吊脚楼'),(2,42,'其他');
+      INSERT INTO agent_project_binding VALUES(7,1),(8,1),(9,2);
+      INSERT INTO agent_message(conversation_id,role,kind,content) VALUES
+      (8,'user','message','乳牙原文标记'),(9,'user','message','乳牙外部标记'),
+      (8,'user','message','《吊脚饭》旧稿标记'),(8,'assistant','answer','一'),(8,'assistant','answer','二'),(8,'assistant','answer','三')`);
+    const result = await f.run('接着《吊脚饭》继续做，先核对前两集的剧情、人物设定、伏笔和最终结局，再规划第三集，不要重新设计故事。然后整理整个项目的知识库，区分已经确定的剧情、尚未确认的提案和存在矛盾的设定，并注明出处。');
+    assert.deepEqual(result, {ok:true});
+    assert.ok(f.tools(0).includes('search_project_history'));
+    assert.ok(f.tools(0).includes('write_project_document'));
+    assert.match(JSON.stringify(f.requests[0]), /旧稿标记/);
+    assert.match(JSON.stringify(f.requests[0]), /吊脚楼/);
+    assert.match(JSON.stringify(f.requests[1]), /乳牙原文标记/);
+    assert.doesNotMatch(JSON.stringify(f.requests), /乳牙外部标记/);
+    for (const i of [0,1]) assert.ok(!f.tools(i).some((n:string) => ['query_knowledge','recall_memory','create_knowledge','remember'].includes(n)));
+  });
+}
+
+for (const mode of ['fresh', 'empty', 'overlap']) {
+  test(`PROJECT-319 paging: ${mode} across 30 calls`, async t => {
+    const script = Array.from({ length: 30 }, (_, i) => ({ name:'search_project_history',
+      args: {messageId: 101, offset: mode === 'fresh' ? i * 800 : mode === 'empty' ? 30000 + i : i} }));
+    const f = localTurn(t, 128000, 'CHAT_COMPLETIONS', script, 5);
+    f.db.raw.exec(`INSERT INTO agent_conversation(id,user_id,title) VALUES(8,42,'旧稿');
+      INSERT INTO agent_project(id,user_id,name) VALUES(1,42,'吊脚楼');
+      INSERT INTO agent_project_binding VALUES(7,1),(8,1);
+      INSERT INTO agent_message(id,conversation_id,role,kind,content) VALUES(101,8,'user','message',printf('%020000d',1))`);
+    assert.deepEqual(await f.run('继续核对项目历史'), {ok:true});
+    const answer = String(f.db.raw.prepare("SELECT content FROM agent_message WHERE conversation_id=7 AND role='assistant' ORDER BY id DESC LIMIT 1").get()?.content);
+    if (mode !== 'fresh') assert.match(answer,/已暂停|Paused/);
+    else {
+      assert.equal(f.requests.length,7);
+      assert.equal(answer,'done');
+      assert.match(JSON.stringify(f.requests[1]),/nextOffset/);
+    }
+  });
+}

@@ -96,3 +96,31 @@ test('official rates only change approved token prices, preserve request rows, r
  assert.equal((await sync.state()).rows[0].current[0],80);
  assert.equal(sql.prepare("select milli_per_request from billing_model_price where model='glm-5.4'").get().milli_per_request,123);
 });
+
+test('provider changes drive automatic prices without replacing explicit rates', async t => {
+  const {sql, service} = fixture();
+  t.after(() => sql.close());
+  const list = async () => (await (await call(service, '/api/admin/billing/model-prices', undefined, 'GET')).json()).data;
+  sql.exec(`INSERT INTO model_provider(name,base_url,encrypted_api_key,models_json) VALUES
+    ('a','https://a.test','','["image"]'),('b','https://b.test','','["image","gpt-5.6-terra"]')`);
+  const initial = await list();
+  assert.deepEqual(initial.map(row => row.model), ['gpt-5.6-terra', 'image']);
+  assert.equal(initial[0].inputMilliPer1kToken, 20);
+  assert.equal(initial[1].automatic, true);
+  await charge(service, 'auto', {inputTokens: 1000});
+  assert.equal(sql.prepare('SELECT amount FROM points_ledger').get().amount, initial[1].inputMilliPer1kToken);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM billing_model_price').get().n, 0);
+  await save(service, {billingMode: 'REQUEST', milliPerRequest: 150});
+  sql.exec(`UPDATE model_provider SET models_json='["new","image"]'`);
+  const [image, added] = await list();
+  assert.equal(image.milliPerRequest, 150);
+  assert.equal(image.automatic, false);
+  assert.equal(added.model, 'new');
+  assert.equal(added.automatic, true);
+  sql.exec(`UPDATE model_provider SET models_json='["new"]'`);
+  assert.equal((await list())[1].listed, false);
+  sql.exec(`UPDATE model_provider SET models_json='["image"]'`);
+  assert.equal((await list())[0].milliPerRequest, 150);
+  await call(service, '/api/admin/billing/model-prices/image', undefined, 'DELETE');
+  assert.equal((await list())[0].automatic, true);
+});

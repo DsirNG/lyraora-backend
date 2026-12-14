@@ -521,6 +521,14 @@ Skill 说明不能为空且不能超过 12000 个字符|The skill instructions a
 HTML 代码不能为空|HTML code is required
 HTML 代码超过大小限制|The HTML code exceeds the size limit
 预览暂不可用，请稍后重试|The preview is temporarily unavailable. Please try again later
+分页无效|Invalid page
+项目名称无效|Invalid project name
+项目创建失败|Could not create the project
+项目编号无效|Invalid project ID
+项目参数无效|Invalid project parameters
+项目不存在或会话已变化|The project is unavailable or the conversation has changed
+移动参数无效|Invalid conversation move
+会话正在运行、归属已变化或项目不可用|The conversation is busy, its membership changed, or the project is unavailable
 预览会话 ID 无效|Invalid preview session ID
 预览已过期或不存在|The preview has expired or does not exist
 预览内容校验失败|Preview content verification failed
@@ -916,6 +924,18 @@ GitHub Actions 触发地址发生重定向，已拒绝转发凭据|The GitHub Ac
 CSDN 重复同步会新增一篇公开文章，暂不支持原地更新|Re-syncing to CSDN adds another public article, so in-place updates are not supported
 掘金只有草稿支持原地更新，已发布文章请先在平台侧处理|Only Juejin drafts support in-place updates; handle published articles on the platform first
 该文章在掘金已发布，不能改写为草稿；请先取消同步再重新存草稿|This article is already published on Juejin and cannot be turned back into a draft; cancel the sync first and then save a new draft
+微信已返回草稿编号，但贴图内容未核实，请检查草稿箱；再次同步只会重新核对|WeChat returned a draft ID but the pictures could not be verified. Check drafts. Syncing again will only repeat verification
+读取贴图原图失败，请稍后重试|Could not read the original image. Please try again later
+微信贴图服务未配置|WeChat picture drafts are not configured
+请先查看本集微信贴图预览，再确认同步|Preview this episode before confirming the WeChat draft
+贴图预览已变更，请重新确认|The picture preview has changed. Please confirm again
+贴图原图不完整，请重新预览|Some original images are missing. Please preview again
+贴图预览参数无效|Invalid picture preview
+无法确认微信贴图草稿结果|The WeChat picture draft could not be confirmed
+图片服务未配置|The image service is not configured
+请先连接微信公众号开发者账号|Connect a WeChat Official Account developer account first
+公众号绑定已变更，请重新确认目标账号|The connected WeChat account has changed. Confirm the destination again
+该预览已提交，请先核对原公众号草稿箱，未重复投递|This preview was already submitted. Check the original account’s drafts. No duplicate was sent
 微信公众号未返回草稿 ID|WeChat Official Account did not return a draft ID
 提交微信公众号正式发表请求失败|Failed to submit the WeChat Official Account publication request
 微信公众号接口响应过大|The WeChat Official Account API response is too large

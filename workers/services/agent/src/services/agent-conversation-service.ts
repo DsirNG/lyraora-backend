@@ -20,9 +20,22 @@ export class AgentConversationService {
     private readonly imageUrls?: { refresh(userId: number, contents: string[]): Promise<string[]> },
   ) {}
 
-  async create(userId: number, content: string): Promise<{ conversation: AgentConversationRecord; messages: [] } | null> {
+  async projects(userId: number, page: number) {
+    const rows = await this.repository.listProjects(userId, (page - 1) * 50);
+    return { items: rows.slice(0, 50), hasMore: rows.length > 50 };
+  }
+
+  createProject(userId: number, name: string) {
+    return this.repository.createProject(userId, name);
+  }
+
+  moveProject(userId: number, id: number, from: number | null, to: number | null) {
+    return this.repository.moveProject(userId, id, from, to);
+  }
+
+  async create(userId: number, content: string, projectId?: number, requestId?: string): Promise<{ conversation: AgentConversationRecord; messages: [] } | null> {
     const title = excerpt(content.trim() || "请分析我上传的附件。", 40);
-    const conversation = await this.repository.createConversation(userId, title);
+    const conversation = await this.repository.createConversation(userId, title, projectId, requestId);
     return conversation ? { conversation, messages: [] } : null;
   }
 
@@ -48,9 +61,10 @@ export class AgentConversationService {
     page: number,
     size: number,
     search: string | null,
+    projectId?: number,
   ): Promise<AgentConversationListPage> {
     const offset = (page - 1) * size;
-    const rows = await this.repository.listConversations(userId, size + 1, offset, search);
+    const rows = await this.repository.listConversations(userId, size + 1, offset, search, projectId);
     const hasMore = rows.length > size;
     return {
       items: rows.slice(0, size).map((row) => this.withUnread(row)),

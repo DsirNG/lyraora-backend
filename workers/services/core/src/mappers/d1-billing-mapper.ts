@@ -25,6 +25,16 @@ export class D1BillingMapper implements BillingRepository {
       .bind(model).first<BillingModelPrice>();
   }
 
+  async listProviderModels(): Promise<string[]> {
+    const rows = await this.db.prepare(`
+      SELECT DISTINCT trim(item.value) AS model
+      FROM model_provider AS provider, json_each(provider.models_json) AS item
+      WHERE item.type = 'text' AND trim(item.value) <> ''
+      ORDER BY model
+    `).all<{ model: string }>();
+    return (rows.results ?? []).map(row => row.model);
+  }
+
   async listModelPrices(): Promise<BillingModelPrice[]> {
     const rows = await this.db.prepare(`${MODEL_PRICE_SELECT} ORDER BY model ASC`).all<BillingModelPrice>();
     return rows.results ?? [];

@@ -1,3 +1,5 @@
+import type { GalleryStore } from "./agent-gallery.js";
+import type { WechatPictureMapper } from "../mappers/wechat-picture-mapper.js";
 import type { AgentPublicationPlatform, AgentPublicationPort } from "../interfaces/agent-publication-port.js";
 import type {
   AgentApprovalRecord,
@@ -114,7 +116,7 @@ export type ApprovedTurnContinuationRunner = (input: ApprovedTurnContinuationInp
 
 /** Tools whose approved execution needs nothing beyond what is already stored in D1. */
 const CONTENT_MUTATION_TOOLS = new Set([
-  "schedule_plan", "email_reminder", "send_email", "update_plan", "update_email_reminder",
+  "sync_wechat_pictures", "schedule_plan", "email_reminder", "send_email", "update_plan", "update_email_reminder",
   "activate_plan_series", "retry_plan_series", "update_blog_draft",
 ]);
 
@@ -139,6 +141,7 @@ export class AgentToolApprovalService {
     private readonly contentTools?: AgentContentToolsService,
     private readonly weather?: AgentWeatherService,
     private readonly runs?: AgentRunDispatcher,
+    private readonly pictures?: { store: Pick<GalleryStore, "latestPicture">; platform: Pick<WechatPictureMapper, "target" | "draft"> },
   ) {}
 
   setContinuationRunner(runner: ApprovedTurnContinuationRunner): void {
@@ -322,6 +325,13 @@ export class AgentToolApprovalService {
       if (error instanceof AgentContentToolsError) throw new AgentApprovalError(error.status, error.message);
       throw error;
     }
+    if (toolName === "sync_wechat_pictures") {
+      const preview = await this.pictures?.store.latestPicture(userId, conversationId);
+      if (!this.pictures || !preview || preview.turn >= runVersion) throw new AgentApprovalError(409, "请先查看本集微信贴图预览，再确认同步");
+      const { snapshot } = preview;
+      const target = await this.pictures.platform.target(userId);
+      args = { previewId: snapshot.id, title: snapshot.title, count: snapshot.items.length, ...target };
+    }
     const isSeriesApproval = toolName === "activate_plan_series" || toolName === "retry_plan_series";
     const seriesSnapshot = isSeriesApproval ? await this.readSeriesSnapshot(userId, Number(args.seriesId)) : null;
     const seriesSnapshotHash = seriesSnapshot
@@ -332,7 +342,9 @@ export class AgentToolApprovalService {
     if (argumentsJson.length > 32_000) throw new AgentApprovalError(400, "内容操作参数过长");
     const requestFingerprint = await fingerprint(toolName, argumentsJson);
     const planAction = typeof args.action === "string" ? args.action.trim().toUpperCase() : "";
-    const reason = toolName === "schedule_plan" ? "创建自动发文计划，系统会按计划生成并发布内容"
+    const reason = toolName === "sync_wechat_pictures"
+      ? `将《${args.title}》的 ${args.count} 张原图和预览文案同步至公众号「${args.nickname}」草稿箱，不公开发表`
+      : toolName === "schedule_plan" ? "创建自动发文计划，系统会按计划生成并发布内容"
       : toolName === "update_blog_draft" ? `将文章 #${args.postId} 的正文恢复为上一次局部编辑前的版本，不修改标题和其他信息`
       : toolName === "activate_plan_series" ? "启用系列发文计划，系统会按每日主题建立并执行全部计划"
       : toolName === "retry_plan_series" ? "重新安排系列中失败的每日计划；执行时可能自动发布文章"
@@ -759,6 +771,19 @@ export class AgentToolApprovalService {
     return this.latestApproval(userId, conversationId, approvalId, approval);
   }
 
+  private async deliverPictures(userId: number, conversationId: number, runVersion: number, args: Record<string, unknown>) {
+    const preview = await this.pictures?.store.latestPicture(userId, conversationId);
+    if (!this.pictures || !preview || preview.turn >= runVersion || preview.snapshot.id !== args.previewId || typeof args.appId !== "string")
+      throw new AgentContentToolsError(409, "贴图预览已变更，请重新确认");
+    const {id, title, wechatCaption, items} = preview.snapshot;
+    if (typeof wechatCaption !== "string" || !items.length || items.some(p => p.missing || !p.assetId))
+      throw new AgentContentToolsError(409, "贴图原图不完整，请重新预览");
+    const externalId = await this.pictures.platform.draft({userId, appId:args.appId, previewId:id, title,
+      caption:wechatCaption, assetIds:items.map(p => p.assetId!)});
+    return {data:{ok:true, externalId, platform:"wechat_mp", delivery:"draft", articleType:"newspic", previewId:id, title, count:items.length},
+      answer:`《${title}》已同步至公众号「${args.nickname}」草稿箱，共 ${items.length} 张图片，未公开发表。`};
+  }
+
   private async decideContentMutation(
     userId: number,
     conversationId: number,
@@ -799,6 +824,10 @@ export class AgentToolApprovalService {
     let failure: unknown;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
+        if (approval.toolName === "sync_wechat_pictures") {
+          result = await this.deliverPictures(userId, conversationId, runVersion, args);
+          break;
+        }
         const pipeline = new AgentToolExecutionPipeline(new Map([[approval.toolName, {
           definition: () => ({ name: approval.toolName, description: "已审批的内容操作", parameters: {}, readOnly: false }),
           execute: async (_context, input) => ({ ok: true, data: await this.contentTools!.executeApprovedMutation(
@@ -823,7 +852,7 @@ export class AgentToolApprovalService {
     if (result) {
       const outcome = approval.toolName === "send_email" && result.data.deliveryStatus === "UNKNOWN" ? "UNKNOWN" : "SUCCEEDED";
       await this.repository.completeInvocation(userId, conversationId, runVersion, approval.invocationId, result.data, outcome);
-      if (outcome === "SUCCEEDED") {
+      if (outcome === "SUCCEEDED" && approval.toolName !== "sync_wechat_pictures") {
         await this.finishOrContinueApprovedTurn({
           userId, conversationId, runVersion, toolName: approval.toolName,
           invocationId: approval.invocationId, result: result.data, defaultAnswer: result.answer,
@@ -834,7 +863,9 @@ export class AgentToolApprovalService {
     } else {
       const unknown = !(failure instanceof AgentContentToolsError) || failure.status >= 500;
       const message = unknown
-        ? approval.toolName === "send_email"
+        ? approval.toolName === "sync_wechat_pictures"
+          ? "暂时无法确认微信贴图是否已保存，未重复投递。请先核对公众号草稿箱。"
+          : approval.toolName === "send_email"
           ? "本次邮件请求的结果无法确认；系统没有重新投递，请先核实收件情况和邮件记录。"
           : approval.toolName === "update_blog_draft"
             ? "本次恢复正文的结果无法确认，系统没有重复执行。请先核实文章当前版本。"

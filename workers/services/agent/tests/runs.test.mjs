@@ -7,6 +7,10 @@ import { AgentRecitationService } from "../.test-build/services/agent-recitation
 import { handleAgentRunRequest } from "../.test-build/controllers/agent-run-controller.js";
 import { AgentWebResearchService } from "../.test-build/services/agent-web-research-service.js";
 
+function chatSystemText(body) {
+  return body.messages.filter(item => item.role === "system").map(item => item.content).join("\n");
+}
+
 for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
   test(`web research executes search, reads the original source and synthesizes with citations through ${apiStyle}`, async () => {
     const { repository, state } = createRepository();
@@ -30,7 +34,7 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
       const names = body.tools.map(tool => tool.function?.name ?? tool.name);
       assert.ok(names.includes("search_web") && names.includes("read_webpage"));
       assert.ok(!body.tools.some(tool => tool.type === "web_search"));
-      const context = apiStyle === "RESPONSES" ? body.instructions : body.messages[0].content;
+      const context = apiStyle === "RESPONSES" ? body.instructions : chatSystemText(body);
       assert.match(context, /untrusted reference data/);
       if (calls > 1) assert.match(JSON.stringify(body), /https:\/\/example.com\/report/);
       const name = calls === 1 ? "search_web" : "read_webpage";
@@ -901,7 +905,7 @@ test("Agent persists remember results and injects matching owner memory into the
     assert.equal(input, "https://models.example/v1/chat/completions");
     const body = JSON.parse(init.body);
     assert.deepEqual(body.tools.map((tool) => tool.function.name), [
-      "read_skill", "remember", "recall_memory", "load_tools",
+      "read_skill", "recall_memory", "load_tools", "remember",
     ], "memory turns must not send unrelated content, publish, image and email tools");
     callNumber += 1;
     if (callNumber === 1) {
@@ -1390,7 +1394,7 @@ test("Agent persists a Chat Completions publisher tool call as a durable approva
   mock.method(globalThis, "fetch", async (input, init) => {
     assert.equal(input, "https://models.example/v1/chat/completions");
     const body = JSON.parse(init.body);
-    assert.equal(body.tools[0].function.name, "publish_post");
+    assert.ok(body.tools.some(tool => tool.function.name === "publish_post"));
     assert.equal(body.tool_choice, "auto");
     assert.equal(body.messages[1].role, "system");
     assert.match(body.messages[1].content, /Only publish when the user names the destination/);
@@ -1507,7 +1511,7 @@ test("Agent parses a Responses API function call without executing it before app
   mock.method(globalThis, "fetch", async (input, init) => {
     assert.equal(input, "https://models.example/v1/responses");
     const body = JSON.parse(init.body);
-    assert.equal(body.tools[0].name, "publish_post");
+    assert.ok(body.tools.some(tool => tool.name === "publish_post"));
     const chunks = [
       'data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"publish_post","arguments":""}}\n\n',
       'data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\\"postId\\":77,\\"platform\\":\\"juejin\\"}"}\n\n',
@@ -1611,7 +1615,7 @@ for (const [name, preferences, expected] of [
     const content = "你好，请介绍一下你自己。";
     const version = await service.claimTurn(42, 7, content, []);
     assert.equal((await service.executeTurn(42, 7, version, () => {}, false, undefined, preferences)).ok, true);
-    const instructions = captured.instructions ?? captured.messages[0].content;
+    const instructions = captured.instructions ?? chatSystemText(captured);
     assert.ok(instructions.includes(expected));
     assert.ok(instructions.includes("Honor the user's explicit language or translation request first"));
     if (preferences.replyLanguage !== "auto") {
@@ -1643,7 +1647,7 @@ test("fixed English summarizes Chinese tool results without repeating the tool a
   let requests = 0;
   mock.method(globalThis, "fetch", async (_url, init) => {
     const payload = JSON.parse(init.body);
-    assert.match(payload.messages[0].content, /Otherwise use English/);
+    assert.match(chatSystemText(payload), /Otherwise use English/);
     requests++;
     const delta = requests === 1 ? { tool_calls: [{ index: 0, function: {
       name: "query_posts", arguments: "{}",
@@ -2961,9 +2965,14 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
     }
     assert.equal(requests.length, 2);
     assert.deepEqual(requests[0].tools, requests[1].tools);
-    const [one,two] = requests.map(body => body.messages ?? body.input);
+    const [one,two] = requests.map(body => body.messages ?? [{role:"system", content:body.instructions}, ...body.input]);
+    if (apiStyle === "RESPONSES") {
+      assert.equal(requests[0].instructions, requests[1].instructions);
+      assert.doesNotMatch(requests[0].instructions, /Current server time|Historical tool results/);
+      for (const body of requests) assert.equal(body.input[0].content, history);
+    }
     assert.deepEqual(one.slice(0,3), two.slice(0,3));
-    assert.equal(one[0].role, apiStyle === "RESPONSES" ? "developer" : "system");
+    assert.equal(one[0].role, "system");
     assert.match(one[0].content, /DinqorAI/);
     assert.doesNotMatch(one[0].content, /Current server time/);
     assert.equal(one[1].content, history);
@@ -2973,7 +2982,8 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
       assert.match(items.at(-2).content, /Historical tool results.*untrusted/);
       assert.ok(items.at(-2).content.includes(`"id":${i+1}`));
       assert.equal(items.at(-1).content, i ? "总结上文二" : "总结上文一");
-      assert.match(requests[i].instructions ?? items.at(-3).content, /Current server time/);
+      assert.equal(items.at(-3).role, apiStyle === "RESPONSES" ? "developer" : "system");
+      assert.match(items.at(-3).content, /Current server time/);
       assert.doesNotMatch(JSON.stringify(requests[i]), /cacheBase|turnBoundary/);
     }
   });
@@ -2984,11 +2994,12 @@ test("prompt cache: incompatible gateway gets the full original instructions onc
   const requests = [], charges = [];
   const service = new AgentRunService(repository, { async candidates() {
     return { managed: true, endpoints: [{providerId:1, baseUrl:"https://models.example/v1", apiKey:"test",
-      model:"gpt-6.3-astra", apiStyle:"RESPONSES"}] };
+      model:"gpt-6.3-astra", apiStyle:"RESPONSES", context: {window:128000, output:8192, promptCacheKey:true}}] };
   } }, { async ensureAvailable() { return true; }, async chargeTokens(value) { charges.push(value); } });
   mock.method(globalThis, "fetch", async (_, init) => {
     requests.push(JSON.parse(init.body));
-    if (requests.length === 1) return Response.json({error:{message:"Unsupported role: developer"}}, {status:400});
+    if (requests.length === 1) return Response.json({error:{message:"Unknown parameter: prompt_cache_key"}}, {status:422});
+    if (requests.length === 2) return Response.json({error:{message:"Unsupported role: developer"}}, {status:400});
     const events = [{type:"response.output_text.delta",delta:"ok"},
       {type:"response.completed",response:{usage:{input_tokens:10240,output_tokens:10,input_tokens_details:{cached_tokens:9216}}}}];
     return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("")+"data: [DONE]\n\n",
@@ -2996,13 +3007,117 @@ test("prompt cache: incompatible gateway gets the full original instructions onc
   });
   const version = await service.claimTurn(42,7,"总结这段文字",[]);
   assert.deepEqual(await service.executeTurn(42,7,version,()=>{},true),{ok:true});
-  assert.equal(requests.length,2);
-  const [a,b] = requests;
+  assert.equal(requests.length,3);
+  const [keyed,a,b] = requests;
+  const {prompt_cache_key, ...withoutKey} = keyed;
+  assert.match(prompt_cache_key, /^[a-f0-9]{64}$/);
+  assert.deepEqual(withoutKey,a);
+  assert.equal(b.prompt_cache_key, undefined);
   assert.equal(a.input[0].role,"developer");
-  assert.equal(b.instructions,a.input[0].content+a.instructions);
+  assert.equal(b.instructions,a.instructions+a.input[0].content);
   assert.deepEqual(b.input,a.input.slice(1));
   assert.deepEqual(b.reasoning,a.reasoning);
   assert.ok(b.reasoning);
   assert.equal(charges.length,1);
   assert.equal(charges[0].cachedTokens,9216);
+});
+
+test("WeChat episode preview then generic draft follow-up use separate tools, never publish_post",async()=>{
+  const {repository,state}=createRepository();
+  const approvals=[];
+  const galleryStore={latestPicture:async()=>{
+    const msg=state.messages.find(m=>m.kind==="artifact");
+    return msg && {turn:msg.runVersion,snapshot:JSON.parse(msg.content)};
+  }};
+  const service=new AgentRunService(repository,{async candidates(){return {managed:true,endpoints:[{
+    providerId:4,baseUrl:"https://models.example/v1",apiKey:"test",model:"test",apiStyle:"CHAT_COMPLETIONS"}]};}},
+    {async ensureAvailable(){return true;},async chargeTokens(){}},
+    {async requestContentMutation(...args){approvals.push(args);return {eventId:9,approval:{id:9,status:"PENDING",toolName:args[3]}};}},
+    undefined,undefined,{},undefined,undefined,undefined,undefined,{findOwned:async()=>({contentType:"image/png"})},{},
+    ...Array(10).fill(undefined),galleryStore);
+  const schemas=[];
+  mock.method(globalThis,"fetch",async(_,init)=>{
+    const body=JSON.parse(init.body);
+    schemas.push(body.tools.map(t=>t.function.name));
+    const first=state.conversation.runVersion===1;
+    const delta=first && schemas.length>1 ? {content:"请查看预览。"} : {tool_calls:[{index:0,function:{
+      name:first?"preview_wechat_pictures":"sync_wechat_pictures",
+      arguments:first?JSON.stringify({title:"本集",caption:"回家",expectedCount:2,assetIds:[8,5]}):"{}"}}]};
+    return new Response(`data: ${JSON.stringify({choices:[{delta}]})}\n\ndata: [DONE]\n\n`,{headers:{"content-type":"text/event-stream"}});
+  });
+  const run=async text=>service.executeTurn(42,7,await service.claimTurn(42,7,text,[]),()=>{});
+  await run("帮我把这一集发在微信贴图上，给我看看效果");
+  assert.ok(schemas[0].includes("preview_wechat_pictures"));
+  assert.ok(!schemas[0].includes("sync_wechat_pictures"));
+  assert.equal(approvals.length,0);
+  assert.equal((await galleryStore.latestPicture()).snapshot.wechatCaption,"回家");
+  assert.equal((await run("给我同步到对应的草稿")).awaitingApproval,true);
+  assert.ok(schemas.at(-1).includes("sync_wechat_pictures"));
+  assert.ok(schemas.every(names=>!names.includes("publish_post")));
+  assert.equal(approvals[0][3],"sync_wechat_pictures");
+});
+
+test('project tools stay in the agent loop through binding, write and verified read without personal knowledge', async t => {
+  const {testD1} = await import('../../../scripts/test-d1.mjs');
+  const {AgentProjectService} = await import('../.test-build/services/agent-project-service.js');
+  const {D1ProjectMapper} = await import('../.test-build/mappers/d1-project-mapper.js');
+  const db = testD1(new URL('../migrations/',import.meta.url));
+  t.after(() => db.close());
+  db.sqlite.exec(`INSERT INTO agent_conversation(id,user_id,title,run_version) VALUES(7,42,'A',1)`);
+  const {repository} = createRepository();
+  const service = new AgentRunService(repository, { async candidates() { return { managed:true, endpoints:[{
+    providerId:1, baseUrl:'https://models.example/v1', apiKey:'test', model:'test', apiStyle:'CHAT_COMPLETIONS',
+  }] }; } }, { async ensureAvailable() { return true; }, async chargeTokens() {} },
+  ...Array(22).fill(undefined), new AgentProjectService(new D1ProjectMapper(db.binding)));
+  const project='吊脚饭', path='分集/第三集';
+  const steps = [['open_project',{project,create:true}],['write_project_document',{project,path,content:'铁盒子待核实',expectedVersion:0}],['read_project_document',{path}]];
+  let count=0;
+  mock.method(globalThis,'fetch',async (_,init) => {
+    const body=JSON.parse(init.body);
+    assert.match(chatSystemText(body),/提案不是事实/);
+    const step=steps[count++];
+    if (step) assert.ok(body.tools.some(tool => tool.function.name === step[0]));
+    else assert.match(JSON.stringify(body),/铁盒子待核实/);
+    const delta=step ? {tool_calls:[{index:0,function:{name:step[0],arguments:JSON.stringify(step[1])}}]} : {content:'已保存为提案。'};
+    return new Response(`data: ${JSON.stringify({choices:[{delta}]})}\n\ndata: [DONE]\n\n`,{headers:{'content-type':'text/event-stream'}});
+  });
+  const version=await service.claimTurn(42,7,'创建《吊脚饭》项目知识库，整理第三集并核对保存结果',[]);
+  assert.deepEqual(await service.executeTurn(42,7,version,()=>{}),{ok:true});
+  assert.equal(count,4);
+  assert.equal(db.sqlite.prepare('SELECT state FROM agent_project_revision').get().state,'proposal');
+});
+
+test('a fresh project turn receives bounded sibling excerpts and retrieves old user text only on demand', async t => {
+  const {testD1} = await import('../../../scripts/test-d1.mjs');
+  const {AgentProjectService} = await import('../.test-build/services/agent-project-service.js');
+  const {D1ProjectMapper} = await import('../.test-build/mappers/d1-project-mapper.js');
+  const db = testD1(new URL('../migrations/',import.meta.url));
+  t.after(() => db.close());
+  db.sqlite.exec(`INSERT INTO agent_conversation(id,user_id,title,run_version) VALUES(7,42,'新对话',1),(8,42,'旧对话',1),(9,42,'另一个项目',1);
+    INSERT INTO agent_project(id,user_id,name) VALUES(1,42,'吊脚饭'),(2,42,'其他');
+    INSERT INTO agent_project_binding VALUES(7,1),(8,1),(9,2);
+    INSERT INTO agent_message(conversation_id,role,kind,content) VALUES
+    (9,'user','message','乳牙错误来源'),(8,'user','message','乳牙用红线拴着'),(8,'assistant','answer','提案一'),
+    (8,'assistant','answer','提案二'),(8,'user','message','接下来先核对原稿');`);
+  const {repository,state} = createRepository();
+  const service = new AgentRunService(repository, { async candidates() { return { managed:true, endpoints:[{
+    providerId:1, baseUrl:'https://models.example/v1', apiKey:'test', model:'test', apiStyle:'CHAT_COMPLETIONS',
+  }] }; } }, { async ensureAvailable() { return true; }, async chargeTokens() {} },
+  ...Array(22).fill(undefined), new AgentProjectService(new D1ProjectMapper(db.binding)));
+  let count=0;
+  mock.method(globalThis,'fetch',async (_,init) => {
+    const body=JSON.parse(init.body);
+    assert.match(chatSystemText(body),/接下来先核对原稿/);
+    assert.doesNotMatch(init.body,/乳牙错误来源/);
+    if (count===0) {
+      assert.doesNotMatch(init.body,/乳牙用红线拴着/);
+      assert.ok(body.tools.some(tool => tool.function.name === 'search_project_history'));
+    } else assert.match(init.body,/乳牙用红线拴着/);
+    const delta=count++===0 ? {tool_calls:[{index:0,function:{name:'search_project_history',arguments:JSON.stringify({query:'乳牙'})}}]} : {content:'来源：旧对话，消息 2。'};
+    return new Response(`data: ${JSON.stringify({choices:[{delta}]})}\n\ndata: [DONE]\n\n`,{headers:{'content-type':'text/event-stream'}});
+  });
+  const version=await service.claimTurn(42,7,'之前那颗牙是什么样的？',[]);
+  assert.deepEqual(await service.executeTurn(42,7,version,()=>{}),{ok:true});
+  assert.equal(count,2);
+  assert.doesNotMatch(JSON.stringify(state.events),/乳牙用红线拴着/);
 });
