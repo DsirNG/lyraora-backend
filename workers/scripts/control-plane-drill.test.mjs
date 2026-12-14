@@ -109,3 +109,55 @@ test('control outage: cold login, conversation, hot topics, admin isolation, rec
   await call('/healthz');
   assert.equal(policy.sqlite.prepare('SELECT revision FROM gateway_policy').get().revision,3);
 });
+
+test('AdminAuthV1 private login, current role, refresh, revocation and route boundaries with business Gateway down', async t=>{
+  const {handleAdminAuth}=await import('../services/core/.test-build/index.js');
+  const users=testD1(new URL('../services/core/migrations/',import.meta.url));
+  t.after(()=>users.close());
+  const origin='https://management.example';
+  const env={DB:users.binding,JWT_SECRET:'offline-identity-fixture-only-not-production',
+    AUTH_PASSWORD_PEPPER:'offline-admin-pepper-fixture-not-production',
+    UPSTASH_REDIS_REST_URL:'https://redis.test',UPSTASH_REDIS_REST_TOKEN:'fixture'};
+  const password='offline-login-fixture';
+  const hash=await hashPassword(password,env.AUTH_PASSWORD_PEPPER);
+  for (const [id,name,role] of [[1,'operator','ADMIN'],[2,'reader','USER']]) {
+    users.sqlite.prepare('INSERT INTO sys_user(id,username,role,password,phone_hash,phone_masked) VALUES (?,?,?,?,?,?)')
+      .run(id,name,role,hash,`fixture-${id}`,'138****0000');
+  }
+  t.mock.method(globalThis,'fetch',async(input,init)=>{
+    const req=new Request(input,init);const url=new URL(req.url);
+    assert.equal(url.origin,'https://redis.test');
+    const commands=await req.json();const result=cmd=>({result:cmd[0]==='GET'?null:1});
+    return Response.json(url.pathname==='/pipeline'?commands.map(result):result(commands));
+  });
+  const coreAuth=workerWithAdminSettings({fetch:handleAdminAuth},'core');
+  const legacy=t.mock.fn(async()=>{throw Error('business Gateway down');});
+  const edgeEnv={ADMIN_SITE_ORIGIN:origin,ADMIN_RATE_LIMITER:{async limit(){return {success:true};}},
+    ADMIN_AUTH_SERVICE:{fetch:req=>coreAuth.fetch(req,env)},ADMIN_INGRESS:{fetch:legacy}};
+  const call=async(path,expected,body,token)=>{
+    const req=new Request('https://edge.test/api/auth/'+path,{method:body?'POST':'GET',headers:{origin,'content-type':'application/json',
+      ...(token?{authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});
+    const res=await edge.fetch(req,edgeEnv);assert.equal(res.status,expected,`${path}: ${res.status}`);
+    assert.equal(res.headers.get('x-admin-auth-route'),'private-v1');
+    return (await res.json()).data;
+  };
+  const bad=await call('login',403,{account:'reader',password,type:'password'});
+  assert.equal(bad,null);
+  const session=await call('login',200,{account:'operator',password,type:'password'});
+  assert.equal(session.userInfo.role,'ADMIN');
+  assert.equal((await call('me',200,null,session.accessToken)).role,'ADMIN');
+  const fresh=await call('refresh',200,{refreshToken:session.refreshToken});
+  assert.equal(fresh.userInfo.role,'ADMIN');
+  users.sqlite.exec("UPDATE sys_user SET role='USER' WHERE id=1");
+  await call('me',403,null,fresh.accessToken);
+  assert.equal(await call('validate',200,null,fresh.accessToken),false);
+  await call('refresh',401,{refreshToken:fresh.refreshToken});
+  users.sqlite.exec("UPDATE sys_user SET role='ADMIN' WHERE id=1");
+  await call('logout',200,{},fresh.accessToken);
+  await call('me',401,null,fresh.accessToken);
+  assert.equal(legacy.mock.callCount(),0);
+  for (const path of ['/api/admin/system-logs','/api/auth/register','/internal/admin/diagnostics']) {
+    assert.equal((await handleAdminAuth(new Request('https://test'+path),env)).status,404);
+  }
+  assert.equal((await core.fetch(new Request('https://test/api/auth/me'),env,{waitUntil(){}})).status,401);
+});

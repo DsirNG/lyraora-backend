@@ -65,6 +65,7 @@ export interface GatewayClusterEnv extends LogWriterConfig {
   CORE_SERVICE_URL?: string;
   CORE_SERVICE_TOKEN?: string;
   CORE_SERVICE?: WorkerServiceBinding;
+  ADMIN_AUTH_SERVICE?: WorkerServiceBinding;
   AGENT_SERVICE_URL?: string;
   AGENT_SERVICE_TOKEN?: string;
   AGENT_SERVICE?: WorkerServiceBinding;

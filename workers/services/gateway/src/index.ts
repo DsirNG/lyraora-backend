@@ -1,6 +1,7 @@
 import {
   apiError,
   healthResponse,
+  isManagementAuthRoute,
   readyResponse,
   verifyAccessToken,
   verifyServiceRequestToken,
@@ -812,12 +813,14 @@ export default {
       return finish(apiError(503, msg));
     }
 
-    const dest = await resolveDownstreamTarget(
+    const privateAuth = env.ADMIN_GATEWAY_ORIGIN && route.service === "core" && isManagementAuthRoute(request.method, url.pathname)
+      ? env.ADMIN_AUTH_SERVICE : undefined;
+    const dest = privateAuth ? {binding: privateAuth, baseUrl: null, token: undefined} : await resolveDownstreamTarget(
       route.service,
       env,
       serviceRule?.upstreamUrlOverride,
     );
-    if ((!dest.baseUrl && !dest.binding) || !dest.token) {
+    if (!privateAuth && ((!dest.baseUrl && !dest.binding) || !dest.token)) {
       const unconfiguredMsg = `Service ${route.service} is not configured`;
       recordGatewayTraffic({
         service: route.service,
@@ -845,7 +848,7 @@ export default {
       upstreamRequest.headers.set("x-trace-id", traceId);
       upstreamRequest.headers.set("x-request-id", requestId);
       if (edgeClientIp) upstreamRequest.headers.set("x-dinqor-client-ip", edgeClientIp);
-      upstreamRequest.headers.set("x-dinqor-service-token", dest.token);
+      if (dest.token) upstreamRequest.headers.set("x-dinqor-service-token", dest.token);
       const upstreamStarted = performance.now();
       let response = await fetchWithServiceBinding(dest.binding, upstreamRequest);
       // Browser XHR cannot read the OSS redirect. Only follow a public media

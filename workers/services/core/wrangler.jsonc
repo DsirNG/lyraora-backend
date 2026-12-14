@@ -1,7 +1,7 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "dinqor-core",
-  "main": "src/index.ts",
+  "main": "src/worker.js",
   "compatibility_date": "2026-10-10",
   "secrets": {
     "required": [

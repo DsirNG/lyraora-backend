@@ -32,21 +32,23 @@ export async function validateAccessToken(
   request: Request,
   env: IdentityAuthEnvironment,
   service: IdentityAuthService,
+  adminOnly = false,
 ): Promise<Response> {
   const token = bearerToken(request);
   if (!token) return jsonResponse({ code: 200, message: "success", data: false });
   const result = await service.authenticateAccessToken(token, env.JWT_SECRET);
-  return jsonResponse({ code: 200, message: "success", data: result.kind === "authenticated" });
+  return jsonResponse({ code: 200, message: "success", data: result.kind === "authenticated" && (!adminOnly || result.user.role === "ADMIN") });
 }
 
 export function handleIdentityAuthRequest(
   request: Request,
   env: IdentityAuthEnvironment,
   service: IdentityAuthService,
+  adminOnly = false,
 ): Promise<Response | null> | null {
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/api/auth/validate") {
-    return validateAccessToken(request, env, service);
+    return validateAccessToken(request, env, service, adminOnly);
   }
   return null;
 }

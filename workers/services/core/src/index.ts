@@ -22,6 +22,7 @@ import { AdminPointsNotificationMapper } from "./mappers/admin-points-notificati
 import {
   apiError,
   createBusinessService,
+  isManagementAuthRoute,
   jsonResponse,
   serviceDiagnosticsResponse,
   verifyServiceRequestToken,
@@ -269,9 +270,21 @@ async function createTokenResponse(
   });
 }
 
+export async function handleAdminAuth(request: Request, env: CoreEnvironment): Promise<Response> {
+  const url = new URL(request.url);
+  if (!isManagementAuthRoute(request.method, url.pathname)) return apiError(404, "Route not found");
+  const headers = new Headers();
+  for (const name of ["authorization", "content-type", "accept-language", "x-dinqor-client-ip", "x-trace-id", "x-request-id"]) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return await handleCoreRequest(new Request(request, { headers }), env, true) ?? apiError(404, "Route not found");
+}
+
 async function handleCoreRequest(
   request: Request,
   env: CoreEnvironment,
+  adminAuth = false,
 ): Promise<Response | null> {
   try {
     const authorizeCoreAdmin = async () => {
@@ -312,6 +325,8 @@ async function handleCoreRequest(
     const wechatAccountBinding = new WechatAccountBindingService(identityAccounts);
     const identityProfiles = new IdentityProfileService(identityMapper);
     const identitySessions = new IdentitySessionService(identityMapper);
+    const issueIdentity = (user: UserRow) => adminAuth && user.role !== "ADMIN"
+      ? Promise.resolve(apiError(403, "无权访问")) : createTokenResponse(user, env, identitySessions);
     const wechatCredentials = new WechatCredentialService(identityMapper, env.WECHAT_MINIAPP_ENV_VERSION);
     const wechatCodeExchange = new WechatCodeExchangeMapper();
     const wechatLoginService = new WechatLoginService(
@@ -365,7 +380,7 @@ async function handleCoreRequest(
       new D1AgentRecitationMapper(env.DB),
       recitation,
     );
-    const sessionSettings = refreshSettings(env);
+    const sessionSettings = { ...refreshSettings(env), adminOnly: adminAuth };
     const userAdmin = new UserAdminService(new D1UserAdminMapper(env.DB));
     const operationsResponse = await handleAdminOperationsRequest(request,
       new AdminOperationsService(new D1AdminOperationsMapper(env.DB)),
@@ -400,7 +415,7 @@ async function handleCoreRequest(
       qrImages: wechatLoginQr,
       sessions: identitySessions,
       resolveUser: (authRequest) => resolveCurrentUser(authRequest, env, identityAuth),
-      createTokenResponse: (user) => createTokenResponse(user, env, identitySessions),
+      createTokenResponse: issueIdentity,
       enforceRateLimit: (limitedRequest, namespace, limit) => enforceAuthLimits(
         limitedRequest,
         env,
@@ -445,7 +460,7 @@ async function handleCoreRequest(
       }
       const smsLoginResponse = await handleSmsLoginRequest(request,
         smsService,
-        user => createTokenResponse(user, env, identitySessions),
+        issueIdentity,
         userId => grantRegistrationPoints(env, billingService, userId));
       if (smsLoginResponse) return smsLoginResponse;
     }
@@ -454,7 +469,7 @@ async function handleCoreRequest(
       resolveSmsService: () => resolveSmsService(false),
       passwordPepper: env.AUTH_PASSWORD_PEPPER,
       enforceLimits: (limitedRequest, rules) => enforceAuthLimits(limitedRequest, env, rules),
-      createTokenResponse: (user) => createTokenResponse(user, env, identitySessions),
+      createTokenResponse: issueIdentity,
       grantRegistrationPoints: (userId) => grantRegistrationPoints(env, billingService, userId),
     });
     if (phoneBindingResponse) return phoneBindingResponse;
@@ -465,7 +480,7 @@ async function handleCoreRequest(
       passwordPepper: env.AUTH_PASSWORD_PEPPER,
       enforceLimits: (limitedRequest, rules) => enforceAuthLimits(limitedRequest, env, rules),
       resolveUser: (authRequest) => resolveCurrentUser(authRequest, env, identityAuth),
-      createTokenResponse: (user) => createTokenResponse(user, env, identitySessions),
+      createTokenResponse: issueIdentity,
       grantRegistrationPoints: (userId) => grantRegistrationPoints(env, billingService, userId),
     });
     if (identityAccountResponse) return identityAccountResponse;
@@ -478,14 +493,17 @@ async function handleCoreRequest(
       verificationCodes,
       enforceLimits: (limitedRequest, rules) => enforceAuthLimits(limitedRequest, env, rules),
       resolveUser: (authRequest) => resolveCurrentUser(authRequest, env, identityAuth),
-      createTokenResponse: (user) => createTokenResponse(user, env, identitySessions),
+      createTokenResponse: issueIdentity,
       grantRegistrationPoints: (userId) => grantRegistrationPoints(env, billingService, userId),
     });
     if (wechatAuthResponse) return wechatAuthResponse;
     const identityProfile = await handleIdentityProfileRequest(
       request,
       identityProfiles,
-      (authRequest) => resolveCurrentUser(authRequest, env, identityAuth),
+      async (authRequest) => {
+        const user = await resolveCurrentUser(authRequest, env, identityAuth);
+        return adminAuth && !(user instanceof Response) && user.role !== "ADMIN" ? apiError(403, "无权访问") : user;
+      },
     );
     if (identityProfile) return identityProfile;
     const profileOverviewResponse = await handleProfileOverviewRequest(
@@ -501,7 +519,7 @@ async function handleCoreRequest(
       (authRequest) => resolveCurrentUser(authRequest, env, identityAuth),
     );
     if (authenticatorResponse) return authenticatorResponse;
-    const identityAuthResponse = await handleIdentityAuthRequest(request, env, identityAuth);
+    const identityAuthResponse = await handleIdentityAuthRequest(request, env, identityAuth, adminAuth);
     if (identityAuthResponse) return identityAuthResponse;
     const sessionResponse = await handleIdentitySessionRequest(
       request,
@@ -556,7 +574,7 @@ async function handleCoreRequest(
   }
 }
 
-const coreService = createBusinessService<CoreEnvironment>("core", handleCoreRequest);
+const coreService = createBusinessService<CoreEnvironment>("core", (request, env) => handleCoreRequest(request, env));
 
 export default {
   ...coreService,

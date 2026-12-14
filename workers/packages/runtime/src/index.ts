@@ -661,3 +661,14 @@ export async function adminObject(
     reader.releaseLock();
   }
 }
+
+/** Only these method/path pairs can reach the private Core AdminAuthV1 entrypoint. */
+const managementAuthRoutes = new Set([
+  'GET /api/auth/code', 'POST /api/auth/login', 'GET /api/auth/me',
+  'POST /api/auth/refresh', 'POST /api/auth/logout', 'GET /api/auth/validate',
+  'GET /api/auth/sms/config', 'POST /api/auth/sms/send', 'POST /api/auth/sms/login',
+  'POST /api/auth/qr/create', 'GET /api/auth/qr/status', 'POST /api/auth/qr/exchange',
+]);
+export function isManagementAuthRoute(method: string, path: string) {
+  return managementAuthRoutes.has(`${method} ${path}`);
+}
