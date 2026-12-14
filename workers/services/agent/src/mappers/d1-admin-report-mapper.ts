@@ -1,4 +1,4 @@
-import type { D1Binding, AdminReportQuery } from "@dinqor/worker-runtime";
+import { recordD1Usage, type D1Binding, type AdminReportQuery } from "@dinqor/worker-runtime";
 import type { AdminReportRepository } from "../interfaces/admin-report-repository.js";
 /** Returns operational metadata only; private messages, task bodies and provider payloads are never selected. */
 export class D1AdminReportMapper implements AdminReportRepository {
@@ -7,7 +7,7 @@ export class D1AdminReportMapper implements AdminReportRepository {
     const filter = q.userId === null ? "" : " AND c.user_id=?";
     const baseArgs = [q.start, q.end, ...(q.userId === null ? [] : [q.userId])];
     if (q.scope === "search") {
-      const cte = `WITH search_calls AS (
+      const cte = `WITH search_calls AS MATERIALIZED (
         SELECT t.id AS id, c.user_id AS userId, t.tool_name AS kind, t.status AS status,
                t.created_at AS createdAt, t.completed_at AS completedAt
           FROM agent_tool_invocation t
@@ -42,15 +42,17 @@ export class D1AdminReportMapper implements AdminReportRepository {
             WHERE m.role = 'user' AND m.created_at >= ? AND m.created_at < ?${filter}`,
         ).bind(...baseArgs),
         this.db.prepare(
-          `${cte} SELECT kind AS feature, COUNT(*) AS calls,
-                         SUM(status = 'FAILED') AS failed, SUM(status = 'SUCCEEDED') AS succeeded
-                    FROM search_calls GROUP BY kind ORDER BY calls DESC LIMIT 40`,
-        ).bind(...unionArgs),
-        this.db.prepare(
-          `${cte} SELECT id, userId, kind, status, createdAt, completedAt
-                    FROM search_calls ORDER BY createdAt DESC, id DESC LIMIT ? OFFSET ?`,
+          `${cte}, page AS (
+             SELECT * FROM search_calls ORDER BY createdAt DESC, id DESC LIMIT ? OFFSET ?
+           )
+           SELECT 'group' AS section, kind, COUNT(*) AS calls,
+                  SUM(status = 'FAILED') AS failed, SUM(status = 'SUCCEEDED') AS succeeded,
+                  NULL AS id, NULL AS userId, NULL AS status, NULL AS createdAt, NULL AS completedAt
+             FROM search_calls GROUP BY kind
+           UNION ALL
+           SELECT 'record', kind, NULL, NULL, NULL, id, userId, status, createdAt, completedAt FROM page
+           ORDER BY section ASC, calls DESC, createdAt DESC, id DESC`,
         ).bind(...unionArgs, q.size, q.offset),
-        this.db.prepare(`${cte} SELECT COUNT(*) AS total FROM search_calls`).bind(...unionArgs),
         this.db.prepare(
           `SELECT substr(m.created_at,1,10) AS day, COUNT(DISTINCT c.user_id) AS activeUsers, COUNT(*) AS messages
              FROM agent_message m JOIN agent_conversation c ON c.id = m.conversation_id
@@ -58,14 +60,23 @@ export class D1AdminReportMapper implements AdminReportRepository {
             GROUP BY day ORDER BY day`,
         ).bind(...baseArgs),
       ]);
+      recordD1Usage('agent.report.search', ...results);
+      // Only three tool kinds. Derive total from the unpaginated groups even for an empty page.
+      const breakdown = [], records = [];
+      let total = 0;
+      for (const row of results[1].results ?? []) {
+        const {section, kind, calls, failed, succeeded, ...record} = row;
+        if (section === 'group') {
+          breakdown.push({feature: kind, calls, failed, succeeded});
+          total += Number(calls);
+        } else records.push({...record, kind});
+      }
       return {
         summary: Object.fromEntries(
           Object.entries(results[0].results?.[0] ?? {}).map(([key, value]) => [key, Number(value ?? 0)]),
         ),
-        breakdown: results[1].results ?? [],
-        records: results[2].results ?? [],
-        total: Number(results[3].results?.[0]?.total ?? 0),
-        trend: results[4].results ?? [],
+        breakdown, records, total,
+        trend: results[2].results ?? [],
         supplierBalance: null,
       };
     }
@@ -98,6 +109,7 @@ export class D1AdminReportMapper implements AdminReportRepository {
         )
         .bind(...args),
     ]);
+    recordD1Usage('agent.report.tools', ...results);
     return {
       summary: Object.fromEntries(
         Object.entries(results[0].results?.[0] ?? {}).map(([key, value]) => [
@@ -116,9 +128,15 @@ export class D1AdminReportMapper implements AdminReportRepository {
   async generationTasks(q: AdminReportQuery): Promise<Record<string, unknown>> {
     const userFilter = q.userId === null ? "" : " AND c.user_id=?";
     const args = [q.start, q.end, ...(q.userId === null ? [] : [q.userId])];
-    const [rows, total] = await this.db.batch([
-      this.db.prepare(`
-        SELECT e.id, c.user_id AS userId, c.id AS conversationId, e.run_version AS runVersion,
+    const rows = await this.db.prepare(`
+        WITH matched AS MATERIALIZED (
+          SELECT e.id FROM agent_event e JOIN agent_conversation c ON c.id=e.conversation_id
+          WHERE e.event_type='tool_start' AND json_extract(e.data_content,'$.tool') IN ('image_generate','image_edit')
+            AND e.created_at>=? AND e.created_at<?${userFilter}
+        ), page AS MATERIALIZED (
+          SELECT id FROM matched ORDER BY id DESC LIMIT ? OFFSET ?
+        )
+        SELECT totals.n AS matchedTotal, e.id, c.user_id AS userId, c.id AS conversationId, e.run_version AS runVersion,
           c.status AS conversationStatus, c.run_version AS currentRunVersion, c.error_message AS conversationError,
           json_extract(e.data_content,'$.invocationId') AS invocationId,
           json_extract(e.data_content,'$.tool') AS tool,
@@ -135,41 +153,27 @@ export class D1AdminReportMapper implements AdminReportRepository {
           t.error_message AS invocationError,
           t.started_at AS invocationStartedAt,
           t.completed_at AS invocationCompletedAt,
-          (SELECT r.event_type FROM agent_event r
-            WHERE r.conversation_id=e.conversation_id AND r.run_version=e.run_version
-              AND r.event_type IN ('tool_result','tool_error')
-              AND json_extract(r.data_content,'$.invocationId')=json_extract(e.data_content,'$.invocationId')
-            ORDER BY r.id DESC LIMIT 1) AS outcomeEventType,
-          (SELECT r.data_content FROM agent_event r
-            WHERE r.conversation_id=e.conversation_id AND r.run_version=e.run_version
-              AND r.event_type IN ('tool_result','tool_error')
-              AND json_extract(r.data_content,'$.invocationId')=json_extract(e.data_content,'$.invocationId')
-            ORDER BY r.id DESC LIMIT 1) AS outcome,
-          (SELECT r.created_at FROM agent_event r
-            WHERE r.conversation_id=e.conversation_id AND r.run_version=e.run_version
-              AND r.event_type IN ('tool_result','tool_error')
-              AND json_extract(r.data_content,'$.invocationId')=json_extract(e.data_content,'$.invocationId')
-            ORDER BY r.id DESC LIMIT 1) AS outcomeCreatedAt,
+          outcome.event_type AS outcomeEventType, outcome.data_content AS outcome, outcome.created_at AS outcomeCreatedAt,
           (SELECT err.data_content FROM agent_event err
             WHERE err.conversation_id=e.conversation_id AND err.run_version=e.run_version
               AND err.event_type='error'
             ORDER BY err.id DESC LIMIT 1) AS turnError
-        FROM agent_event e
-        JOIN agent_conversation c ON c.id=e.conversation_id
+        FROM (SELECT COUNT(*) AS n FROM matched) totals
+        LEFT JOIN page ON 1=1
+        LEFT JOIN agent_event e ON e.id=page.id
+        LEFT JOIN agent_conversation c ON c.id=e.conversation_id
         LEFT JOIN agent_tool_invocation t
           ON t.conversation_id=e.conversation_id
           AND t.invocation_id=json_extract(e.data_content,'$.invocationId')
-        WHERE e.event_type='tool_start' AND json_extract(e.data_content,'$.tool') IN ('image_generate','image_edit')
-          AND e.created_at>=? AND e.created_at<?${userFilter}
-        ORDER BY e.id DESC LIMIT ? OFFSET ?
-      `).bind(...args, q.size, q.offset),
-      this.db.prepare(`
-        SELECT COUNT(*) AS total FROM agent_event e
-        JOIN agent_conversation c ON c.id=e.conversation_id
-        WHERE e.event_type='tool_start' AND json_extract(e.data_content,'$.tool') IN ('image_generate','image_edit')
-          AND e.created_at>=? AND e.created_at<?${userFilter}
-      `).bind(...args),
-    ]);
+        LEFT JOIN agent_event outcome ON outcome.id=(
+          SELECT r.id FROM agent_event r
+          WHERE r.conversation_id=e.conversation_id AND r.run_version=e.run_version
+            AND r.event_type IN ('tool_result','tool_error')
+            AND json_extract(r.data_content,'$.invocationId')=json_extract(e.data_content,'$.invocationId')
+          ORDER BY r.id DESC LIMIT 1)
+        ORDER BY e.id DESC
+      `).bind(...args, q.size, q.offset).all();
+    recordD1Usage('agent.report.generation', rows);
     const parseJsonValue = (raw: unknown): unknown => {
       if (raw === null || raw === undefined) return null;
       if (typeof raw !== "string") return raw;
@@ -181,7 +185,7 @@ export class D1AdminReportMapper implements AdminReportRepository {
       value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
     return {
-      records: (rows.results ?? []).map((row) => {
+      records: rows.results.filter(row => row.id != null).map((row) => {
         const parsedRequest = parseJsonValue(row.request) ?? parseJsonValue(row.invocationArguments);
         const parsedOutcome = asObject(parseJsonValue(row.outcome));
         const parsedInvocationResult = asObject(parseJsonValue(row.invocationResult));
@@ -270,7 +274,7 @@ export class D1AdminReportMapper implements AdminReportRepository {
           outcome: synthesizedOutcome,
         };
       }),
-      total: Number(total.results?.[0]?.total ?? 0),
+      total: Number(rows.results[0]?.matchedTotal ?? 0),
     };
   }
 }

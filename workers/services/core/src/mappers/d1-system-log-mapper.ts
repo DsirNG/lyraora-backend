@@ -1,4 +1,4 @@
-import type { D1Binding } from "@dinqor/worker-runtime";
+import { recordD1Usage, type D1Binding } from "@dinqor/worker-runtime";
 import type {
   SystemLogInput,
   SystemLogLevel,
@@ -99,14 +99,17 @@ export class D1SystemLogMapper implements SystemLogRepository {
     );
     statements.push(
       this.db.prepare(
+        // Two PK seeks suffice until overflow is possible. IDs can have holes after
+        // expiry or manual pruning, so only a real N+1th row can supply the cutoff.
         `DELETE FROM admin_system_logs
-         WHERE id NOT IN (
-           SELECT id FROM admin_system_logs ORDER BY id DESC LIMIT ${MAX_RETAINED_LOGS}
-         )`,
+         WHERE id <= (SELECT CASE WHEN
+           (SELECT MAX(id) FROM admin_system_logs) - (SELECT MIN(id) FROM admin_system_logs) >= ${MAX_RETAINED_LOGS}
+           THEN (SELECT id FROM admin_system_logs ORDER BY id DESC LIMIT 1 OFFSET ${MAX_RETAINED_LOGS})
+         END)`,
       ),
     );
 
-    await this.db.batch(statements);
+    recordD1Usage('core.logs', ...await this.db.batch(statements));
   }
 
   async list(query: SystemLogQuery): Promise<SystemLogListResult> {

@@ -133,3 +133,35 @@ test("generationTasks reconciles crashed image_edit runs via tool invocation jou
     db.close();
   }
 });
+
+test('search report combines legacy events with journal once and keeps totals beyond last page', async t => {
+  const db=testD1(new URL('../migrations/',import.meta.url));
+  t.after(()=>db.close());
+  db.sqlite.exec(`INSERT INTO agent_conversation(id,user_id,title) VALUES(1,2,'a'),(2,3,'b');
+    INSERT INTO agent_tool_invocation(conversation_id,run_version,invocation_id,tool_name,arguments_json,status)
+      VALUES(1,1,'a','search_web','{}','SUCCEEDED');
+    INSERT INTO agent_event(conversation_id,run_version,event_type,data_content) VALUES
+      (1,1,'tool_start','{"tool":"search_web","invocationId":"a"}'),
+      (1,1,'tool_start','{"tool":"search_images","invocationId":"b"}'),
+      (1,1,'tool_error','{"invocationId":"b"}'),
+      (2,1,'tool_start','{"tool":"search_web","invocationId":"c"}'),
+      (2,1,'tool_start','{"tool":"image_edit","invocationId":"d"}')`);
+  const mapper=new D1AdminReportMapper(db.binding);
+  const q={...adminReportQuery(new URL('https://test?days=30')),scope:'search',userId:2,size:1,offset:0};
+  const page=await mapper.report(q);
+  assert.equal(page.total,2);
+  assert.equal(page.records.length,1);
+  assert.deepEqual(Object.keys(page.records[0]).sort(),['completedAt','createdAt','id','kind','status','userId']);
+  assert.equal(page.breakdown.find(x=>x.feature==='search_images').failed,1);
+  assert.equal(page.breakdown.find(x=>x.feature==='search_web').succeeded,1);
+  const empty=await mapper.report({...q,offset:12});
+  assert.equal(empty.total,2);
+  assert.deepEqual(empty.records,[]);
+  assert.equal((await mapper.generationTasks(q)).total,0);
+  const end=await mapper.generationTasks({...q,userId:null,offset:12});
+  assert.equal(end.total,1);
+  assert.deepEqual(end.records,[]);
+  db.sqlite.exec('DROP INDEX idx_event_report_starts; DROP INDEX idx_event_workspace_results; DROP INDEX idx_event_stage_lookup;');
+  assert.equal((await mapper.report(q)).total,2);
+  assert.equal((await mapper.generationTasks({...q,userId:null})).total,1);
+});

@@ -1,7 +1,7 @@
 import { boundedToolResults, journalResult, projectToolEvent, TOOL_RESULT_EVENTS, visibleToolEvents } from "../services/agent-tool-projection.js";
 import type { AgentTurnCharge } from "../interfaces/agent-billing-port.js";
 import type { AgentApprovalMessage, AgentTurnMessage } from "../agent-run-dispatcher.js";
-import type { D1Binding } from "@dinqor/worker-runtime";
+import { recordD1Usage, type D1Binding } from "@dinqor/worker-runtime";
 import { interruptedToolUpdate, recoverStaleImageRun } from "./recover-stale-image-run.js";
 import { formatCompactionDisplay, parseCompactionContent } from "../services/agent-compaction.js";
 import type {
@@ -446,6 +446,7 @@ export class D1AgentRunMapper implements AgentTurnRepository {
       WHERE model_call_id IN (SELECT model_call_id FROM agent_model_charge WHERE delivered_at IS NULL
         AND retry_after <= strftime('%Y-%m-%dT%H:%M:%fZ','now') ORDER BY retry_after LIMIT 20)
       RETURNING charge_json`).all<{charge_json: string}>();
+    recordD1Usage('agent.charges', rows);
     return rows.results.map(row => JSON.parse(row.charge_json) as AgentTurnCharge);
   }
 
@@ -462,6 +463,7 @@ export class D1AgentRunMapper implements AgentTurnRepository {
         AND COALESCE(json_extract(a.summary_json, '$.deliveryTrack'), '') <> 'local_connector'
       ORDER BY a.decided_at LIMIT 10`).bind(new Date(Date.now() - 30_000).toISOString())
       .all<Omit<AgentApprovalMessage, "kind">>();
+    recordD1Usage('agent.approvals', rows);
     return rows.results.map(row => ({ ...row, kind: "approval" }));
   }
 
@@ -476,6 +478,7 @@ export class D1AgentRunMapper implements AgentTurnRepository {
       ORDER BY COALESCE(t.dispatched_at, t.created_at) LIMIT 20`)
       .bind(new Date(Date.now() - 30_000).toISOString(), leaseCutoff(), leaseCutoff())
       .all<{conversation_id: number; user_id: number; run_version: number; dispatch_json: string}>();
+    recordD1Usage('agent.dispatch', rows);
     return rows.results.map(row => ({ ...JSON.parse(row.dispatch_json), userId: row.user_id,
       conversationId: row.conversation_id, runVersion: row.run_version }));
   }
@@ -575,6 +578,7 @@ export class D1AgentRunMapper implements AgentTurnRepository {
       FROM agent_event WHERE conversation_id = ? AND run_version = ? AND id > ?
       ORDER BY id ASC LIMIT 100
     `).bind(conversationId, runVersion, afterEventId).all<AgentRunEvent>();
+    recordD1Usage('agent.replay', result);
     return result.results;
   }
 }

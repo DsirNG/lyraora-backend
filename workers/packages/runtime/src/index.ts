@@ -190,13 +190,38 @@ export function fetchWithServiceBinding(
 export interface D1PreparedStatement {
   bind(...values: (string | number | null)[]): D1PreparedStatement;
   first<T = Record<string, unknown>>(columnName?: string): Promise<T | null>;
-  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[]; meta?: D1ReadStats }>;
   run(): Promise<D1Result>;
+}
+
+interface D1ReadStats { rows_read?: number; rows_written?: number }
+
+type D1Workload = 'core.logs' | 'core.traffic' | 'agent.report.search' | 'agent.report.tools'
+  | 'agent.report.generation' | 'agent.workspace.results' | 'agent.workspace.python'
+  | 'agent.replay' | 'agent.dispatch' | 'agent.approvals' | 'agent.charges';
+const d1Counters = new Map<D1Workload, { since: number; statements: number; reads: number; writes: number; maxRead: number }>();
+
+/** Best-effort isolate-local diagnostics, not a billing meter. No SQL, arguments or data rows. */
+export function recordD1Usage(workload: D1Workload, ...results: Array<{meta?: D1ReadStats}>): void {
+  const now = Date.now();
+  const stats = d1Counters.get(workload) ?? { since: now, statements: 0, reads: 0, writes: 0, maxRead: 0 };
+  for (const {meta} of results) {
+    if (typeof meta?.rows_read !== 'number') continue;
+    stats.statements++;
+    stats.reads += meta.rows_read;
+    stats.writes += meta.rows_written ?? 0;
+    stats.maxRead = Math.max(stats.maxRead, meta.rows_read);
+  }
+  if (!stats.statements) return;
+  if (stats.reads >= 1000 || stats.writes >= 500 || now - stats.since >= 300_000) {
+    console.info('d1.usage', { workload, ...stats });
+    d1Counters.delete(workload);
+  } else d1Counters.set(workload, stats);
 }
 
 export interface D1Result {
   success: boolean;
-  meta: { changes: number };
+  meta: { changes: number } & D1ReadStats;
   results?: Array<Record<string, unknown>>;
 }
 

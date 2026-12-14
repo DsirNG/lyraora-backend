@@ -1351,10 +1351,13 @@ export async function handleSharedSyncCommand(
   return adminSuccess({ revision, syncResults });
 }
 
-const CANONICAL_GATEWAY_ORIGINS = [
+export const WORKSPACE_HTTPS_ORIGINS = [
   "https://dinqor.cn",
   "https://xiaodongding.dpdns.org",
   "https://xiaod.dpdns.org",
+] as const;
+const CANONICAL_GATEWAY_ORIGINS = [
+  ...WORKSPACE_HTTPS_ORIGINS,
   "http://localhost:3000",
   "http://127.0.0.1:3000",
   "http://localhost:5173",

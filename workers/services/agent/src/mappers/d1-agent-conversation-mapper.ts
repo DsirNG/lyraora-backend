@@ -1,5 +1,5 @@
 import { TOOL_RESULT_EVENTS, visibleToolEvents } from "../services/agent-tool-projection.js";
-import type { D1Binding } from "@dinqor/worker-runtime";
+import { recordD1Usage, type D1Binding } from "@dinqor/worker-runtime";
 import { recoverStaleImageRun } from "./recover-stale-image-run.js";
 import type {
   AgentConversationRepository,
@@ -256,6 +256,7 @@ export class D1AgentConversationMapper implements AgentConversationRepository {
           ORDER BY e.id DESC LIMIT 500
         `).bind(conversationId, userId);
     const rows = await statement.all<AgentWorkspaceResult>();
+    recordD1Usage('agent.workspace.results', rows);
     const visible = visibleToolEvents(rows.results);
     const python = visible.filter(row => JSON.parse(row.dataContent)?.tool === "run_python");
     if (!python.length || userId === undefined) return visible;
@@ -274,6 +275,7 @@ export class D1AgentConversationMapper implements AgentConversationRepository {
         MAX(CASE WHEN json_extract(data,'$.stage') IN ('failed','aborted') THEN json_extract(data,'$.previous') END) AS stage
       FROM stages GROUP BY rv,inv
     `).bind(JSON.stringify(ids), conversationId, userId).all<{rv:number;inv:string;purpose:string|null;elapsedMs:number|null;stage:string|null}>();
+    recordD1Usage('agent.workspace.python', metadata);
     const traces = new Map(metadata.results.map(item => [`${item.rv}:${item.inv}`, item]));
     for (const row of python) {
       const payload = JSON.parse(row.dataContent);

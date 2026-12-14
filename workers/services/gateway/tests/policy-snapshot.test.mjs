@@ -55,3 +55,30 @@ test('duplicate publication is safe and invalid or out-of-order sync cannot clob
   await assert.rejects(syncGatewayPolicy(env));
   assert.equal(db.sqlite.prepare('SELECT revision FROM gateway_policy').get().revision, 5);
 });
+
+test('policy outage exposes only readable failure to exact production workspaces', async t => {
+  const {env, fetch} = setup(t);
+  env.GATEWAY_CONFIG_MODE = 'local';
+  env.CORS_ALLOWED_ORIGINS = '*';
+  const read = (origin, method, desired = 'POST') => gateway.fetch(new Request('https://gateway.test/api/auth/login', {
+    method, headers: {origin, 'access-control-request-method': desired, 'access-control-request-headers':'content-type'},
+  }), env);
+  const origin = 'https://xiaod.dpdns.org';
+  const options = await read(origin, 'OPTIONS');
+  assert.equal(options.status, 204);
+  assert.equal(options.headers.get('access-control-allow-origin'), origin);
+  assert.equal(options.headers.has('access-control-max-age'), false);
+  assert.equal((await read(origin,'OPTIONS','TRACE')).status,503);
+  const failure = await read(origin, 'POST');
+  assert.equal(failure.status, 503);
+  assert.equal((await failure.json()).code, 503);
+  assert.equal(failure.headers.get('access-control-allow-origin'), origin);
+  assert.match(failure.headers.get('vary'), /Origin/);
+  assert.ok(failure.headers.get('x-trace-id'));
+  for (const bad of ['null', origin + '.invalid','https://dinqor-admin.pages.dev','http://localhost:3000']) {
+    const res = await read(bad, 'OPTIONS');
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.has('access-control-allow-origin'), false);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});

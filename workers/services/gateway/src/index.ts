@@ -12,6 +12,7 @@ import { ACCESS_POLICY } from "./access-policy.generated.js";
 import { ROUTES } from "./routes.generated.js";
 import { localizeApiResponse } from "./api-language.js";
 import {
+  WORKSPACE_HTTPS_ORIGINS,
   checkSoftRateLimit,
   resolveGatewayDynamicConfig,
   syncGatewayPolicy,
@@ -643,7 +644,19 @@ export default {
         : await resolveGatewayDynamicConfig(env);
     } catch {
       console.error("gateway.policy.unavailable");
-      return apiError(503, "Runtime settings are unavailable");
+      // Only expose the failure, never proxy or authorize a request without policy.
+      // A browser cannot read the real 503 if its preflight also fails.
+      const origin = request.headers.get("origin");
+      const allowed = WORKSPACE_HTTPS_ORIGINS.some(site => site === origin);
+      const preflight = request.method === "OPTIONS";
+      const response = preflight && allowed && validPreflightMethod(request)
+        ? new Response(null, { status: 204 })
+        : await localizeApiResponse(apiError(503, "Runtime settings are unavailable"), request);
+      const result = finishResponse(response, traceId, { origin, allowed, preflight }, request);
+      result.headers.set("cache-control", "no-store");
+      if (preflight) result.headers.delete("access-control-max-age");
+      appendVary(result.headers, ["Origin"]);
+      return result;
     }
     const cors = corsContext(request, env, dynamicConfig);
     const finish = async (response: Response) => {
