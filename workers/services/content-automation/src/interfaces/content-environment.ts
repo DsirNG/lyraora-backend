@@ -22,4 +22,8 @@ export interface ContentEnvironment extends ServiceEnvironment , ObjectStorageEn
   CORE_SERVICE_URL?: string;
   CORE_SERVICE_TOKEN?: string;
   CORE_SERVICE?: WorkerServiceBinding;
+  /** 今日爆款选题开关：仅 "true" 时启用，默认关闭（见 hot-topics-source-mapper 的来源风险说明）。 */
+  HOT_TOPICS_ENABLED?: string;
+  /** 小红书/抖音/微博聚合源覆盖地址；缺省用第三方聚合 JSON（非商用授权）。 */
+  HOT_TOPICS_AGGREGATOR_URL?: string;
 }

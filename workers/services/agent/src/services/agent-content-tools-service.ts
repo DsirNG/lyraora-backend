@@ -22,6 +22,7 @@ const MUTATION_FIELDS: Record<string, readonly string[]> = {
   send_email: ["recipientEmail", "subject", "message", "contentType"],
   email_reminder: ["recipientEmail", "subject", "message", "frequency", "scheduledAt", "sendTime", "timezone", "recurrenceDay", "intervalDays", "contentType", "templateId"],
   update_email_reminder: ["taskId", "action"],
+  save_hot_topic: ["topic"],
 };
 
 function safeUser(userId: number): void {
@@ -103,6 +104,19 @@ export class AgentContentToolsService {
         case "query_plan_series": return await this.content.queryPlanSeries(userId, args);
         case "query_email_reminders": return await this.content.queryEmailReminders(userId, args);
         case "query_unsynced_posts": return await this.content.queryUnsyncedPosts(userId, args);
+        case "query_hot_topics": {
+          if (!this.content.queryHotTopics) {
+            throw new AgentContentToolsError(503, "爆款选题查询服务尚未配置");
+          }
+          return await this.content.queryHotTopics(userId, args);
+        }
+        case "save_hot_topic": {
+          if (!this.content.saveHotTopic) {
+            throw new AgentContentToolsError(503, "爆款选题保存服务尚未配置");
+          }
+          AgentContentToolsService.validateMutationArguments(toolName, args);
+          return await this.content.saveHotTopic(userId, args);
+        }
         case "query_platform_connections": {
           if (!this.content.queryPlatformConnections) {
             throw new AgentContentToolsError(503, "平台连接状态查询服务尚未配置");
@@ -183,6 +197,15 @@ function validateMutation(toolName: string, args: Record<string, unknown>): void
   const allowed = MUTATION_FIELDS[toolName];
   if (!allowed || Object.keys(args).some((key) => !allowed.includes(key))) {
     throw new AgentContentToolsError(400, "内容操作参数包含不支持的字段");
+  }
+  if (toolName === "save_hot_topic") {
+    const topic = args.topic;
+    if (!topic || typeof topic !== "object" || Array.isArray(topic)
+      || typeof (topic as Record<string, unknown>).title !== "string"
+      || !(topic as Record<string, unknown>).title
+      || typeof (topic as Record<string, unknown>).platform !== "string") {
+      throw new AgentContentToolsError(400, "保存选题需要 query_hot_topics 返回的完整 topic 对象");
+    }
   }
   if (toolName === "create_blog_draft" && (typeof args.title !== "string" || !args.title.trim()
     || typeof args.content !== "string" || !args.content.trim())) {

@@ -574,6 +574,55 @@ export class ContentAgentToolsMapper implements AgentContentToolsPort {
     return { data: { ok: true, taskId: id, action: normalizedAction, ...(data ? { reminder: data } : {}) }, answer: hint };
   }
 
+  async queryHotTopics(userId: number, args: Record<string, unknown>): Promise<AgentContentQueryResult> {
+    const payload: Record<string, unknown> = { userId };
+    for (const key of ["platform", "verdict", "niche", "limit"] as const) {
+      if (args[key] !== undefined) payload[key] = args[key];
+    }
+    // 查询可能顺带触发一轮受名额保护的榜单刷新，给足超时但仍有界。
+    const root = object(await this.call("/internal/hot-topics/query", userId, "POST", payload, 20_000));
+    if (!root || !Array.isArray(root.topics)) {
+      throw new AgentContentContractError(503, "爆款选题服务返回了无效响应");
+    }
+    const topics = root.topics.filter((topic) => object(topic) !== null) as Record<string, unknown>[];
+    const generatedAt = text(root.generatedAt);
+    const lines = topics.map((topic) => {
+      const score = object(topic.score);
+      return `- [${text(topic.platformName)} #${topic.rank}] ${text(topic.title)}（${text(topic.verdictLabel)}｜${text(topic.lifecycleLabel)}｜评分 ${score?.total ?? "-"}）发法：${text(topic.angle)}`;
+    });
+    const answer = lines.length
+      ? `今日爆款选题（评分仅为排序参考，不是爆款概率）：\n${lines.join("\n")}\n选一条告诉我，我可以按你的目标平台和形式指定生成草稿，发布前让你确认；也可以让我把某条存入选题库。`
+      : "暂时没有可用的热榜选题（榜单可能尚未刷新或功能未启用）。不要编造热点，请稍后再试。";
+    return {
+      data: {
+        ok: true,
+        topics,
+        generatedAt,
+        note: "评分仅为排序参考，不是爆款概率",
+        hint: answer,
+      },
+      answer,
+    };
+  }
+
+  async saveHotTopic(userId: number, args: Record<string, unknown>): Promise<AgentContentQueryResult> {
+    const root = object(await this.call(
+      "/internal/hot-topics/save", userId, "POST", { userId, topic: args.topic }, 10_000,
+    ));
+    const topic = object(root?.topic);
+    if (!root || root.saved !== true || !topic) {
+      throw new AgentContentContractError(503, "爆款选题保存服务返回了无效响应");
+    }
+    const alreadySaved = root.alreadySaved === true;
+    const answer = alreadySaved
+      ? `这条选题已在你的选题库中：《${text(topic.title)}》。`
+      : `已存入选题库：《${text(topic.title)}》。需要时告诉我，我可以按这条指定生成草稿，发布前让你确认。`;
+    return {
+      data: { ok: true, saved: true, alreadySaved, topic, hint: answer },
+      answer,
+    };
+  }
+
   private async call(path: string, userId: number, method = "GET", body?: unknown, timeoutMs = 5_000, idempotencyKey?: string): Promise<unknown> {
     const base = this.env.CONTENT_AUTOMATION_SERVICE_URL?.trim();
     const token = this.env.CONTENT_AUTOMATION_SERVICE_TOKEN;

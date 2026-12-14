@@ -356,6 +356,18 @@ export const CONTENT_QUERY_TOOLS: AgentFunctionTool[] = [
     description: "查询当前用户已绑定的站外发布平台连接状态（CSDN、掘金、微信公众号），包含公众号是否已配置、主体类型（个人订阅号草稿箱 / 认证号）、默认同步动作与消息回复模式。当用户询问公众号或平台是否配置好、能否直接同步发文时，优先调用此工具核实。",
     parameters: { type: "object", properties: {}, additionalProperties: false },
   },
+  {
+    name: "query_hot_topics",
+    description: "查询今日各平台热榜并给出爆款选题判定（小红书/抖音/微博/B站/头条）。用户问今日热点、热搜、爆款选题、今天发什么、蹭热点时必须先调用本工具，排名/热度/链接只能来自工具结果，严禁编造。调用时把用户账号定位/方向（来自用户说明或长期记忆）作为 niche 传入，账号契合度占评分 25%；不知道定位时先问一句或不传 niche 并说明。verdict 只传英文枚举：recommend=推荐发、format=借格式、caution=慎蹭。score 只是排序参考，不是爆款概率，向用户展示时必须说明。展示选题后主动提供「指定生成」：让用户选一条，你再问目标平台和形式（或按其账号方向直接给草稿），发布前必须让用户确认，绝不自动发布。",
+    parameters: {
+      type: "object", properties: {
+        platform: { type: "string", enum: ["xiaohongshu", "douyin", "weibo", "bilibili", "toutiao"], description: "可选，只看单个平台：xiaohongshu=小红书、douyin=抖音、weibo=微博、bilibili=B站、toutiao=头条" },
+        verdict: { type: "string", enum: ["recommend", "format", "caution"], description: "可选，按判定筛选：recommend=推荐发、format=借格式、caution=慎蹭" },
+        niche: { type: "string", maxLength: 200, description: "用户账号定位/方向，如「AI 工具效率」；从用户说明或记忆中取，不要编造" },
+        limit: { type: "integer", minimum: 1, maximum: 20, description: "返回条数，默认 5" },
+      }, additionalProperties: false,
+    },
+  },
 ];
 
 export const CLOUD_PUBLISH_PLATFORMS = ["csdn", "juejin", "wechat_mp"] as const;
@@ -404,7 +416,7 @@ export const SUBTASK_MAX_FINDINGS_CHARS = 4000;
 export const SUBTASK_MAX_OBSERVATION_CHARS = 1200;
 export const SUBTASK_READ_ONLY_TOOLS = new Set([
   "query_knowledge", "query_posts", "get_blog_post", "query_media_assets", "query_plans", "query_plan_series", "query_email_reminders",
-  "query_unsynced_posts", "query_platform_connections", "recall_memory", "search_web", "read_webpage", "read_skill",
+  "query_unsynced_posts", "query_platform_connections", "query_hot_topics", "recall_memory", "search_web", "read_webpage", "read_skill",
   "read_audio", "transcribe_music",
 ]);
 
@@ -545,6 +557,26 @@ export const CONTENT_MUTATION_TOOLS: AgentFunctionTool[] = [
     parameters: { type: "object", properties: {
       taskId: { type: "integer", minimum: 1 }, action: { type: "string", enum: ["PAUSE", "PAUSED", "RESUME", "DELETE"] },
     }, required: ["taskId", "action"], additionalProperties: false },
+  },
+  {
+    name: "save_hot_topic",
+    description: "把 query_hot_topics 返回的一条选题存入当前用户的选题库。仅当用户明确说存/收藏这条选题时调用；topic 必须原样传入查询结果中的完整对象，不要改写标题、排名或分数。保存只是收藏，不会生成或发布内容。",
+    parameters: {
+      type: "object", properties: {
+        topic: {
+          type: "object",
+          description: "query_hot_topics 结果中原样的 HotTopic 对象",
+          properties: {
+            id: { type: "string", maxLength: 300 },
+            platform: { type: "string", enum: ["xiaohongshu", "douyin", "weibo", "bilibili", "toutiao"] },
+            title: { type: "string", minLength: 1, maxLength: 300 },
+            url: { type: "string", maxLength: 2000 },
+          },
+          required: ["platform", "title"],
+          additionalProperties: true,
+        },
+      }, required: ["topic"], additionalProperties: false,
+    },
   },
 ];
 

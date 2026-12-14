@@ -20,7 +20,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "gateway",
     "inheritsSharedSettings": false,
-    "publicRouteCount": 380,
+    "publicRouteCount": 384,
     "routePrefixes": [],
     "sampleRoutes": []
   },
@@ -386,7 +386,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "content-automation",
     "inheritsSharedSettings": true,
-    "publicRouteCount": 71,
+    "publicRouteCount": 75,
     "routePrefixes": [
       "/api/admin/domain-providers",
       "/api/admin/domains",
@@ -398,6 +398,7 @@ export const SERVICE_CATALOG =
       "/api/blog-plan-series",
       "/api/blog-plans",
       "/api/email-reminders",
+      "/api/hot-topics",
       "/api/notifications",
       "/api/public"
     ],

@@ -11,7 +11,10 @@
   "triggers": { "crons": ["* * * * *"] },
   // Hosted on dinqor-web (profile: aural-target); core lives on the dinqor account.
   "vars": {
-    "CORE_SERVICE_URL": "https://dinqor-core.dinqor.workers.dev"
+    "CORE_SERVICE_URL": "https://dinqor-core.dinqor.workers.dev",
+    // 今日爆款选题默认关闭；开启前先评估第三方榜单数据的商用授权风险，
+    // 也可在管理后台运行时设置里改 HOT_TOPICS_ENABLED / HOT_TOPICS_AGGREGATOR_URL。
+    "HOT_TOPICS_ENABLED": "false"
   },
   "services": [
     { "binding": "PLATFORM_INTEGRATION_SERVICE", "service": "dinqor-platform-integration" }

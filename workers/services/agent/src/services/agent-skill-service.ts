@@ -9,7 +9,7 @@ const REGISTERED_TOOLS = new Set([
   "query_knowledge", "create_knowledge", "start_knowledge_quiz", "record_knowledge_quiz",
   "emit_quiz", "emit_artifact", "blog_generate", "plan_tasks",
   "image_generate", "image_resend",
-  "query_posts", "get_blog_post", "query_media_assets", "query_plans", "query_plan_series", "query_email_reminders", "query_unsynced_posts", "query_platform_connections",
+  "query_posts", "get_blog_post", "query_media_assets", "query_plans", "query_plan_series", "query_email_reminders", "query_unsynced_posts", "query_platform_connections", "query_hot_topics", "save_hot_topic",
   "delegate_subtask",
   "create_blog_draft", "update_blog_draft", "create_plan_series", "update_plan_series", "activate_plan_series", "retry_plan_series",
   "schedule_plan", "update_plan", "send_email", "email_reminder", "update_email_reminder",

@@ -62,3 +62,11 @@ change tags or delete the winning body. For an ambiguous D1 commit, preserve the
 object until reconciled; never delete a possibly live object. Include both current and
 previous keys when checking storage references. Permanent deletion removes both.
 Do not roll back to an unversioned writer while Agent edits are enabled.
+
+Migration `0024_hot_topics.sql` adds hourly hot-board snapshots/items (pruned
+after 48 hours), owner-scoped saved topics deduplicated by
+`(owner_id, platform, normalized_title)`, and a single-row refresh claim so
+scheduled refreshes run at most hourly. Apply it to Content Automation D1
+before enabling `HOT_TOPICS_ENABLED` (default off); the aggregator source is
+third-party data without commercial authorization, see
+`src/mappers/hot-topics-source-mapper.ts`.

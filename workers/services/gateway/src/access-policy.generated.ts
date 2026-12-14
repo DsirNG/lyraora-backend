@@ -371,6 +371,21 @@ export const ACCESS_POLICY =
       "note": "先走普通登录校验，再校验 JWT 内 role == ADMIN，其余角色一律 403。token 过期/签名变化按未登录（401）处理，避免 403 泄露角色信息。"
     },
     {
+      "id": "hot-topics-private",
+      "match": {
+        "method": "ANY",
+        "path_prefix": "/api/hot-topics/"
+      },
+      "access": "authenticated",
+      "identity_mode": "required",
+      "token_location": "header",
+      "owner": "automation",
+      "versions": [
+        "v1"
+      ],
+      "note": "今日爆款选题整段要求登录：榜单判定含账号方向，保存的选题严格按当前登录用户隔离。"
+    },
+    {
       "id": "knowledge-base-private",
       "match": {
         "method": "ANY",

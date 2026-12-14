@@ -36,6 +36,20 @@ const notices: Record<string, string> = {
 
 // Exact notices retain actionable validation details without interpreting user content.
 const chineseNotices: Record<string, string> = {
+  "今日爆款选题功能未启用": "Daily hot topics are not enabled",
+  "爆款选题服务暂时不可用": "The hot topics service is temporarily unavailable",
+  "爆款选题服务返回了无效响应": "The hot topics service returned an invalid response",
+  "爆款选题保存服务返回了无效响应": "The hot topics save service returned an invalid response",
+  "爆款选题查询服务尚未配置": "The hot topics query service is not configured",
+  "爆款选题保存服务尚未配置": "The hot topics save service is not configured",
+  "保存选题需要 query_hot_topics 返回的完整 topic 对象":
+    "Saving a topic requires the complete topic object returned by query_hot_topics",
+  "平台参数不正确": "Invalid platform parameter",
+  "判定筛选参数不正确": "Invalid verdict filter parameter",
+  "条数参数不正确": "Invalid limit parameter",
+  "保存的选题不存在": "The saved topic does not exist",
+  "用户参数非法": "Invalid user parameter",
+  "选题内容格式不正确": "Invalid topic content format",
   "管理数据暂不可用，请检查服务及数据库迁移":
     "Admin data is unavailable. Check service configuration and database migrations",
   请求内容与原请求不一致: "This request conflicts with the original request",

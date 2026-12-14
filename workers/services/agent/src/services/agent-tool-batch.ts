@@ -77,7 +77,7 @@ async function actionDigest(conversationId: number, runVersion: number, signatur
 
 export const PARALLEL_SAFE_READ_TOOLS = new Set([
   "load_tools", "query_posts", "get_blog_post", "query_media_assets", "query_plans", "query_plan_series", "query_email_reminders",
-  "query_unsynced_posts", "query_platform_connections", "query_knowledge", "recall_memory", "recall_history", "search_web",
+  "query_unsynced_posts", "query_platform_connections", "query_hot_topics", "query_knowledge", "recall_memory", "recall_history", "search_web",
   "read_webpage", "read_skill", "get_presentation", "delegate_subtask",
   "read_audio", "transcribe_music",
 ]);

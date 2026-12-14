@@ -15,7 +15,7 @@ const routes = {
   document: /python|代码沙箱|文件|文档|下载|导出|网页|网站|表格|附件|\b(?:docx?|word|pdf|xlsx?|html|site|files?|documents?)\b/i,
   audio: /音频|语音|乐谱|录音|歌曲|audio|transcri|music/i,
   research:
-    /搜索|查询|最新|检索|查找|核实|核对|调研|研究|热点|天气|联网|来源|https?:|search|latest|research|weather|verify/i,
+    /搜索|查询|最新|检索|查找|核实|核对|调研|研究|热点|热搜|爆款|选题|蹭热点|天气|联网|来源|https?:|search|latest|research|weather|verify/i,
   knowledge: /知识|测验|测试题|答题|考我|我答|做题|我保存的|submit_quiz|quiz|knowledge|questions/i,
   memory: /记住|偏好|记忆|忘掉|忘记|以后|remember|memor(y|ies)|prefer|forget/i,
   workflow: /任务|计划|步骤|分工|并行|调研|研究|流程|\b(?:steps?|tasks?|multistep|research|delegate|migration)\b/i,
@@ -36,7 +36,7 @@ function groupOf(name: string): Group {
   if (name.includes("plan")) return "schedule";
   if (name === "query_posts" || name.includes("blog_")) return "article";
   if (name === "read_audio" || name === "transcribe_music") return "audio";
-  if (name === "search_web" || name === "read_webpage") return "research";
+  if (name === "search_web" || name === "read_webpage" || name === "query_hot_topics" || name === "save_hot_topic") return "research";
   if (name === "remember" || base.has(name)) return "memory";
   if (name.includes("knowledge") || name === "emit_quiz") return "knowledge";
   if (name === "run_python" || name.includes("document") || name === "emit_artifact") return "document";
@@ -56,6 +56,7 @@ const alternatives: Readonly<Record<string, readonly string[]>> = {
   image_edit: ["run_python", "list_conversation_media"],
   image_generate: ["query_media_assets", "list_conversation_media"],
   search_web: ["read_webpage"], read_webpage: ["search_web"],
+  query_hot_topics: ["save_hot_topic"], save_hot_topic: ["query_hot_topics"],
   get_blog_post: ["query_posts"], query_posts: ["recall_history"],
   create_presentation: ["get_presentation"], revise_presentation_slide: ["get_presentation"],
   import_presentation_image: ["search_presentation_images", "query_media_assets"],

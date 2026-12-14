@@ -54,8 +54,20 @@ import { BlogManagementService } from "./services/blog-management-service.js";
 import { EmailReminderService } from "./services/email-reminder-service.js";
 import { BlogMediaService } from "./services/blog-media-service.js";
 import { BlogMcpService } from "./services/blog-mcp-service.js";
+import { handleHotTopicsRequest } from "./controllers/hot-topics-controller.js";
+import { HotTopicsService } from "./services/hot-topics-service.js";
+import { D1HotTopicsMapper } from "./mappers/d1-hot-topics-mapper.js";
+import { HttpHotTopicsSource } from "./mappers/hot-topics-source-mapper.js";
 
 const PUBLIC_MEDIA_PATH = "/api/public/blog/media/";
+
+function createHotTopicsService(env: ContentEnvironment): HotTopicsService {
+  return new HotTopicsService(
+    new D1HotTopicsMapper(env.DB),
+    new HttpHotTopicsSource({ aggregatorUrl: env.HOT_TOPICS_AGGREGATOR_URL }),
+    { enabled: env.HOT_TOPICS_ENABLED === "true" },
+  );
+}
 
 function createBlogMediaService(env: ContentEnvironment): BlogMediaService {
   return new BlogMediaService(new D1BlogMediaMapper(env.DB), new OssBlogMediaMapper(env));
@@ -172,6 +184,8 @@ const contentService = createBusinessService<ContentEnvironment>("content-automa
   );
   const blogAgentResponse = await handleBlogAgentTaskRequest(request, env, blogAgentTasks, context);
   if (blogAgentResponse) return blogAgentResponse;
+  const hotTopicsResponse = await handleHotTopicsRequest(request, createHotTopicsService(env));
+  if (hotTopicsResponse) return hotTopicsResponse;
   return handleBlogPublicRequest(request, blogPublicService);
 });
 
@@ -240,6 +254,8 @@ export default {
       runLowFrequencyCleanup
         ? notifications.cleanupExpiredStreams(controller.scheduledTime)
         : Promise.resolve(),
+      // 今日爆款选题：默认关闭；开启后由刷新名额保证每 10 分钟至多抓取一次。
+      createHotTopicsService(env).refreshIfDue(),
     ]);
     if (context) context.waitUntil(work);
     else await work;

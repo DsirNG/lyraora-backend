@@ -172,6 +172,11 @@ const workersOwnedRoutes = [
   { method: "POST", path: "/api/alipay/notify", service: "payment" },
   { method: "POST", path: "/api/admin/alipay/orders/*/refund", service: "payment" },
   { method: "GET", path: "/api/admin/alipay/orders/*/refund-status", service: "payment" },
+  // 今日爆款选题（content-automation）：用户 API 经 Gateway，内部 /internal/* 不暴露。
+  { method: "GET", path: "/api/hot-topics/boards", service: "content-automation" },
+  { method: "GET", path: "/api/hot-topics/saved", service: "content-automation" },
+  { method: "POST", path: "/api/hot-topics/saved", service: "content-automation" },
+  { method: "DELETE", path: "/api/hot-topics/saved/{id}", service: "content-automation" },
   { method: "GET", path: "/api/blog-plan-series", service: "content-automation" },
   { method: "POST", path: "/api/blog-plan-series", service: "content-automation" },
   { method: "ANY", path: "/api/blog-plan-series/**", service: "content-automation" },

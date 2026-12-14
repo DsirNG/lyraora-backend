@@ -1394,6 +1394,16 @@ export const ROUTES =
   },
   {
     "method": "GET",
+    "path": "/api/hot-topics/boards",
+    "service": "content-automation"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/hot-topics/saved/{id}",
+    "service": "content-automation"
+  },
+  {
+    "method": "GET",
     "path": "/api/mcp/oauth/clients",
     "service": "platform-integration"
   },
@@ -1475,6 +1485,16 @@ export const ROUTES =
   {
     "method": "DELETE",
     "path": "/api/email-reminders/{id}",
+    "service": "content-automation"
+  },
+  {
+    "method": "GET",
+    "path": "/api/hot-topics/saved",
+    "service": "content-automation"
+  },
+  {
+    "method": "POST",
+    "path": "/api/hot-topics/saved",
     "service": "content-automation"
   },
   {

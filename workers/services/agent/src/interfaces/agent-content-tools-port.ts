@@ -24,6 +24,8 @@ export interface AgentContentToolsPort {
   queryEmailReminders(userId: number, args: Record<string, unknown>): Promise<AgentContentQueryResult>;
   queryUnsyncedPosts(userId: number, args: Record<string, unknown>): Promise<AgentContentQueryResult>;
   queryPlatformConnections?(userId: number): Promise<AgentContentQueryResult>;
+  queryHotTopics?(userId: number, args: Record<string, unknown>): Promise<AgentContentQueryResult>;
+  saveHotTopic?(userId: number, args: Record<string, unknown>): Promise<AgentContentQueryResult>;
   createBlogDraft(userId: number, args: Record<string, unknown>, requestId: string): Promise<AgentContentQueryResult>;
   updateBlogDraft?(userId: number, args: Record<string, unknown>, requestId?: string): Promise<AgentContentQueryResult>;
   createPlan(userId: number, args: Record<string, unknown>, requestId: string): Promise<AgentContentQueryResult>;
