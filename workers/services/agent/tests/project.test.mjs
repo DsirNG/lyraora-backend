@@ -211,3 +211,52 @@ test("project media uses the latest page and live membership, not URLs or anothe
   db.sqlite.exec("DELETE FROM agent_project_binding WHERE conversation_id=1");
   assert.deepEqual((await lookup({})).items,[]);
 });
+
+test('first resume finds buried source and correction without the folder name; moves revoke source reads', async t => {
+  const {turn,db} = setup(t);
+  const a = await turn(1,'创建《吊脚楼》项目知识库');
+  await a.call('open_project',{project:'吊脚楼',create:true});
+  const proposal = {...draft,project:'吊脚楼'};
+  await a.call('write_project_document',proposal);
+  assert.equal((await a.call('write_project_document',{...proposal,expectedVersion:1})).unchanged,true);
+  db.sqlite.exec(`INSERT INTO agent_project_binding SELECT 2,project_id FROM agent_project_binding WHERE conversation_id=1;
+    INSERT INTO agent_message(conversation_id,role,kind,content) VALUES
+    (1,'user','message','《吊脚饭》第一集'),(1,'assistant','answer','完整早稿：' || printf('%03000d',1)),
+    (1,'user','message','不要新增铁盒'),(1,'assistant','answer','新提案');`);
+  const add=db.sqlite.prepare("INSERT INTO agent_message(conversation_id,role,kind,content) VALUES(1,'assistant','answer',?)");
+  for(let i=0;i<1200;i++) add.run('进度'+i);
+  const b=await turn(2,'继续做第三集');
+  assert.match(b.context,/完整早稿/);
+  assert.match(b.context,/不要新增铁盒/);
+  assert.match(b.context,/进度1199/);
+  assert.equal(JSON.parse(b.context).documents[0].sourceBound,1);
+  db.sqlite.exec('DELETE FROM agent_project_binding WHERE conversation_id=1');
+  const next=await turn(2,'继续');
+  assert.doesNotMatch(next.context,/完整早稿|不要新增铁盒/);
+  assert.equal(JSON.parse(next.context).documents[0].sourceBound,0);
+});
+
+test('document and media reads require live sibling membership and matching source IDs', async t => {
+  const {db}=setup(t);
+  db.sqlite.exec(`INSERT INTO agent_project(id,user_id,name) VALUES(1,42,'项目');
+    INSERT INTO agent_project_binding VALUES(1,1),(2,1);
+    INSERT INTO agent_attachment(id,user_id,object_key,name,content_type,size_bytes) VALUES(9,42,'ref','稿.txt','text/plain',30),(10,50,'other','其他.txt','text/plain',30);
+    INSERT INTO agent_message(id,conversation_id,role,kind,content,attachments_json) VALUES
+    (11,1,'user','message','上传','[{"id":9},{"id":10}]'),
+    (12,1,'assistant','artifact','{"kind":"gallery","id":"a","items":[{"position":2,"assetId":45}]}',NULL)`);
+  const scope={userId:42,conversationId:2,runVersion:1};
+  let calls=0;
+  const {tools}=await new AgentProjectService(new D1ProjectMapper(db.binding)).turn(scope,'继续',{
+    text: async id=>{calls++;assert.equal(id,9);return {excerpt:'正文'}}, image:async row=>{calls++;return row.assetId===45}
+  });
+  const run=async (name,args)=>(await tools.get(name).execute(scope,args)).data;
+  assert.equal((await run('search_project_files',{})).files.length,1);
+  const file={messageId:11,attachmentId:9},image={messageId:12,position:2};
+  assert.equal((await run('read_project_file',file)).excerpt,'正文');
+  assert.equal((await run('read_project_image',image)).imageProvided,true);
+  assert.equal((await run('read_project_file',{...file,attachmentId:10})).ok,false);
+  db.sqlite.exec('DELETE FROM agent_project_binding WHERE conversation_id=1');
+  assert.equal((await run('read_project_file',file)).ok,false);
+  assert.equal((await run('read_project_image',image)).ok,false);
+  assert.equal(calls,2);
+});

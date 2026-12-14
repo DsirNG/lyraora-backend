@@ -266,3 +266,29 @@ for (const mode of ['fresh', 'empty', 'overlap']) {
     }
   });
 }
+
+for (const style of ['CHAT_COMPLETIONS','RESPONSES']) {
+  test(`PROJECT resume ${style}: deliver actual document slices and page to model only`, async t => {
+    const f=localTurn(t,128000,style,[
+      {name:'read_project_file',args:{messageId:101,attachmentId:31,offset:4000}},
+      {name:'read_project_image',args:{messageId:102,position:2}},
+    ]);
+    f.db.raw.exec(`INSERT INTO agent_conversation(id,user_id,title) VALUES(8,42,'旧对话');
+      INSERT INTO agent_project(id,user_id,name) VALUES(1,42,'吊脚楼');
+      INSERT INTO agent_project_binding VALUES(7,1),(8,1);
+      INSERT INTO agent_attachment(id,user_id,object_key,name,content_type,size_bytes) VALUES(31,42,'doc','审阅版.docx','application/octet-stream',42);
+      INSERT INTO agent_message(id,conversation_id,role,kind,content) VALUES
+      (101,8,'assistant','artifact','{"kind":"document","files":[{"attachmentId":31}]}'),
+      (102,8,'assistant','artifact','{"kind":"gallery","id":"g","items":[{"position":2,"assetId":61}]}')`);
+    f.stub.attachments={resolveForModel:async()=>[{id:31, model:{kind:'text',text:'水'.repeat(4000)+'正文尾页'}}]};
+    f.stub.images={findOwned:async(owner:number,id:number)=>{assert.equal(owner,42);assert.equal(id,61);return {assetId:61,url:'https://local.invalid/page.png',contentType:'image/png'}}};
+    assert.deepEqual(await f.run('继续核对原稿和图集'),{ok:true});
+    assert.match(JSON.stringify(f.requests[0]),/审阅版.docx/);
+    assert.match(JSON.stringify(f.requests[0]),/itemCount/);
+    assert.match(JSON.stringify(f.requests[1]),/正文尾页/);
+    assert.match(JSON.stringify(f.requests[2]),/local.invalid\/page.png/);
+    const stored=JSON.stringify(f.db.raw.prepare('SELECT content FROM agent_message WHERE conversation_id=7').all());
+    assert.doesNotMatch(stored,/正文尾页|page.png/);
+    assert.match(stored,/正文 1 段，提供原图 1 张/);
+  });
+}

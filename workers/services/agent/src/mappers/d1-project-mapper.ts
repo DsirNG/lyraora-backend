@@ -4,6 +4,7 @@ import type {
   HistoryFilter,
   Project,
   ProjectRepository,
+  ProjectFile,
   ProjectScope,
   Revision,
 } from "../interfaces/project-repository.js";
@@ -11,7 +12,8 @@ import type {
 const bound = `SELECT p.id FROM agent_project p JOIN agent_project_binding b ON b.project_id=p.id
   JOIN agent_conversation c ON c.id=b.conversation_id AND c.user_id=p.user_id WHERE p.user_id=? AND c.id=?`;
 const active = `SELECT id FROM agent_conversation WHERE user_id=? AND id=? AND run_version=? AND cancel_requested=0`;
-const fields = `path,version,state,created_at AS createdAt,source_conversation AS conversationId,source_turn AS turn`;
+const fields = `id AS revisionId,EXISTS(SELECT 1 FROM agent_project_binding src WHERE src.conversation_id=source_conversation
+  AND src.project_id=r.project_id) AS sourceBound,path,version,state,created_at AS createdAt,source_conversation AS conversationId,source_turn AS turn`;
 const scopeArgs = (s: ProjectScope) => [s.userId, s.conversationId, s.runVersion];
 
 export class D1ProjectMapper implements ProjectRepository {
@@ -64,7 +66,55 @@ export class D1ProjectMapper implements ProjectRepository {
       .first<Project>();
   }
 
-  async media(s: ProjectScope, query: string, position: number, offset: number) {
+  async galleries(s: ProjectScope) {
+    return (await this.db.prepare(`WITH snapshots AS (
+      SELECT c.id conversationId,m.id messageId,substr(json_extract(m.content,'$.title'),1,100) title,
+        json_array_length(m.content,'$.items') itemCount,
+        row_number() OVER(PARTITION BY c.id,json_extract(m.content,'$.id') ORDER BY m.id DESC) revisionRank
+      FROM agent_project_binding b JOIN agent_conversation c ON c.id=b.conversation_id
+      JOIN agent_message m ON m.conversation_id=c.id
+      WHERE b.project_id=(${bound}) AND c.user_id=? AND c.id<>? AND m.role='assistant' AND m.kind='artifact'
+        AND CASE WHEN json_valid(m.content) THEN json_extract(m.content,'$.kind')='gallery' ELSE 0 END
+    ) SELECT conversationId,messageId,title,itemCount FROM snapshots WHERE revisionRank=1 ORDER BY messageId DESC LIMIT 4`)
+      .bind(s.userId,s.conversationId,s.userId,s.conversationId).all<Record<string, unknown>>()).results;
+  }
+
+  // Sample distinct roles and points in time instead of letting the newest replies crowd out the source.
+  async evidence(s: ProjectScope, work: string) {
+    return (await this.db.prepare(`WITH eligible AS (
+      SELECT c.id conversationId,c.title,m.id messageId,m.role,length(m.content) length,
+        CASE WHEN ?<>'' AND instr(lower(m.content),lower(?))>0 THEN 1 ELSE 0 END relevant,
+        CASE WHEN m.role='user' AND (m.content LIKE '%改为%' OR m.content LIKE '%确认%' OR m.content LIKE '%不要%'
+          OR m.content LIKE '%定稿%' OR m.content LIKE '%已发布%' OR m.content LIKE '%instead%') THEN 1 ELSE 0 END correction
+      FROM agent_project_binding b JOIN agent_conversation c ON c.id=b.conversation_id
+      JOIN agent_message m ON m.conversation_id=c.id
+      WHERE b.project_id=(${bound}) AND c.user_id=? AND c.id<>? AND m.kind IN ('message','answer')
+        AND m.role IN ('user','assistant') AND length(m.content)>0
+    ), picks AS (
+      SELECT * FROM (SELECT *,1 priority FROM eligible ORDER BY relevant DESC,length DESC,messageId LIMIT 2)
+      UNION ALL SELECT * FROM (SELECT *,2 FROM eligible WHERE role='user' ORDER BY correction DESC,messageId DESC LIMIT 2)
+      UNION ALL SELECT * FROM (SELECT *,3 FROM eligible ORDER BY relevant DESC,messageId LIMIT 1)
+    ) SELECT conversationId,title,messageId,picks.role,length,0 start,substr(m.content,1,320) excerpt
+      FROM picks JOIN agent_message m ON m.id=messageId GROUP BY messageId ORDER BY min(priority),messageId`)
+      .bind(work,work,s.userId,s.conversationId,s.userId,s.conversationId).all<HistoryExcerpt>()).results;
+  }
+
+  async files(s: ProjectScope, query: string, offset: number, messageId = 0, attachmentId = 0) {
+    return (await this.db.prepare(`SELECT c.id conversationId,m.id messageId,m.role,a.id attachmentId,a.name
+      FROM agent_project_binding b JOIN agent_conversation c ON c.id=b.conversation_id
+      JOIN agent_message m ON m.conversation_id=c.id
+      JOIN json_each(CASE WHEN m.role='user' AND m.kind='message' AND json_valid(m.attachments_json) THEN m.attachments_json
+        WHEN m.role='assistant' AND m.kind='artifact' AND json_valid(m.content) THEN CASE WHEN json_type(m.content,'$.files')='array' THEN json_extract(m.content,'$.files') END ELSE '[]' END) j
+      JOIN agent_attachment a ON a.user_id=c.user_id AND a.id=CASE WHEN j.type='object' THEN
+        json_extract(j.value,CASE WHEN m.role='user' THEN '$.id' ELSE '$.attachmentId' END) END
+      WHERE b.project_id=(${bound}) AND c.user_id=? AND c.id<>? AND (?=0 OR m.id=?) AND (?=0 OR a.id=?)
+        AND a.content_type NOT LIKE 'image/%' AND instr(lower(a.name),lower(?))>0
+      ORDER BY m.id DESC,a.id LIMIT 12 OFFSET ?`)
+      .bind(s.userId,s.conversationId,s.userId,s.conversationId,messageId,messageId,attachmentId,attachmentId,query,offset)
+      .all<ProjectFile>()).results;
+  }
+
+  async media(s: ProjectScope, query: string, position: number, offset: number, messageId = 0, attachmentId = 0) {
     // Newer gallery snapshots replace older pages, including deleted or missing pages.
     const rows = await this.db.prepare(`WITH sources AS (
       SELECT c.id AS conversationId,c.title AS sourceTitle,m.id AS messageId,m.kind,m.content,m.attachments_json
@@ -88,8 +138,9 @@ export class D1ProjectMapper implements ProjectRepository {
       WHERE sources.kind='message' AND a.content_type LIKE 'image/%'
     ) SELECT * FROM media WHERE (assetId IS NOT NULL OR attachmentId IS NOT NULL)
       AND instr(lower(coalesce(title,'')||' '||sourceTitle),lower(?))>0 AND (?=0 OR position=?)
+      AND (?=0 OR messageId=?) AND (?=0 OR attachmentId=?)
       ORDER BY messageId DESC,position,attachmentId LIMIT 12 OFFSET ?`)
-      .bind(s.userId,s.conversationId,s.userId,s.conversationId,s.userId,query,position,position,offset)
+      .bind(s.userId,s.conversationId,s.userId,s.conversationId,s.userId,query,position,position,messageId,messageId,attachmentId,attachmentId,offset)
       .all<Record<string, unknown>>();
     return rows.results;
   }
@@ -97,7 +148,7 @@ export class D1ProjectMapper implements ProjectRepository {
   async history(s: ProjectScope, f: HistoryFilter) {
     // Resolve both ends on every read. Removing a binding immediately revokes future lookups.
     // Limit each sibling's indexed tail before sorting across conversations. Full-text scans
-    // are only performed on explicit searches, never as part of the turn bootstrap.
+    // are kept out of this always-on recent-history path.
     if (!f.query && !f.messageId && !f.beforeId && !f.conversationId) {
       return (
         await this.db
@@ -172,7 +223,7 @@ export class D1ProjectMapper implements ProjectRepository {
       await this.db
         .prepare(
           `SELECT ${fields},substr(content,1,150) AS content FROM agent_project_revision r
-      WHERE project_id=(${bound}) AND ${filter} ORDER BY ${historyPath ? "version DESC" : "(state='locked') DESC,id DESC"}
+      WHERE project_id=(${bound}) AND ${filter} ORDER BY ${historyPath ? "version DESC" : "(state='locked') DESC,(state='confirmed') DESC,id DESC"}
       LIMIT 12 OFFSET ?`,
         )
         .bind(s.userId, s.conversationId, ...(historyPath ? [historyPath] : [query, query]), offset)
@@ -183,7 +234,7 @@ export class D1ProjectMapper implements ProjectRepository {
   read(s: ProjectScope, path: string, version?: number) {
     return this.db
       .prepare(
-        `SELECT ${fields},content FROM agent_project_revision WHERE project_id=(${bound})
+        `SELECT ${fields},content FROM agent_project_revision r WHERE project_id=(${bound})
       AND path=? AND (? IS NULL OR version=?) ORDER BY version DESC LIMIT 1`,
       )
       .bind(s.userId, s.conversationId, path, version ?? null, version ?? null)

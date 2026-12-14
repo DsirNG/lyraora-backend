@@ -1,6 +1,9 @@
 export type ProjectScope = { userId: number; conversationId: number; runVersion: number };
 export type Project = { id: number; name: string };
 export type Revision = {
+  sourceBound?: number;
+  conversationId?: number;
+  turn?: number;
   path: string;
   version: number;
   state: "proposal" | "confirmed" | "locked";
@@ -22,8 +25,12 @@ export type HistoryExcerpt = {
   start: number;
   length: number;
 };
+export type ProjectFile = { conversationId: number; messageId: number; attachmentId: number; name: string; role: string };
 export interface ProjectRepository {
-  media(scope: ProjectScope, query: string, position: number, offset: number): Promise<Record<string, unknown>[]>;
+  galleries(scope: ProjectScope): Promise<Record<string, unknown>[]>;
+  evidence(scope: ProjectScope, work: string): Promise<HistoryExcerpt[]>;
+  files(scope: ProjectScope, query: string, offset: number, messageId?: number, attachmentId?: number): Promise<ProjectFile[]>;
+  media(scope: ProjectScope, query: string, position: number, offset: number, messageId?: number, attachmentId?: number): Promise<Record<string, unknown>[]>;
   history(scope: ProjectScope, filter: HistoryFilter): Promise<HistoryExcerpt[]>;
   current(scope: ProjectScope): Promise<Project | null>;
   list(userId: number, query: string, offset: number): Promise<Project[]>;

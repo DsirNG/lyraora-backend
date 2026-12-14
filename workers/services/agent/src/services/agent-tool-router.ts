@@ -28,7 +28,7 @@ const base = new Set(["recall_history", "recall_memory", "read_skill"]);
 
 function groupOf(name: string): Group {
   if (name.startsWith("mcp__")) return "integrations";
-  if (name === "list_projects" || name === "open_project" || name === "search_project_history" || name === "search_project_media" || name.includes("_project_document")) return "project";
+  if (name === "list_projects" || name === "open_project" || name === "search_project_history" || name === "search_project_media" || name === "search_project_files" || name === "read_project_file" || name === "read_project_image" || name.includes("_project_document")) return "project";
   if (name === "plan_tasks" || name === "delegate_subtask") return "workflow";
   if (name.includes("presentation")) return "presentation";
   if (name === "preview_wechat_pictures" || name.endsWith("_gallery") || name === "list_conversation_media" || name.startsWith("image_") || name === "query_media_assets") return "image";
