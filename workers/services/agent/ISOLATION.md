@@ -90,6 +90,38 @@ node --test scripts/control-plane-drill.test.mjs scripts/agent-cutover.test.mjs
   A missing observation (including D1 error 7500) is **not zero**. Matching hashes alone
   never authorize a switch. Reconcile all changes manually after enabling the new writer.
 
+## Full D1 archive verification (not a promotion command)
+
+`scripts/agent-d1-export.mjs` accepts bytes of a trusted, complete Wrangler D1 export
+from the reviewed 0001–0031 baseline. Use a local Node runtime with `node:sqlite`
+`setAuthorizer` support. It never contacts Cloudflare or writes a production database.
+Do not feed user-supplied SQL to this tool. Plan enough memory for the full SQL input,
+a decoded copy and two SQLite replicas before exporting. Never commit or log dumps,
+raw errors, real data or configuration. Keep production backups encrypted, with the
+verified hash stored separately, and use an approved private workspace for processing.
+
+1. Confirm both writers frozen, all other gates passed, quota for the copies, and an
+   untouched source bookmark. Capture the **single** row from `agentInventorySql()` on
+   the source immediately before and after export. This counts all tables and captures
+   ordered, precision-safe sequence counters. Never poll it on a running production DB.
+2. Call `verifyAgentExport(sourceBytes)` and `requireInventory(proof, row)` for both
+   observations. Independently protect the original `archiveHash` (exact bytes) and
+   `digest` (ordered typed data and schema). Do not proceed on missing rows, SQL errors,
+   unknown effects, migration drift or partial exports. Counts alone cannot catch edits.
+3. Import only that reviewed export into a **new empty unbound** D1. Never apply the
+   full dump over a database already initialized by migrations. Re-export the target,
+   run `verifyAgentRestore(sourceBytes, targetBytes, expectedArchiveHash)` and compare
+   its result against the target via `requireInventory`. Repeat for a separate rollback
+   drill using synthetic data only. Do not test destructive rewinds on live users.
+4. Recheck the source, settings decryption, owned artifacts, external receipts, tasks,
+   queues and authorization. An export match is necessary but insufficient to promote.
+
+The verifier accepts D1's newline serialization via `replace`/`char`, quoted migration
+DDL and CRLF/LF differences in schema definitions only. It does not normalize message
+content or ignore sequence gaps. A `7500` error can have multiple causes; inspect the
+sanitized reason before diagnosing a quota issue. Compound SELECT limits are avoided
+by collecting all table counts in a single projection.
+
 ## Cross-account cloud transport check (explicit opt-in)
 
 Use only on the dedicated empty staging database, never with real identities or customer

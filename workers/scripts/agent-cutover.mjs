@@ -32,7 +32,15 @@ export function emptyReplica() {
   return db;
 }
 function schema(db) {
-  return db.prepare(`SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name`).all();
+  const objects=db.prepare(`SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name`).all();
+  // Wrangler creates the history table with quoted names and tab stops. Normalize DDL only,
+  // never stored data, comments, defaults or arbitrary SQL whitespace in application tables.
+  for (const item of objects) {
+    item.sql=item.sql.replaceAll('\r\n','\n');
+    if (item.name==='d1_migrations') item.sql=item.sql.replace('"d1_migrations"','d1_migrations')
+      .replace(/\s+/g,' ').replace('( ','(').replace(' )',')');
+  }
+  return objects;
 }
 function rows(db,table) {
   const keys=table==='sqlite_sequence' ? ['name'] : db.prepare(`PRAGMA table_info(${quote(table)})`).all()

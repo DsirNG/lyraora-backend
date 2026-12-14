@@ -133,3 +133,73 @@ test('two PPT versions, owned files, opaque receipts and completed image survive
   destination.exec('UPDATE agent_attachment SET user_id=13 WHERE id=1');
   assert.throws(()=>taskDigest(destination,inventory,target),/mismatch/);
 });
+
+// Generate a complete Wrangler-shaped export of the small synthetic fixture only.
+function fixtureExport(db) {
+  const lines=['PRAGMA defer_foreign_keys=TRUE;'];
+  const objects=db.prepare("SELECT name,type,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name").all();
+  const tables=objects.filter(o=>o.type==='table');
+  for (const table of tables) lines.push(table.sql.replace('CREATE TABLE d1_migrations(',
+    'CREATE TABLE IF NOT EXISTS "d1_migrations"(\n\t\t')+';');
+  for (const {name} of [...tables,{name:'sqlite_sequence'}]) {
+    if (name==='sqlite_sequence') lines.push('DELETE FROM sqlite_sequence;');
+    const fields=db.prepare(`PRAGMA table_info("${name}")`).all().map(c=>`"${c.name}"`);
+    const quoted=fields.map(f=>`quote(${f})`).join(',');
+    for (const row of db.prepare(`SELECT ${quoted} FROM "${name}"`).all()) {
+      lines.push(`INSERT INTO "${name}" (${fields.join(',')}) VALUES(${Object.values(row).join(',')});`);
+    }
+  }
+  for (const obj of objects.filter(o=>o.type!=='table')) lines.push(obj.sql+';');
+  return Buffer.from(lines.join('\n').replaceAll('\r\n','\n'));
+}
+
+test('D1 SQL archive replays with exact migration history, sequence gaps, audit and typed row parity',async t=>{
+  const { verifyAgentExport, verifyAgentRestore }=await import('./agent-d1-export.mjs');
+  const db=fixture(t);
+  db.prepare('UPDATE agent_conversation SET title=?').run("fixture; '你好'\nUTF-8 🧪");
+  const bytes=fixtureExport(db);
+  const proof=verifyAgentExport(bytes);
+  assert.equal(proof.digest,manifest(db).digest);
+  const escaped=Buffer.from(bytes.toString().replace("'fixture; ''你好''\nUTF-8 🧪'",
+    String.raw`replace('fixture; ''你好''\nUTF-8 🧪','\n',char(10))`));
+  assert.notDeepEqual(escaped,bytes);
+  assert.deepEqual(verifyAgentRestore(bytes,escaped,proof.archiveHash),proof);
+  assert.equal(proof.counts.admin_runtime_settings_audit,2);
+  const equivalent=Buffer.concat([bytes,Buffer.from('\n')]);
+  assert.deepEqual(verifyAgentRestore(bytes,equivalent,proof.archiveHash),proof);
+  assert.throws(()=>verifyAgentRestore(equivalent,bytes,proof.archiveHash),/archive changed/);
+  for (const sql of ["UPDATE agent_conversation SET title='other'", "UPDATE sqlite_sequence SET seq=8 WHERE name='agent_conversation'",
+    "UPDATE admin_runtime_settings_audit SET changed_keys='[1]'", "UPDATE d1_migrations SET applied_at='2025-01-01'"]) {
+    db.exec(`BEGIN; ${sql}`);
+    assert.throws(()=>verifyAgentRestore(bytes,fixtureExport(db),proof.archiveHash),/content mismatch/);
+    db.exec('ROLLBACK');
+  }
+});
+
+test('D1 verification fails closed on incomplete dumps, unexpected statements, invalid UTF-8 and unresolved business state',async t=>{
+  const { verifyAgentExport }=await import('./agent-d1-export.mjs');
+  const db=fixture(t),bytes=fixtureExport(db);
+  for (const suffix of ["ATTACH ':memory:' AS unexpected;",'PRAGMA foreign_keys=OFF;', 'COMMIT;',
+    "INSERT INTO agent_conversation(user_id,title) VALUES(12,random());", 'DELETE FROM agent_event;', 'UPDATE agent_conversation SET title=1;', 'CREATE TABLE extra(id);',
+    'CREATE TEMP TABLE tmp(x);','\0;',Buffer.from([0xff,59])]) {
+    assert.throws(()=>verifyAgentExport(Buffer.concat([bytes,Buffer.from(suffix)])),/rejected|drift/);
+  }
+  assert.throws(()=>verifyAgentExport(bytes.subarray(0,-1)),/rejected/);
+  db.exec("UPDATE agent_tool_invocation SET status='UNKNOWN'");
+  assert.throws(()=>verifyAgentExport(fixtureExport(db)),/unsettled_tools/);
+});
+
+test('independent frozen inventory catches missing rows, sequence drift and partial API results',async t=>{
+  const { verifyAgentExport, agentInventorySql, requireInventory }=await import('./agent-d1-export.mjs');
+  const db=fixture(t),proof=verifyAgentExport(fixtureExport(db));
+  const read=()=>db.prepare(agentInventorySql()).get();
+  const initial=read();
+  assert.equal(Object.keys(initial).length,29);
+  requireInventory(proof,initial);
+  for (const invalid of [undefined,{}, {error:7500}, {...initial,agent_event:undefined}, {...initial,extra:0}])
+    assert.throws(()=>requireInventory(proof,invalid),/inventory/);
+  db.exec("UPDATE sqlite_sequence SET seq=91 WHERE name='agent_conversation'");
+  assert.throws(()=>requireInventory(proof,read()),/inventory/);
+  db.exec("UPDATE sqlite_sequence SET seq=90 WHERE name='agent_conversation'; DELETE FROM agent_event");
+  assert.throws(()=>requireInventory(proof,read()),/inventory/);
+});
