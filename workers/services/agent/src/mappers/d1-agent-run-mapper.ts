@@ -451,12 +451,16 @@ export class D1AgentRunMapper implements AgentTurnRepository {
   }
 
   async pendingApprovalDispatches(): Promise<AgentApprovalMessage[]> {
+    // Drive the minute sweep from the partial outbox, not every historical approval.
     // Only re-enqueue decided work that never acquired an execution lease. A started
     // publication or remote invocation is never made retryable by the passage of time.
     const rows = await this.db.prepare(`SELECT a.user_id AS userId, a.conversation_id AS conversationId, a.id AS approvalId
-      FROM agent_approval a JOIN agent_tool_invocation i ON i.invocation_id = a.invocation_id
-      JOIN agent_conversation c ON c.id = a.conversation_id AND c.run_version = a.run_version
-      JOIN agent_turn t ON t.conversation_id = c.id AND t.run_version = c.run_version
+      FROM agent_turn t INDEXED BY idx_agent_turn_pending
+      CROSS JOIN agent_conversation c ON c.id = t.conversation_id AND c.run_version = t.run_version
+      CROSS JOIN agent_tool_invocation i INDEXED BY idx_agent_tool_invocation_conversation_run
+        ON i.conversation_id = t.conversation_id AND i.run_version = t.run_version
+      CROSS JOIN agent_approval a ON a.invocation_id = i.invocation_id
+        AND a.conversation_id = t.conversation_id AND a.run_version = t.run_version AND a.user_id = c.user_id
       WHERE a.status = 'APPROVED' AND a.decided_at < ? AND i.status = 'RUNNING' AND i.execution_lease_at IS NULL
         AND c.status = 'running' AND c.cancel_requested = 0 AND t.dispatch_json IS NOT NULL
         AND a.tool_name <> 'get_user_location' AND json_valid(a.summary_json)
@@ -473,8 +477,10 @@ export class D1AgentRunMapper implements AgentTurnRepository {
       WHERE t.dispatch_json IS NOT NULL AND c.status = 'running' AND c.cancel_requested = 0
         AND t.created_at < ? AND (t.dispatched_at IS NULL OR t.dispatched_at < ?)
         AND (c.run_lease_at IS NULL OR c.run_lease_at < ?)
-        AND NOT EXISTS (SELECT 1 FROM agent_approval a JOIN agent_tool_invocation i ON i.invocation_id = a.invocation_id
-          WHERE a.conversation_id = t.conversation_id AND a.run_version = t.run_version AND i.status IN ('WAITING_APPROVAL','RUNNING'))
+        AND NOT EXISTS (SELECT 1 FROM agent_tool_invocation i INDEXED BY idx_agent_tool_invocation_conversation_run
+          CROSS JOIN agent_approval a ON a.invocation_id = i.invocation_id
+          WHERE i.conversation_id = t.conversation_id AND i.run_version = t.run_version
+            AND a.conversation_id = t.conversation_id AND a.run_version = t.run_version AND i.status IN ('WAITING_APPROVAL','RUNNING'))
       ORDER BY COALESCE(t.dispatched_at, t.created_at) LIMIT 20`)
       .bind(new Date(Date.now() - 30_000).toISOString(), leaseCutoff(), leaseCutoff())
       .all<{conversation_id: number; user_id: number; run_version: number; dispatch_json: string}>();

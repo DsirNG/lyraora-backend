@@ -64,3 +64,17 @@ test('candidate memoization coalesces requests per graph, evicts failures and do
   await new CoreModelGatewayMapper(env).candidates();assert.equal(calls,3);
   const now=Date.now();t.mock.method(Date,'now',()=>now+31000);await mapper.candidates();assert.equal(calls,4);
 });
+
+test('recovery starts with the sparse pending outbox and seeks only invocations for that turn',async t=>{
+  const db=setup(t), repo=new D1AgentRunMapper(db.binding);
+  const prepare=t.mock.method(db.binding,'prepare');
+  await repo.pendingApprovalDispatches();
+  await repo.pendingDispatches();
+  assert.equal(prepare.mock.callCount(),2);
+  for(const {arguments:[sql]} of prepare.mock.calls) {
+    const plan=db.sqlite.prepare('EXPLAIN QUERY PLAN '+sql).all(...Array(sql.split('?').length-1).fill('now')).map(r=>r.detail);
+    assert.match(plan[0],/idx_agent_turn_pending/);
+    assert.match(plan.join(' '),/idx_agent_tool_invocation_conversation_run .*conversation_id=\? AND run_version=\?/);
+    assert.doesNotMatch(plan.join(' '),/idx_agent_approval_pending|idx_agent_tool_invocation_status_updated|SCAN [ia] /);
+  }
+});

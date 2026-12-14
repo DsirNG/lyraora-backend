@@ -19,33 +19,38 @@ export class AgentAnswerStream {
     this.preview(this.offset, text);
     this.offset += text.length;
     this.pending += text;
-    if (!this.writing) {
-      if (this.offset === text.length || this.pending.length >= 512) this.startWrite();
-      else if (!this.timer) this.timer = setTimeout(() => { this.timer = undefined; this.startWrite(); }, this.flushIntervalMs);
-    }
+    // Count from the first pending token, even during a slow write. A busy
+    // stream must not turn every database round trip into another write.
+    if (this.offset === text.length || this.pending.length >= 512) this.startWrite();
+    else if (!this.timer) this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.startWrite();
+    }, this.flushIntervalMs);
   }
 
   private startWrite(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     if (this.writing || !this.pending || this.failure) return;
-    this.writing = (async () => {
-      // Only one write is in flight; subsequent tokens coalesce instead of queuing writes.
-      while (this.pending) {
-        const text = this.pending;
-        this.pending = "";
-        await this.checkpoint(text);
-      }
-    })().catch((error: unknown) => {
+    const text = this.pending;
+    this.pending = "";
+    this.writing = (async () => { await this.checkpoint(text); })().catch((error: unknown) => {
       this.failure = error;
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = undefined;
       this.onFailure();
-    }).finally(() => { this.writing = null; });
+    }).finally(() => {
+      this.writing = null;
+      if (this.pending && !this.timer && !this.failure) this.startWrite();
+    });
   }
 
   /** Must settle before any tool or terminal event advances the durable cursor. */
   async flush(): Promise<void> {
-    this.startWrite();
-    while (this.writing) await this.writing;
+    while (!this.failure && (this.pending || this.writing)) {
+      this.startWrite();
+      await this.writing;
+    }
     if (this.failure) throw this.failure;
   }
 }

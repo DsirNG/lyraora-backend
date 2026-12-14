@@ -43,3 +43,24 @@ test("short pending text is checkpointed on the flush timer", async t => {
   t.mock.timers.tick(120); await stream.flush();
   assert.deepEqual(writes, ["A", "B"]);
 });
+
+test('a continuous token stream coalesces across checkpoint completions until the interval or drain', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const writes = [], previews = [];
+  const stream = new AgentAnswerStream((_, text) => previews.push(text), async text => {
+    writes.push(text);
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }, () => assert.fail('unexpected failure'), 500);
+  for (let i=0;i<40;i++) {
+    stream.push('x');
+    t.mock.timers.tick(25);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(previews.length,40);
+  assert.deepEqual(writes,['x','x'.repeat(20)]);
+  const drained = stream.flush();
+  t.mock.timers.tick(25);
+  await drained;
+  assert.equal(writes.join(''),'x'.repeat(40));
+  assert.equal(writes.length,3);
+});
