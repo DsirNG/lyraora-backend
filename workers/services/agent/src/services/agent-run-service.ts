@@ -5,6 +5,7 @@ import { verifyPythonDelivery, DeliveryLedger, ownedComparison } from "./agent-d
 import { galleryTools, type GalleryStore } from "./agent-gallery.js";
 import { cacheMetrics, projectPrompt, PromptTrace, promptRejection } from "./agent-prompt-cache.js";
 import { AgentModelMeter } from "./agent-model-meter.js";
+import { redispatchPending } from "./agent-run-outbox.js";
 import type { AgentRunDispatcher } from "../agent-run-dispatcher.js";
 import { recoverQueuedTurn } from "./agent-turn-recovery.js";
 import { PARALLEL_SAFE_READ_TOOLS, checkToolBatch, journalIdentity, planAction, readToolBatch, type AgentModelToolCall, type PlannedAction, type ToolBatchCheckpoint } from "./agent-tool-batch.js";
@@ -914,18 +915,7 @@ export class AgentRunService {
   }
 
   async redispatchPending(dispatcher: AgentRunDispatcher): Promise<void> {
-    if (dispatcher.mode !== "queue") return;
-    const pending = [
-      ...await this.repository.pendingDispatches?.() ?? [],
-      ...await this.repository.pendingApprovalDispatches?.() ?? [],
-    ];
-    for (const work of pending) {
-      try {
-        if (await dispatcher.enqueue(work) && work.kind !== "approval") await this.markDispatched(work.conversationId, work.runVersion);
-      } catch {
-        console.warn("agent.run.dispatch-pending", { conversationId: work.conversationId, kind: work.kind ?? "turn" });
-      }
-    }
+    await redispatchPending(this.repository, dispatcher);
   }
 
   async claimRunLease(userId: number, conversationId: number, runVersion: number, owner?: string): Promise<boolean> {

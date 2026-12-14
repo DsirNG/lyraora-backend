@@ -1,3 +1,6 @@
+import { resolveBootstrapEnvironment } from "@dinqor/worker-runtime/settings";
+import { AgentModelMeter } from "./services/agent-model-meter.js";
+import { redispatchPending } from "./services/agent-run-outbox.js";
 import { executionPolicy } from "./services/agent-execution-policy.js";
 import { WechatPictureMapper } from "./mappers/wechat-picture-mapper.js";
 import { GalleryStore } from "./services/agent-gallery.js";
@@ -143,4 +146,17 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     galleryStore, contentMedia, webSettings, presentations, documentConverter, codeSandboxMapper, attachmentService,
     mcpService, approvalService, runService, pluginService, pluginOAuth, skillService, memoryService,
   };
+}
+
+/** The sweep moves existing outbox entries only. Never execute a turn with bootstrap-only settings. */
+export async function sweepAgentOutboxes(env: AgentEnvironment): Promise<void> {
+  const { CORE_SERVICE, CORE_SERVICE_URL, CORE_SERVICE_TOKEN, CLUSTER_INTERNAL_SECRET } = env;
+  const core = await resolveBootstrapEnvironment({
+    CORE_SERVICE, CORE_SERVICE_URL, CORE_SERVICE_TOKEN, CLUSTER_INTERNAL_SECRET,
+  }, "agent");
+  const repository = new D1AgentRunMapper(env.DB);
+  await Promise.all([
+    redispatchPending(repository, createAgentRunDispatcher(env)),
+    new AgentModelMeter(repository, new CoreAgentBillingMapper(core)).flush(),
+  ]);
 }

@@ -36,7 +36,7 @@ import { handleAdminDocumentServiceRequest } from "./controllers/admin-document-
 import { handleAdminCodeSandboxRequest } from "./controllers/admin-code-sandbox-controller.js";
 import { handleAdminStorageRequest } from "./controllers/admin-storage-controller.js";
 import { probeExternalServices } from "./services/external-service-diagnostics.js";
-import { createAgentRunGraph } from "./agent-run-graph.js";
+import { createAgentRunGraph, sweepAgentOutboxes } from "./agent-run-graph.js";
 import { consumeAgentRuns, type AgentRunQueueBatchLike } from "./agent-run-queue.js";
 import { createAgentRunDispatcher } from "./agent-run-dispatcher.js";
 
@@ -153,12 +153,7 @@ export default {
   },
   async scheduled(_event: unknown, env: AgentEnvironment): Promise<void> {
     if (!backgroundAllowed(env.AGENT_CUTOVER_MODE)) return;
-    const resolved = await resolveRuntimeSettings(env, "agent");
-    const graph = createAgentRunGraph(resolved);
-    await Promise.all([
-      graph.runService.redispatchPending(createAgentRunDispatcher(resolved)),
-      graph.runService.flushModelCharges(),
-    ]);
+    await sweepAgentOutboxes(env);
   },
   async queue(batch: AgentRunQueueBatchLike, env: AgentEnvironment, context: WorkerExecutionContextLike): Promise<void> {
     if (!backgroundAllowed(env.AGENT_CUTOVER_MODE)) {

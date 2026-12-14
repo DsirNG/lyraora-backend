@@ -243,3 +243,26 @@ out). Never put these credentials in source, command arguments, logs or chat.
   and source stability. Only aggregate results leave the operator process. No automatic
   production deployment, authenticated cross-account task transport or approval of live
   evidence is supplied. Never implement the evidence port as hard-coded success flags.
+
+## Recovery reads and publication evidence
+
+The scheduled handler only requeues persisted turns/approvals and retries due billing
+receipts. It uses the queue binding and authenticated Core transport, not editable model
+settings. No additional idle probe or history scan is needed. The consumer still resolves
+managed settings before execution and retries on configuration failure. Frozen/invalid
+modes do not sweep either outbox. Verify the due-charge index and both pending-turn plans
+on the baseline schema; count actual D1 reads rather than estimating them from SQL calls.
+
+`scripts/agent-publication-evidence.mjs` is for a read-only maintenance process, never a
+Worker route or a cross-service database binding. Supply separate Agent and Content read
+ports with their own verified account, release and database. Limit the check to 1–100
+approved, non-forced cloud publications with unknown results, no active owner and a later
+turn in a terminal conversation. Only join by owner, article and platform in memory and
+pass bound parameters. Discard intermediate keys; retain only aggregate output after an
+unchanged Agent reread. Treat missing data, budget errors or drift as incomplete evidence.
+
+Content stores the current record per article/platform, not an immutable invocation
+receipt. A draft is not a publication, and a failed, missing or superseded record does not
+rule out a remote side effect. Even a matching timestamp does not prove attribution.
+Reconcile with the owner and provider before cutover. Never replay, mark a call successful,
+clear a lease or release the migration gate from this report.
