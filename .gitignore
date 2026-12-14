@@ -54,4 +54,4 @@ workers/services/*/.release-current-*
 workers/services/*/.wrangler.security.deploy.jsonc
 workers/dinqorai-platform-connector_*.zip
 workers/.deploy.env
-
+workers/services/agent/.wrangler-stage-*/

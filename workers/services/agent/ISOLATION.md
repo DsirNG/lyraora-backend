@@ -1,0 +1,62 @@
+# Agent: isolated deployment and promotion checks
+
+The production writer stays on the original account until a separately reviewed cutover.
+`deploy:all` is not a promotion command. Do not point the public gateway at staging.
+
+## Dark environment
+
+Use an authorized Wrangler profile that can see both accounts. Provision only the empty
+APAC database `dinqor-agent-staging`, queue `dinqor-agent-staging-runs` and quarantine
+queue `dinqor-agent-staging-runs-dlq` on the Agent account. Check name ownership before
+creating or updating the Worker. Never reuse a queue with a live consumer.
+
+In `workers/`, select the Agent account via `CLOUDFLARE_ACCOUNT_ID` and set
+`CF_AGENT_ACCOUNT_ID` to the same value, `CF_CORE_ACCOUNT_ID` to the business account.
+Keep IDs and credentials outside source control. Run:
+
+```sh
+pnpm check
+node scripts/agent-staging.mjs plan
+node scripts/agent-staging.mjs migrate
+node scripts/agent-staging.mjs deploy
+```
+
+Only migrations 0001–0031 are included to match the verified baseline. The script does not
+synchronize secrets. It intentionally omits service bindings, crons, consumers, public URLs
+and routes. It creates isolated SQLite Durable Object namespaces. The DLQ is reserved,
+not connected until a consumer can safely run. Confirm the live version, binding names,
+no public routes, no secrets and zero consumers after deploying. A dark deployment does
+not prove that real authentication, settlement, queues or model calls work.
+
+## Recovery drill (synthetic staging data only)
+
+1. Confirm the staging name, account and database ID, empty conversations, events, turns
+   and charges, 31 migrations, no live traffic and no other writers. Obtain a D1 Time
+   Travel bookmark. Do not run this drill on a production database.
+2. Seed one synthetic conversation, two events, one turn and one already-acknowledged
+   dummy charge. Repeat inserts with the same client turn ID and charge key. Assert counts
+   1/2/1/1 and that a different user receives no events; never send a bill to Core.
+3. Restore staging to the bookmark; require zero business rows and unchanged migrations.
+
+## Before promotion
+
+- Recheck available quota and query plans on both accounts. Use a separate production
+  destination, matching schema, distinct queues and authenticated HTTPS contracts. Provision
+  service credentials and historical decryption keys through the approved secret management
+  channel; do not copy secret values through Git, logs or chat. Verify revocation, gateway
+  identity, model configuration, content integration, OSS and plugin callbacks with an
+  authorized test identity. No chargeable model call without explicit approval.
+- A D1 export excludes Durable Object history and alarms. Keep the original image and
+  presentation namespaces available for historic jobs and version receipts. Test ownership
+  and routing of old AND new tasks. Do not enable a second scheduler or queue consumer.
+- Obtain a write freeze window. Drain in-flight tools, deliveries, approvals, outbox and
+  settlements. Save the source bookmark, encrypted export, queue state and Worker versions.
+  Restore to a clean destination. Verify migration history, table counts, key ranges,
+  sequence values, foreign keys, encrypted payload readability and content digests.
+- With writes paused, test read parity and rollback. Update the gateway only after all
+  checks pass. Keep the public URL stable; never tee mutating requests to both writers.
+  Start a single writer, consumer and scheduler. Validate replay cursors, idempotency,
+  duplicate delivery, reconnect and billing reconciliation before retiring the old stack.
+- Before the first new write, revert routing to the original account if any gate fails.
+  After a new write, freeze both sides and reconcile new IDs, side effects, payments and
+  DO history before routing back. Never rewind live data just to undo a code rollout.
