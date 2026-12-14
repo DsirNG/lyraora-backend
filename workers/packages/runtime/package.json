@@ -20,6 +20,10 @@
       "types": "./src/object-storage.ts",
       "default": "./src/object-storage.ts"
     },
+    "./control-transfer": {
+      "types": "./src/control-transfer.ts",
+      "default": "./src/control-transfer.ts"
+    },
     "./settings": {
       "types": "./src/settings.ts",
       "default": "./src/settings.ts"

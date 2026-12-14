@@ -739,3 +739,7 @@ ownership. A name or appearance description alone is not a saved photograph.
 Missing/deleted references produce a normal explanatory reply; lookup failures
 produce a retry message, never a generated replacement. Explicit requests to
 create a new image continue to use `image_generate`.
+
+## Optional management plane
+
+See [rollout and rollback](../docs/migration/control-plane-rollout.md). The compatibility deployment remains the default. The management gateway uses the existing gateway implementation with a restricted entry point in account A. The optional config-center and its own D1 live with the admin Pages project in account C. Neither new Worker is part of the legacy seven-service deployment. Do not switch Core to an unseeded configuration center.

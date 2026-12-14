@@ -7,7 +7,6 @@ import {
   fetchWithServiceBinding,
   type AccessTokenClaims,
   type WorkerExecutionContextLike,
-  type WorkerServiceBinding,
 } from "@dinqor/worker-runtime";
 import { ACCESS_POLICY } from "./access-policy.generated.js";
 import { ROUTES } from "./routes.generated.js";
@@ -15,6 +14,8 @@ import { localizeApiResponse } from "./api-language.js";
 import {
   checkSoftRateLimit,
   resolveGatewayDynamicConfig,
+  syncGatewayPolicy,
+  type GatewayClusterEnv,
   fanoutSharedSettings,
   handleClusterBootstrapRequest,
   handleGatewayTopologyRequest,
@@ -36,33 +37,7 @@ type ServiceName =
   | "bloghtml-preview"
   | "payment";
 
-interface GatewayEnvironment {
-  JWT_SECRET?: string;
-  CLUSTER_INTERNAL_SECRET?: string;
-  CORS_ALLOWED_ORIGINS?: string;
-  GATEWAY_RATE_LIMIT_ENABLED?: string;
-  GATEWAY_RATE_LIMITER?: {
-    limit(input: { key: string }): Promise<{ success: boolean }>;
-  };
-  CORE_SERVICE_URL?: string;
-  CORE_SERVICE_TOKEN?: string;
-  CORE_SERVICE?: WorkerServiceBinding;
-  AGENT_SERVICE_URL?: string;
-  AGENT_SERVICE_TOKEN?: string;
-  AGENT_SERVICE?: WorkerServiceBinding;
-  PLATFORM_INTEGRATION_SERVICE_URL?: string;
-  PLATFORM_INTEGRATION_SERVICE_TOKEN?: string;
-  PLATFORM_INTEGRATION_SERVICE?: WorkerServiceBinding;
-  CONTENT_AUTOMATION_SERVICE_URL?: string;
-  CONTENT_AUTOMATION_SERVICE_TOKEN?: string;
-  CONTENT_AUTOMATION_SERVICE?: WorkerServiceBinding;
-  BLOGHTML_PREVIEW_SERVICE_URL?: string;
-  BLOGHTML_PREVIEW_SERVICE_TOKEN?: string;
-  BLOGHTML_PREVIEW_SERVICE?: WorkerServiceBinding;
-  PAYMENT_SERVICE_URL?: string;
-  PAYMENT_SERVICE_TOKEN?: string;
-  PAYMENT_SERVICE?: WorkerServiceBinding;
-}
+type GatewayEnvironment = GatewayClusterEnv & { ADMIN_GATEWAY_ORIGIN?: string };
 
 interface Route {
   method: string;
@@ -647,6 +622,9 @@ async function extractErrorMessage(response: Response): Promise<string | undefin
 }
 
 export default {
+  async scheduled(_event: unknown, env: GatewayEnvironment) {
+    if (env.GATEWAY_CONFIG_MODE === "mirror" || env.GATEWAY_CONFIG_MODE === "local") await syncGatewayPolicy(env);
+  },
   async fetch(
     request: Request,
     env: GatewayEnvironment,
@@ -657,7 +635,16 @@ export default {
     const url = new URL(request.url);
     const traceId = correlationId(request.headers.get("x-trace-id"));
     const requestId = correlationId(request.headers.get("x-request-id"));
-    const dynamicConfig = await resolveGatewayDynamicConfig(env);
+    let dynamicConfig: GatewayDynamicConfig;
+    try {
+      // The independent admin entry must remain usable to repair an invalid published policy.
+      dynamicConfig = env.ADMIN_GATEWAY_ORIGIN
+        ? { revision: 0, governance: {}, corsAllowedOrigins: env.ADMIN_GATEWAY_ORIGIN, rateLimitEnabled: true }
+        : await resolveGatewayDynamicConfig(env);
+    } catch {
+      console.error("gateway.policy.unavailable");
+      return apiError(503, "Runtime settings are unavailable");
+    }
     const cors = corsContext(request, env, dynamicConfig);
     const finish = async (response: Response) => {
       const result = finishResponse(await localizeApiResponse(response, request), traceId, cors, request);
@@ -884,7 +871,9 @@ export default {
               { status: response.status, headers: response.headers },
             );
           } else if (url.pathname === "/api/admin/runtime-settings/gateway" || url.pathname.startsWith("/api/admin/settings/gateway/")) {
-            updateCachedGatewayConfigFromView(env, payload.data);
+            if (env.GATEWAY_CONFIG_MODE === "local") {
+              await syncGatewayPolicy(env).catch(() => console.warn("gateway.policy.sync-deferred"));
+            } else updateCachedGatewayConfigFromView(env, payload.data);
           }
         }
       }

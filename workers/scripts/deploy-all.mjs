@@ -358,10 +358,19 @@ async function writeEphemeralDeployConfig(step, baseConfig, remoteD1Id, tempFile
   // Secret validation is handled explicitly by `deploy-all.mjs` before deploy.
   delete deployConfig.secrets;
 
+  if (step.controlVars) deployConfig.vars = { ...deployConfig.vars, ...step.controlVars };
+  if (step.name === "gateway" && step.adminSiteOrigin) {
+    deployConfig.vars = { ...deployConfig.vars, ADMIN_SITE_ORIGIN: step.adminSiteOrigin };
+  }
+  if (step.policyMode && !remoteD1Id) throw new Error("Gateway snapshot binding is unavailable");
+  if (step.policyMode) {
+    deployConfig.vars = { ...deployConfig.vars, GATEWAY_CONFIG_MODE: step.policyMode };
+    deployConfig.triggers = { ...deployConfig.triggers, crons: ["*/5 * * * *"] };
+  }
   if (step.hasD1 && step.remoteDatabaseName && remoteD1Id) {
     deployConfig.d1_databases = [
       {
-        binding: "DB",
+        binding: step.policyMode ? "GATEWAY_CONFIG_DB" : "DB",
         database_name: step.remoteDatabaseName,
         database_id: remoteD1Id,
         migrations_dir: "migrations",
@@ -425,6 +434,37 @@ async function main() {
   }
   const envMap = { ...fileEnv, ...process.env };
 
+  const core = DEPLOY_PLAN.find(step => step.name === "core");
+  if (core && envMap.CONFIG_CENTER_MODE) {
+    const mode = envMap.CONFIG_CENTER_MODE;
+    if (!["seed", "readonly", "remote"].includes(mode)) throw new Error("Invalid CONFIG_CENTER_MODE");
+    const target = new URL(envMap.CONFIG_CENTER_URL);
+    if (target.protocol !== "https:" || target.origin !== envMap.CONFIG_CENTER_URL) throw new Error("Invalid CONFIG_CENTER_URL");
+    const until = Number(envMap.CONFIG_SEED_UNTIL);
+    if (mode === "seed" && !(until > Date.now() && until <= Date.now() + 3600000)) throw new Error("Invalid seed deadline");
+    core.controlVars = { CONFIG_CENTER_MODE:mode, CONFIG_CENTER_URL:target.origin,
+      CONFIG_SEED_UNTIL:mode === "seed" ? String(until) : "0" };
+    if (mode === "seed") {
+      if (!envMap.CORE_TRANSFER_SECRETS_FILE) throw new Error("Missing Core transfer secrets file");
+      const file = resolve(envMap.CORE_TRANSFER_SECRETS_FILE);
+      const secrets = JSON.parse(await readFile(file, "utf8"));
+      if (Object.keys(secrets).length !== 1 || typeof secrets.CONFIG_CENTER_TOKEN !== "string" || secrets.CONFIG_CENTER_TOKEN.length < 32) {
+        throw new Error("Expected only a dedicated configuration service token");
+      }
+      core.transferSecrets = file;
+    }
+  }
+  const gateway = DEPLOY_PLAN.find(step => step.name === "gateway");
+  if (gateway && envMap.ADMIN_SITE_ORIGIN) {
+    const origin = new URL(envMap.ADMIN_SITE_ORIGIN);
+    if (origin.protocol !== "https:" || origin.origin !== envMap.ADMIN_SITE_ORIGIN) throw new Error("Invalid ADMIN_SITE_ORIGIN");
+    gateway.adminSiteOrigin = origin.origin;
+  }
+  if (gateway && envMap.GATEWAY_CONFIG_MODE) {
+    const mode = envMap.GATEWAY_CONFIG_MODE;
+    if (!["mirror", "local", "legacy"].includes(mode)) throw new Error("Invalid GATEWAY_CONFIG_MODE");
+    Object.assign(gateway, { policyMode: mode, hasD1: true, remoteDatabaseName: "dinqor-gateway-config" });
+  }
   const validationErrors = validateClusterKeys(envMap);
   if (validationErrors.length > 0) {
     for (const err of validationErrors) console.error(`Bootstrap validation error: ${err}`);
@@ -587,6 +627,7 @@ async function main() {
         "deploy",
         "--config",
         cfgFile,
+        ...(step.transferSecrets ? ["--secrets-file", step.transferSecrets] : []),
         ...accountCtx.profileArgs,
       ], { cwd, extraEnv: accountCtx.extraEnv });
     }

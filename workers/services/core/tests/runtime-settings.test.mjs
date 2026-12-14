@@ -35,7 +35,14 @@ test("shared storage connections inherit, override as a pair, and reset without 
       const push = new Request("https://test/internal/admin/shared-runtime-settings", { method: "PUT", body: JSON.stringify({ revision: 1, values: {
         STORAGE_SERVICE_URL: "https://shared-storage.example", STORAGE_SERVICE_TOKEN: "shared-business-secret",
       } }) });
+      assert.equal((await handleRuntimeSettings(push.clone(), env, owner)).status, 200);
       assert.equal((await handleRuntimeSettings(push, env, owner)).status, 200);
+      const conflicting = new Request(push.url, { method: "PUT", body: JSON.stringify({ revision: 1, values: {} }) });
+      assert.equal((await handleRuntimeSettings(conflicting, env, owner)).status, 409);
+      const stale = new Request(push.url, { method: "PUT", body: JSON.stringify({ revision: 0, values: {} }) });
+      assert.equal((await handleRuntimeSettings(stale, env, owner)).status, 409);
+      const cold = await resolveRuntimeSettings({ ...env, DB: { ...db.binding } }, owner);
+      assert.equal(cold.STORAGE_SERVICE_URL, "https://shared-storage.example");
       let resolved = await resolveRuntimeSettings(env, owner);
       assert.equal(resolved.STORAGE_SERVICE_TOKEN, "shared-business-secret");
       assert.equal(resolved.STORAGE_SERVICE_ENABLED, "false");

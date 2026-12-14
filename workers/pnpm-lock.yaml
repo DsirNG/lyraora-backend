@@ -47,6 +47,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/runtime
 
+  services/config-center:
+    dependencies:
+      '@dinqor/worker-runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+
   services/content-automation:
     dependencies:
       '@dinqor/worker-runtime':

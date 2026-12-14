@@ -3,7 +3,7 @@
   "name": "dinqor-gateway",
   "workers_dev": true,
   "preview_urls": true,
-  "main": "src/index.ts",
+  "main": "src/worker.js",
   "compatibility_date": "2026-10-10",
   "secrets": {
     "required": [
@@ -34,6 +34,7 @@
     { "binding": "PAYMENT_SERVICE", "service": "dinqor-payment", "environment": "production" }
   ],
   "ratelimits": [
+    { "name": "ADMIN_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } },
     {
       "name": "GATEWAY_RATE_LIMITER",
       "namespace_id": "1001",

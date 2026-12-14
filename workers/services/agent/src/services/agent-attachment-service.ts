@@ -284,10 +284,21 @@ export class AgentAttachmentService {
     const rows = await this.repository.findOwnedMany(userId, ids);
     const byId = new Map(rows.map((row) => [row.id, row]));
     const references = new Map<number, AgentAttachmentReference>();
+    // History can omit unavailable links, but must never fall back to stored URLs.
+    const failures = { media: 0, storage: 0 };
     await Promise.all(ids.map(async (id) => {
       const row = byId.get(id);
-      if (row) references.set(id, await this.reference(row, userId));
+      if (!row) return;
+      try {
+        references.set(id, await this.reference(row, userId));
+      } catch {
+        if (row.objectKey.startsWith("content-media/")) failures.media++;
+        else failures.storage++;
+      }
     }));
+    if (failures.media || failures.storage) {
+      console.warn("agent.history.attachment-refresh-failed", failures);
+    }
     return idsByValue.map((valueIds) => valueIds.flatMap((id) => {
       const reference = references.get(id);
       return reference ? [reference] : [];

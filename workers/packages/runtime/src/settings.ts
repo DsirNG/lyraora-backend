@@ -345,7 +345,7 @@ interface SettingsRepository {
     keys: string[],
   ): Promise<boolean>;
   findShared(): Promise<SharedSettingsRow | null>;
-  saveShared(sharedRevision: number, cipher: string): Promise<void>;
+  saveShared(sharedRevision: number, cipher: string): Promise<boolean>;
 }
 
 const ISOLATE_CACHE_TTL_MS = 30_000;
@@ -412,16 +412,18 @@ class D1SettingsMapper implements SettingsRepository {
       throw error;
     }
   }
-  async saveShared(sharedRevision: number, cipher: string): Promise<void> {
+  async saveShared(sharedRevision: number, cipher: string): Promise<boolean> {
     const now = new Date().toISOString();
-    await this.db
+    const result = await this.db
       .prepare(
         `INSERT INTO admin_shared_runtime_settings(id,shared_revision,encrypted_values,synced_at)
          VALUES(1,?,?,?)
-         ON CONFLICT(id) DO UPDATE SET shared_revision=excluded.shared_revision, encrypted_values=excluded.encrypted_values, synced_at=excluded.synced_at`,
+         ON CONFLICT(id) DO UPDATE SET shared_revision=excluded.shared_revision, encrypted_values=excluded.encrypted_values, synced_at=excluded.synced_at
+         WHERE excluded.shared_revision > admin_shared_runtime_settings.shared_revision`,
       )
       .bind(sharedRevision, cipher, now)
       .run();
+    return result.meta.changes > 0;
   }
 }
 
@@ -468,7 +470,7 @@ class D1ClusterSettingsMapper implements SettingsRepository {
   async findShared(): Promise<SharedSettingsRow | null> {
     return null;
   }
-  async saveShared(): Promise<void> {}
+  async saveShared(): Promise<boolean> { return false; }
 }
 
 export class RuntimeSettingsError extends Error {
@@ -698,6 +700,24 @@ class RuntimeSettingsService {
     ]);
     return { overrides, shared };
   }
+  async seal(values: Record<string, string>) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cipher = await crypto.subtle.encrypt(
+      {
+        name: "AES-GCM",
+        iv,
+        additionalData: new TextEncoder().encode(`runtime:${this.owner}:v1`),
+      },
+      await this.key(),
+      new TextEncoder().encode(JSON.stringify(values)),
+    );
+    return `v1.${encode(iv)}.${encode(new Uint8Array(cipher))}`;
+  }
+  async snapshot() {
+    // Bind revision and values to the same D1 read, including during concurrent publication.
+    const row = await this.repository.find();
+    return { revision: row?.revision ?? 0, updatedAt: row?.updated_at ?? null, values: await this.read(row) };
+  }
   async overrides() {
     return this.read(await this.repository.find());
   }
@@ -822,20 +842,11 @@ class RuntimeSettingsService {
         400,
         "Runtime settings exceed the size limit",
       );
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const cipher = await crypto.subtle.encrypt(
-      {
-        name: "AES-GCM",
-        iv,
-        additionalData: new TextEncoder().encode(`runtime:${this.owner}:v1`),
-      },
-      await this.key(),
-      new TextEncoder().encode(JSON.stringify(values)),
-    );
+    const encrypted = await this.seal(values);
     if (
       !(await this.repository.save(
         Number(input.revision),
-        `v1.${encode(iv)}.${encode(new Uint8Array(cipher))}`,
+        encrypted,
         operator,
         keys as string[],
       ))
@@ -996,10 +1007,21 @@ class RuntimeSettingsService {
       await this.key(),
       new TextEncoder().encode(JSON.stringify(filtered)),
     );
-    await this.repository.saveShared(
+    const written = await this.repository.saveShared(
       sharedRevision,
       `v1.${encode(iv)}.${encode(new Uint8Array(cipher))}`,
     );
+    if (!written) {
+      const active = await this.repository.findShared();
+      if (active?.shared_revision !== sharedRevision) {
+        throw new RuntimeSettingsError(409, "A newer shared settings revision is already active");
+      }
+      const previous = await this.readShared(active);
+      if (Object.keys(previous).length !== Object.keys(filtered).length ||
+          Object.keys(filtered).some(key => previous[key] !== filtered[key])) {
+        throw new RuntimeSettingsError(409, "Shared settings revision has different values");
+      }
+    }
     clearIsolateCache(this.env.DB);
     return {
       synced: true,
@@ -1091,7 +1113,7 @@ const service = (env: RuntimeSettingsEnvironment, owner: SettingsOwner) => {
   return new RuntimeSettingsService(new D1SettingsMapper(env.DB), owner, env);
 };
 
-const clusterService = (
+export const clusterService = (
   env: RuntimeSettingsEnvironment,
   scope: ControlPlaneOwner,
 ) => {
@@ -1291,11 +1313,17 @@ export async function handleRuntimeSettings(
   }
 }
 
-/** Handles Core-owned cluster scopes (`shared` and `gateway`) for both admin APIs and Gateway internal sync. */
+export function isControlPlanePath(path: string): boolean {
+  return /^\/api\/admin\/(?:runtime-settings\/(?:shared|gateway)|settings\/(?:shared|gateway)\/[a-z-]+)$/.test(path)
+    || /^\/internal\/admin\/(?:cluster-settings\/(?:shared|gateway)(?:\/bootstrap)?|reveal-cluster-setting\/(?:shared|gateway))$/.test(path);
+}
+
+/** Cluster scopes use a single writer: embedded Core or the standalone configuration service. */
 export async function handleControlPlaneSettings(
   request: Request,
   env: RuntimeSettingsEnvironment,
   authorize: () => Promise<number | Response>,
+  replicateToCore = true,
 ): Promise<Response | null> {
   const pathname = new URL(request.url).pathname;
 
@@ -1328,7 +1356,7 @@ export async function handleControlPlaneSettings(
       const settings = clusterService(env, scope);
       const result = await settings.bootstrap(defaults, operator, mergeCsv);
       const rawValues = await settings.overrides();
-      if (scope === "shared") {
+      if (scope === "shared" && replicateToCore) {
         await service(env, "core").applySharedPush(result.revision, rawValues);
       }
       return adminSuccess({ ...result, values: rawValues });
@@ -1375,17 +1403,7 @@ export async function handleControlPlaneSettings(
             values: {},
           });
         }
-        const [view, values] = await Promise.all([
-          settings.view(),
-          settings.overrides(),
-        ]);
-        return adminSuccess({
-          scope,
-          enabled: true,
-          revision: view.revision,
-          updatedAt: view.updatedAt,
-          values,
-        });
+        return adminSuccess({ scope, enabled: true, ...await settings.snapshot() });
       }
       if (request.method === "PUT" && scope === "gateway") {
         const input = await readSettingsBody(request);
@@ -1423,7 +1441,7 @@ export async function handleControlPlaneSettings(
     const saved = await settings.save(input, admin, section);
     if (scope === "shared") {
       const sharedValues = await settings.overrides();
-      if (isRuntimeEnabled(env)) {
+      if (replicateToCore && isRuntimeEnabled(env)) {
         await service(env, "core").applySharedPush(saved.revision, sharedValues);
       }
       return adminSuccess({ ...saved, _fanoutValues: sharedValues });

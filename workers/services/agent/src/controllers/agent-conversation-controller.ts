@@ -10,6 +10,14 @@ const MAX_CONVERSATION_PAGE_SIZE = 50;
 const MAX_CONVERSATION_PAGE = 1_000_000;
 const MAX_CONVERSATION_SEARCH_LENGTH = 100;
 
+function conversationFailure(error: unknown, action: string, conversationId?: number | null): Response {
+  const reason = error instanceof Error && /D1_ERROR|SQLITE_/.test(error.message) ? "database"
+    : error instanceof SyntaxError ? "invalid-json"
+    : error instanceof Error && error.name === "TimeoutError" ? "timeout" : "unexpected";
+  console.error("agent.conversation.request-failed", { action, conversationId, reason });
+  return apiError(503, "智能体服务暂不可用");
+}
+
 function success(data: unknown): Response {
   return jsonResponse({ code: 200, message: "success", data });
 }
@@ -55,8 +63,8 @@ export async function handleAgentConversationRequest(
       try {
         const result = await service.getShared(sharedMatch[1]);
         return result ? success(result) : apiError(404, "分享链接无效或已失效");
-      } catch {
-        return apiError(503, "智能体服务暂不可用");
+      } catch (error) {
+        return conversationFailure(error, "shared");
       }
     }
   }
@@ -158,7 +166,8 @@ export async function handleAgentConversationRequest(
       return await service.disableShare(userId, conversationId) ? success(null) : apiError(404, "会话不存在");
     }
     return null;
-  } catch {
-    return apiError(503, "智能体服务暂不可用");
+  } catch (error) {
+    return conversationFailure(error, itemMatch ? itemMatch[2] ?? "detail" : "collection",
+      itemMatch ? positiveId(itemMatch[1]) : undefined);
   }
 }

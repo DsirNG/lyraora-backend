@@ -3,6 +3,7 @@ import {
   apiError,
   fetchWithServiceBinding,
   resolveOutgoingServiceToken,
+  type D1Binding,
   type WorkerExecutionContextLike,
   type WorkerServiceBinding,
 } from "@dinqor/worker-runtime";
@@ -51,6 +52,8 @@ export interface GatewayDynamicConfig {
 }
 
 export interface GatewayClusterEnv {
+  GATEWAY_CONFIG_DB?: D1Binding;
+  GATEWAY_CONFIG_MODE?: string;
   JWT_SECRET?: string;
   CLUSTER_INTERNAL_SECRET?: string;
   CORS_ALLOWED_ORIGINS?: string;
@@ -139,7 +142,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+const snapshotStores = new WeakMap<D1Binding, number>();
+let nextStore = 0;
 function cacheNamespace(env: GatewayClusterEnv): string {
+  if (env.GATEWAY_CONFIG_DB) {
+    const db = env.GATEWAY_CONFIG_DB;
+    if (!snapshotStores.has(db)) snapshotStores.set(db, ++nextStore);
+    return `snapshot:${snapshotStores.get(db)}:${env.GATEWAY_CONFIG_MODE}`;
+  }
   return env.CORE_SERVICE_URL || (env.CORE_SERVICE ? "service-binding:core" : "default");
 }
 
@@ -349,9 +359,75 @@ async function fetchCoreInternalJson(
   }
 }
 
+// Only the Gateway policy is replicated. No shared secrets or user records belong here.
+const POLICY_KEYS = ["CORS_ALLOWED_ORIGINS", "GATEWAY_RATE_LIMIT_ENABLED", "GATEWAY_SOFT_RATE_LIMIT_PER_MINUTE",
+  "GATEWAY_MAINTENANCE_MESSAGE", "GATEWAY_MAINTENANCE_SERVICES"];
+const MAX_POLICY_AGE = 24 * 60 * 60 * 1000;
+
+function checkedPolicy(revision: number, input: unknown) {
+  if (!Number.isSafeInteger(revision) || revision < 0 || !isRecord(input)) throw new Error("Invalid policy revision");
+  const values: Record<string, string> = {};
+  for (const key of POLICY_KEYS) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (typeof value !== "string") throw new Error("Invalid policy value");
+    values[key] = value;
+  }
+  if (!values.CORS_ALLOWED_ORIGINS?.trim() || revision === 0) throw new Error("Gateway policy not initialized");
+  const rate = values.GATEWAY_RATE_LIMIT_ENABLED;
+  const limit = values.GATEWAY_SOFT_RATE_LIMIT_PER_MINUTE;
+  if (rate && !["true", "false"].includes(rate)) throw new Error("Invalid rate policy");
+  if (limit && (!/^\d+$/.test(limit) || Number(limit) < 10 || Number(limit) > 60000)) throw new Error("Invalid rate limit");
+  if (values.GATEWAY_MAINTENANCE_SERVICES) {
+    const rules: unknown = JSON.parse(values.GATEWAY_MAINTENANCE_SERVICES);
+    if (!isRecord(rules)) throw new Error("Invalid governance");
+    for (const rule of Object.values(rules)) {
+      if (typeof rule === "boolean") continue;
+      if (!isRecord(rule) || (rule.maintenance !== undefined && typeof rule.maintenance !== "boolean") ||
+          (rule.upstreamUrlOverride !== undefined && (typeof rule.upstreamUrlOverride !== "string" || !parseHttpsOriginUrl(rule.upstreamUrlOverride)))) {
+        throw new Error("Invalid governance rule");
+      }
+    }
+  }
+  return values;
+}
+
+export async function syncGatewayPolicy(env: GatewayClusterEnv): Promise<void> {
+  const db = env.GATEWAY_CONFIG_DB;
+  if (!db) throw new Error("Missing Gateway policy store");
+  const result = await fetchCoreInternalJson("/internal/admin/cluster-settings/gateway", env);
+  if (!result.ok || !result.data || result.data.enabled !== true || result.data.scope !== "gateway" || typeof result.data.revision !== "number") throw new Error("Gateway policy source unavailable");
+  const revision = result.data.revision;
+  const values = checkedPolicy(revision, result.data.values);
+  const write = await db.prepare(`INSERT INTO gateway_policy(id,revision,policy,verified_at) VALUES(1,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,policy=excluded.policy,verified_at=excluded.verified_at
+    WHERE excluded.revision > gateway_policy.revision OR
+      (excluded.revision = gateway_policy.revision AND excluded.policy = gateway_policy.policy)`)
+    .bind(revision, JSON.stringify(values), Date.now()).run();
+  if (!write.meta.changes) throw new Error("Rejected outdated or inconsistent Gateway policy");
+  dynamicConfigCache.delete(cacheNamespace(env));
+}
+
+async function localPolicy(env: GatewayClusterEnv): Promise<GatewayDynamicConfig> {
+  const db = env.GATEWAY_CONFIG_DB;
+  if (!db) throw new Error("Missing Gateway policy store");
+  const ns = cacheNamespace(env);
+  const hit = dynamicConfigCache.get(ns);
+  if (hit && hit.expiresAt > Date.now()) return hit.config;
+  const row = await db.prepare("SELECT revision,policy,verified_at FROM gateway_policy WHERE id=1")
+    .first<{revision: number; policy: string; verified_at: number}>();
+  if (!row || !Number.isSafeInteger(row.verified_at) || row.verified_at > Date.now() + 60_000 || row.verified_at + MAX_POLICY_AGE <= Date.now()) {
+    throw new Error("Gateway policy missing or expired");
+  }
+  const config = parseDynamicConfigFromValues(row.revision, checkedPolicy(row.revision, JSON.parse(row.policy)));
+  dynamicConfigCache.set(ns, { config, refreshing: false, expiresAt: Math.min(row.verified_at + MAX_POLICY_AGE, Date.now() + CONFIG_CACHE_TTL_MS) });
+  return config;
+}
+
 export async function refreshGatewayDynamicConfig(
   env: GatewayClusterEnv,
 ): Promise<GatewayDynamicConfig> {
+  if (env.GATEWAY_CONFIG_MODE === "local") return localPolicy(env);
   const ns = cacheNamespace(env);
   const res = await fetchCoreInternalJson(
     "/internal/admin/cluster-settings/gateway",
@@ -381,6 +457,7 @@ export async function refreshGatewayDynamicConfig(
 
 /** Load managed policy before the first request so CORS never needs an env fallback. */
 export async function resolveGatewayDynamicConfig(env: GatewayClusterEnv): Promise<GatewayDynamicConfig> {
+  if (env.GATEWAY_CONFIG_MODE === "local") return localPolicy(env);
   const entry = dynamicConfigCache.get(cacheNamespace(env));
   return entry && entry.expiresAt > Date.now() ? entry.config : refreshGatewayDynamicConfig(env);
 }
@@ -1239,7 +1316,9 @@ export async function handleServiceGovernanceUpdateRequest(
     Number(saveRes.data.revision ?? currentRevision + 1),
     rawValues,
   );
-  dynamicConfigCache.set(cacheNamespace(env), {
+  if (env.GATEWAY_CONFIG_MODE === "local") {
+    await syncGatewayPolicy(env).catch(() => console.warn("gateway.policy.sync-deferred"));
+  } else dynamicConfigCache.set(cacheNamespace(env), {
     expiresAt: Date.now() + CONFIG_CACHE_TTL_MS,
     refreshing: false,
     config: nextConfig,
@@ -1603,7 +1682,7 @@ export function updateCachedGatewayConfigFromView(
   env: GatewayClusterEnv,
   savedView: Record<string, unknown>,
 ): void {
-  if (!Array.isArray(savedView.fields)) return;
+  if (env.GATEWAY_CONFIG_MODE === "local" || !Array.isArray(savedView.fields)) return;
   const ns = cacheNamespace(env);
   const previous = dynamicConfigCache.get(ns)?.config;
   const values: Record<string, unknown> = {};

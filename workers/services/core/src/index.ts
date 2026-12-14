@@ -1,3 +1,4 @@
+import { routeControlPlane, seedConfigCenter, type ConfigCenterConnection } from "./mappers/config-center-mapper.js";
 import { PriceSync } from "./services/price-sync.js";
 import { handleCloudCredentialImport } from "./controllers/cloud-credential-controller.js";
 import { HttpPhoneCredentialMapper } from "./mappers/http-phone-credential-mapper.js";
@@ -8,7 +9,6 @@ import { ServiceRegistryService } from "./services/service-registry-service.js";
 import { D1ServiceRegistryMapper } from "./mappers/d1-service-registry-mapper.js";
 import { HttpServiceHealthMapper } from "./mappers/http-service-health-mapper.js";
 import {
-  handleControlPlaneSettings,
   handleRuntimeSettings,
   resolveRuntimeSettings,
 } from "@dinqor/worker-runtime/settings";
@@ -126,7 +126,7 @@ import { handleSystemLogAdminRequest } from "./controllers/system-log-controller
 import { D1SystemLogMapper } from "./mappers/d1-system-log-mapper.js";
 import { SystemLogService } from "./services/system-log-service.js";
 
-interface CoreEnvironment extends ServiceEnvironment, SmsLoginSettings {
+interface CoreEnvironment extends ServiceEnvironment, SmsLoginSettings, ConfigCenterConnection {
   STORAGE_SERVICE_URL?: string;
   STORAGE_SERVICE_TOKEN?: string;
   STORAGE_ADMIN_TOKEN?: string;
@@ -278,7 +278,7 @@ async function handleCoreRequest(
     };
     const runtimeResponse = await handleRuntimeSettings(request, env, "core", authorizeCoreAdmin);
     if (runtimeResponse) return runtimeResponse;
-    const controlPlaneResponse = await handleControlPlaneSettings(request, env, authorizeCoreAdmin);
+    const controlPlaneResponse = await routeControlPlane(request, env, authorizeCoreAdmin);
     if (controlPlaneResponse) return controlPlaneResponse;
     env = await resolveRuntimeSettings(env, "core");
     const registryResponse = await handleServiceRegistryRequest(request,
@@ -610,6 +610,11 @@ export default {
     env: CoreEnvironment,
     context?: { waitUntil(task: Promise<unknown>): void },
   ): Promise<void> {
+    if (env.CONFIG_CENTER_MODE === "seed") {
+      const transfer = seedConfigCenter(env).catch(() => console.warn("core.control-plane.transfer-failed"));
+      if (context) context.waitUntil(transfer);
+      else await transfer;
+    }
     env = await resolveRuntimeSettings(env, "core");
     const sessions = new IdentitySessionService(new D1IdentityMapper(env.DB));
     const recitationRepository = new D1RecitationMapper(env.DB);

@@ -23,10 +23,10 @@ export class D1AgentAttachmentMapper implements AgentAttachmentRepository {
 
   async findOwnedMany(userId: number, ids: number[]): Promise<AgentAttachmentRecord[]> {
     if (ids.length === 0) return [];
-    const placeholders = ids.map(() => "?").join(", ");
+    // History can contain hundreds of IDs; bind the list as one JSON parameter.
     const result = await this.db.prepare(`
-      SELECT ${COLUMNS} FROM agent_attachment WHERE user_id = ? AND id IN (${placeholders})
-    `).bind(userId, ...ids).all<AgentAttachmentRecord>();
+      SELECT ${COLUMNS} FROM agent_attachment WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))
+    `).bind(userId, JSON.stringify(ids)).all<AgentAttachmentRecord>();
     return result.results;
   }
 }
