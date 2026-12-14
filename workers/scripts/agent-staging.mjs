@@ -22,7 +22,7 @@ export function stagingConfig(account, coreAccount, db, source) {
   return {
     account_id: account, name, main: '../src/index.ts', compatibility_date: source.compatibility_date,
     rules: source.rules, workers_dev: false, preview_urls: false, routes: [], triggers: {crons: []},
-    vars: {AGENT_CHAT_ENABLED: 'false', AGENT_MCP_CLIENT_ENABLED: 'false', AGENT_RUN_TRANSPORT: 'queue',
+    vars: {AGENT_CUTOVER_MODE: 'frozen', AGENT_CHAT_ENABLED: 'false', AGENT_MCP_CLIENT_ENABLED: 'false', AGENT_RUN_TRANSPORT: 'queue',
       CORE_SERVICE_URL: 'https://dinqor-core.dinqor.workers.dev'},
     queues: {producers: [{binding:'AGENT_RUNS', queue}]},
     durable_objects: {bindings}, migrations: source.migrations,

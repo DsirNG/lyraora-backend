@@ -1,3 +1,5 @@
+import { backgroundAllowed, deferFrozenAlarm } from "../services/agent-cutover-policy.js";
+import { cutoverUnavailable } from "./agent-cutover-response.js";
 import { resolveRuntimeSettings } from "@dinqor/worker-runtime/settings";
 import { apiError, jsonResponse } from "@dinqor/worker-runtime";
 import type { AgentEnvironment } from "../interfaces/agent-environment.js";
@@ -26,6 +28,7 @@ export class AgentPresentationTaskObject {
       callback => state.blockConcurrencyWhile(callback), new PresentationAssetMapper(attachments, media));
   }
   async fetch(request: Request): Promise<Response> {
+    if (!backgroundAllowed(this.env.AGENT_CUTOVER_MODE)) return cutoverUnavailable();
     if (request.method !== "POST") return apiError(405, "Method not allowed");
     try {
       const tasks = await this.currentTasks();
@@ -46,5 +49,8 @@ export class AgentPresentationTaskObject {
       return apiError(503, "PPT 服务暂不可用");
     }
   }
-  async alarm() { return (await this.currentTasks()).alarm(); }
+  async alarm(): Promise<void> {
+    if (!backgroundAllowed(this.env.AGENT_CUTOVER_MODE)) return deferFrozenAlarm(this.state.storage);
+    return (await this.currentTasks()).alarm();
+  }
 }

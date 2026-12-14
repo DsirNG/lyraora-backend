@@ -27,5 +27,6 @@ test('dark deployment does not inherit production secrets, routes, triggers or s
   assert.equal(output.d1_databases[0].database_id,db.uuid);
   assert.equal(output.durable_objects.bindings.length,2);
   assert.equal(output.vars.AGENT_CHAT_ENABLED,'false');
+  assert.equal(output.vars.AGENT_CUTOVER_MODE,'frozen');
   assert.doesNotMatch(JSON.stringify(output),/private|example\.com|dinqor-agent-local/);
 });

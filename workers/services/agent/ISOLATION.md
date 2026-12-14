@@ -118,8 +118,36 @@ Worker deletion or a production rollback to remove a preview.
 
 If the operator workstation cannot connect directly to `workers.dev`, use `verify-cloud`
 instead of `verify`. This also creates a unique disposable Pages project on the Agent
-account with one preview branch, never an existing site. Its only checked endpoint accepts
+account on its own short-lived hostname, never an existing site. Its only checked endpoint accepts
 a temporary proof, makes anonymous checks and calls the fixed Gateway preview. The client
 holds only a digest, not the proof. Cleanup removes only that new project and the test
 previews. If interrupted, reconcile the run ID from the operation log before retrying.
 Both modes require Node.js, the local Wrangler dependency and `curl` with TLS validation.
+
+
+## Deployment admission fence
+
+`AGENT_CUTOVER_MODE` is an operator-controlled Worker binding, not a request parameter
+or a database setting. Never use a traffic split between modes. Confirm the binding on
+**all** versions and both accounts. Missing or `live` means original behavior for an
+existing production installation. Always set `frozen` explicitly on an isolated target;
+do not rely on a missing queue or on disabling chat in runtime settings.
+
+1. Resolve outstanding approvals, plugin callbacks and external side effects first. Obtain
+   approval for the write window. With a single source writer, set only the source to
+   `drain` to stop new admissions. Existing queue, cron and DO work can still complete.
+   Wait for previous versions, open streams, background tasks and provider calls to exit.
+2. After verifying zero active work, backlog, DLQ, alarms and unsettled charges, pause
+   the source consumer and scheduler at the platform level. Set `frozen` before the final
+   snapshot. Keep both sides frozen until parity is proved. Late deliveries are retried
+   without ack; a late alarm is rescheduled without running its provider. Either event
+   **invalidates the drain**. Stop, reconcile on the single source and check the DLQ;
+   retries are finite, not a durable substitute for pausing consumption.
+3. In both modes only authenticated GETs for project lists and owned conversation
+   lists/details/messages are admitted. Detail reads skip stale-run cleanup. All other
+   business routes (including OAuth callbacks, streams and smoke tests) are unavailable.
+   Liveness stays up; readiness returns 503. An invalid value also disables history.
+   Compare history directly via authorized service traffic, not by enabling public routing.
+4. Only after explicit acceptance enable `live` on the chosen writer, with exactly one
+   consumer and scheduler. Keep the other side frozen. A code rollback to a version
+   without this fence can restore writes: never do this with a second writer enabled.

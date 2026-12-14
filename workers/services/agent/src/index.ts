@@ -1,3 +1,5 @@
+import { backgroundAllowed, cutoverMode } from "./services/agent-cutover-policy.js";
+import { cutoverUnavailable, isCutoverHistoryRead } from "./controllers/agent-cutover-response.js";
 import { handleRuntimeSettings, resolveRuntimeSettings } from "@dinqor/worker-runtime/settings";
 import { handleAdminReportRequest } from "./controllers/admin-report-controller.js";
 import { handleAdminConversationRequest } from "./controllers/admin-conversation-controller.js";
@@ -40,6 +42,7 @@ import { createAgentRunDispatcher } from "./agent-run-dispatcher.js";
 
 const agentService = createBusinessService<AgentEnvironment>("agent", async (request, env, context) => {
 
+  const historyOnly = cutoverMode(env.AGENT_CUTOVER_MODE) !== "live";
   const runtimeResponse = await handleRuntimeSettings(request, env, "agent");
   if (runtimeResponse) return runtimeResponse;
   try { env = await resolveRuntimeSettings(env, "agent"); } catch (error) { console.error("agent runtime settings resolution failed", error instanceof Error ? error.message : "unknown error"); return apiError(503, "Runtime settings are unavailable"); }
@@ -103,7 +106,7 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   const memoryResponse = await handleAgentMemoryRequest(request, graph.memoryService, resolveUser);
   if (memoryResponse) return memoryResponse;
 
-  const conversationService = new AgentConversationService(new D1AgentConversationMapper(env.DB), graph.attachmentService, env.AGENT_MEDIA_PUBLIC_BASE_URL, new OssAgentImageUrlMapper(env));
+  const conversationService = new AgentConversationService(new D1AgentConversationMapper(env.DB, historyOnly), graph.attachmentService, env.AGENT_MEDIA_PUBLIC_BASE_URL, new OssAgentImageUrlMapper(env));
   return handleAgentConversationRequest(request, conversationService, resolveUser);
 });
 
@@ -111,6 +114,16 @@ export default {
   ...agentService,
   async fetch(request: Request, env: AgentEnvironment, context: WorkerExecutionContextLike): Promise<Response> {
     const pathname = new URL(request.url).pathname;
+    const mode = cutoverMode(env.AGENT_CUTOVER_MODE);
+    if (mode !== "live") {
+      if (request.method === "GET" && pathname === "/healthz") return agentService.fetch(request, env, context);
+      if (request.method === "GET" && pathname === "/readyz") return cutoverUnavailable();
+      if (mode !== "invalid" && isCutoverHistoryRead(request, pathname)) return agentService.fetch(request, env, context);
+      if (!await verifyServiceRequestToken(request.headers.get("x-dinqor-service-token"), "agent", env)) {
+        return apiError(401, "Service authentication required");
+      }
+      return cutoverUnavailable();
+    }
     if (request.method === "GET" && (pathname === "/internal/admin/external-diagnostics" || /^\/internal\/admin\/external-diagnostics\/(storage|ppt-renderer|document-converter|code-sandbox)$/.test(pathname))) {
       if (!await verifyServiceRequestToken(request.headers.get("x-dinqor-service-token"), "agent", env)) {
         return apiError(401, "Service authentication required");
@@ -139,6 +152,7 @@ export default {
     return agentService.fetch(request, env, context);
   },
   async scheduled(_event: unknown, env: AgentEnvironment): Promise<void> {
+    if (!backgroundAllowed(env.AGENT_CUTOVER_MODE)) return;
     const resolved = await resolveRuntimeSettings(env, "agent");
     const graph = createAgentRunGraph(resolved);
     await Promise.all([
@@ -147,6 +161,11 @@ export default {
     ]);
   },
   async queue(batch: AgentRunQueueBatchLike, env: AgentEnvironment, context: WorkerExecutionContextLike): Promise<void> {
+    if (!backgroundAllowed(env.AGENT_CUTOVER_MODE)) {
+      console.warn("agent.cutover.queue-deferred", { count: batch.messages.length });
+      for (const message of batch.messages) message.retry({ delaySeconds: 300 });
+      return;
+    }
     await consumeAgentRuns(batch, env, context);
   },
 };

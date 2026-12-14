@@ -20,6 +20,8 @@ export interface AgentEnvironment extends ServiceEnvironment, AgentModelEnvironm
   /** Present only when the queue transport is configured; absence keeps turns inline in the request. */
   AGENT_RUNS?: AgentRunQueueProducer;
   AGENT_RUN_TRANSPORT?: string;
+  /** Deployment-only. Missing means live; unexpected values stop all admissions. */
+  AGENT_CUTOVER_MODE?: string;
   PPT_RENDERER_URL?: string;
   PPT_RENDERER_TOKEN?: string;
   DOCUMENT_CONVERTER_URL?: string;

@@ -1,3 +1,5 @@
+import { backgroundAllowed, deferFrozenAlarm } from "../services/agent-cutover-policy.js";
+import { cutoverUnavailable } from "./agent-cutover-response.js";
 import { tracedImageFetch } from "../mappers/image-http-trace.js";
 import { resolveRuntimeSettings } from "@dinqor/worker-runtime/settings";
 import type { AgentEnvironment } from "../interfaces/agent-environment.js";
@@ -25,6 +27,7 @@ export class AgentImageTaskObject {
         media, new CoreAgentBillingMapper(env), env.AGENT_IMAGE_BATCH_MAX_COUNT));
   }
   async fetch(request: Request): Promise<Response> {
+    if (!backgroundAllowed(this.env.AGENT_CUTOVER_MODE)) return cutoverUnavailable();
     if (request.method !== "POST" || new URL(request.url).pathname !== "/start") return new Response(null, { status: 404 });
     const task = await request.json() as AgentImageTask;
     if (![task.userId, task.conversationId, task.runVersion].every((n) => Number.isSafeInteger(n) && n > 0)) {
@@ -35,5 +38,8 @@ export class AgentImageTaskObject {
     return new Response(null, { status: 202 });
   }
 
-  async alarm(): Promise<void> { return (await this.currentService(await this.state.storage.get<AgentImageTask>("task"))).alarm(); }
+  async alarm(): Promise<void> {
+    if (!backgroundAllowed(this.env.AGENT_CUTOVER_MODE)) return deferFrozenAlarm(this.state.storage);
+    return (await this.currentService(await this.state.storage.get<AgentImageTask>("task"))).alarm();
+  }
 }

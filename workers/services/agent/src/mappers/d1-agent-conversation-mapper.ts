@@ -19,7 +19,7 @@ const CONVERSATION_COLUMNS = `
   created_at AS createdAt, updated_at AS updatedAt`;
 
 export class D1AgentConversationMapper implements AgentConversationRepository {
-  constructor(private readonly db: D1Binding) {}
+  constructor(private readonly db: D1Binding, private readonly historyOnly = false) {}
 
   rename(userId: number, conversationId: number, title: string): Promise<AgentConversationRecord | null> {
     return this.db.prepare(`UPDATE agent_conversation SET title = ?
@@ -211,6 +211,8 @@ export class D1AgentConversationMapper implements AgentConversationRepository {
       FROM agent_conversation WHERE id = ? AND user_id = ?
     `).bind(conversationId, userId).first<AgentConversationRecord>();
     const row = await read();
+    // Normal reads can repair abandoned jobs. Frozen history must never run that writer.
+    if (this.historyOnly) return row;
     return await recoverStaleImageRun(this.db, row) ? read() : row;
   }
 

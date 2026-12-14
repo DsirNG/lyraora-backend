@@ -12,7 +12,7 @@ test('isolated preview uses only fixture claims and never returns D1 rows',async
   const db=testD1(new URL('../migrations/',import.meta.url));
   t.after(()=>db.close());
   const client={...base(),AGENT_SERVICE_URL:'https://agent.test',AGENT_SERVICE_TOKEN:'fixture-agent',PROBE_OPERATOR:'fixture-operator'};
-  const target={...base(),DB:db.binding,INTERNAL_SERVICE_TOKEN:'fixture-agent',CORE_SERVICE_URL:'https://identity.test',CORE_SERVICE_TOKEN:'fixture-core'};
+  const target={...base(),AGENT_CUTOVER_MODE:'frozen',DB:db.binding,INTERNAL_SERVICE_TOKEN:'fixture-agent',CORE_SERVICE_URL:'https://identity.test',CORE_SERVICE_TOKEN:'fixture-core'};
   const auth={...base(),INTERNAL_SERVICE_TOKEN:'fixture-core'};
   const calls=[];
   t.mock.method(globalThis,'fetch',async (input,init)=>{

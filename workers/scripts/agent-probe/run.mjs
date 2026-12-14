@@ -57,7 +57,7 @@ function preview(role,vars,keys,uuid) {
   const run=['--config',config,'--worker-name',worker,'--name',name];
   console.log(`Testing ${role} preview ${name}`);
   writeFileSync(config,JSON.stringify(cfg),{flag:'wx'});
-  const record={account,folder,config,run,name,created:false};
+  const record={account,folder,config,run,name,attempted:false};
   checks.push(record);
   if (process.argv[2]==='build') {
     wr(account,['deploy','--config',config,'--dry-run'],false);
@@ -66,9 +66,10 @@ function preview(role,vars,keys,uuid) {
   let data;
   try {
     writeFileSync(credentials,JSON.stringify(keys),{flag:'wx',mode:0o600});
+    // Wrangler may create the named preview before the version upload fails.
+    record.attempted=true;
     data=wr(account,['preview',...run,'--ignore-base-config','--secrets-file',credentials,'--json']);
     ensure(data.preview?.name===name && data.preview?.id,'Unexpected preview response');
-    record.created=true;
   } finally { unlinkSync(credentials); }
   const url=[...data.deployment?.urls??[],...data.preview.urls??[]].map(s=>new URL(s))
     .find(u=>u.protocol==='https:' && u.hostname.endsWith('.workers.dev') && u.href===u.origin+'/');
@@ -79,16 +80,17 @@ function preview(role,vars,keys,uuid) {
 }
 // All probes are read-only. Pass the temporary operator credential through stdin, not argv.
 async function post(url,path,auth,method='POST') {
-  for (let attempt=1;attempt<=3;attempt++) {
+  const attempts=auth ? 2 : 5;
+  for (let attempt=1;attempt<=attempts;attempt++) {
     const c=spawnSync(process.platform==='win32'?'curl.exe':'curl',[
       '-q','-4','--proto','=https','-sS','--connect-timeout','10','--max-time','28','-X',method,
       '--header','@-','--write-out','\\n%{http_code}',url+path],{
       input:auth?`Authorization: Bearer ${auth}\n`:'',timeout:32_000,encoding:'utf8',maxBuffer:32768,
     });
     const status=Number(c.stdout?.split('\n').at(-1));
-    if (attempt<3 && ([6,7,28,35,52,56].includes(c.status) || [502,503,504].includes(status))) {
+    if (attempt<attempts && ([6,7,28,35,52,56].includes(c.status) || [502,503,504].includes(status))) {
       console.log(`Transient transport failure ${path}: ${c.status || status}`);
-      await delay(1000*attempt); continue;
+      await delay(auth ? 2500 : 5000*attempt); continue;
     }
     ensure(c.status===0,`Transport failure ${path}: ${c.status}`);
     let data={};
@@ -111,16 +113,19 @@ async function fromPages(identity,client,operator) {
     const projects=wr(agent,['pages','project','list','--json'],true,folder);
     ensure(Array.isArray(projects) && projects.every(p=>p['Project Name'] && p['Project Name']!==project),'Unknown or existing Pages target');
     // Select Pages itself for this brand-new random name, not Wrangler's automatic Workers deployment.
-    wr(agent,['pages','project','create',project,'--force','--production-branch','unused','--compatibility-date','2026-10-10'],false,folder);
+    wr(agent,['pages','project','create',project,'--force','--production-branch','check','--compatibility-date','2026-10-10'],false,folder);
     created=true;
     console.log('Temporary Pages project ready');
     const output=wr(agent,['pages','deploy',publicDir,'--project-name',project,'--branch','check','--no-bundle','--commit-dirty=true'],false,folder);
     const url=output.match(/https:\/\/[a-f0-9]{8}\.[a-z0-9-]+\.pages\.dev/i)?.[0];
     ensure(url && new URL(url).hostname.split('.')[1]===project,'Unexpected Pages deployment URL');
-    await delay(6500);
-    const denied=await post(url,'/verify',null);
+    // The unique deployment URL can take longer to get a certificate. Only use the fresh
+    // project hostname once the deployment's account-scoped URL confirms the project name.
+    const origin=`https://${project}.pages.dev`;
+    await delay(10000);
+    const denied=await post(origin,'/verify',null);
     ensure(denied.status===401,'Unexpected Pages permission check');
-    const report=await post(url,'/verify',operator);
+    const report=await post(origin,'/verify',operator);
     console.log(JSON.stringify(report));
     ensure(report.anonymousAgent===401 && report.anonymousIdentity===401 && report.anonymousClient===401,'Cloud denial checks failed');
     return report;
@@ -153,7 +158,7 @@ async function run() {
   const key=()=>randomBytes(48).toString('base64url');
   const JWT_SECRET=key(), CORE_SERVICE_TOKEN=key(), AGENT_SERVICE_TOKEN=key(), PROBE_OPERATOR=key();
   const identity=preview('identity',{}, {JWT_SECRET,INTERNAL_SERVICE_TOKEN:CORE_SERVICE_TOKEN});
-  const destination=preview('agent',{CORE_SERVICE_URL:identity},{JWT_SECRET,CORE_SERVICE_TOKEN,INTERNAL_SERVICE_TOKEN:AGENT_SERVICE_TOKEN},db);
+  const destination=preview('agent',{CORE_SERVICE_URL:identity,AGENT_CUTOVER_MODE:'frozen'},{JWT_SECRET,CORE_SERVICE_TOKEN,INTERNAL_SERVICE_TOKEN:AGENT_SERVICE_TOKEN},db);
   const client=preview('gateway',{AGENT_SERVICE_URL:destination},{JWT_SECRET,AGENT_SERVICE_TOKEN,PROBE_OPERATOR});
   if (build) return;
   if (!cloud) for (const [url,path,method] of [[identity,'/internal/agent/auth/resolve','POST'],[destination,'/api/agent/conversations','GET'],[client,'/verify','POST']]) {
@@ -171,7 +176,7 @@ try { await run(); } catch(e) {
   console.error(e.message,e.cause?.code??''); process.exitCode=1;
 } finally {
   for (const c of checks.reverse()) {
-    if (c.created) {
+    if (c.attempted) {
       try {
         wr(c.account,['preview','delete',...c.run,'--skip-confirmation'],false);
         console.log(`Removed temporary preview ${c.name}`);
