@@ -1,3 +1,4 @@
+import { imageProgressTimer } from "./image-progress.js";
 import type { AgentImageTask, AgentImageTaskStorage } from "../interfaces/agent-image-task.js";
 import type { AgentTurnRepository } from "../interfaces/agent-run-repository.js";
 import { AgentImageError, imageBatchItemArgs, type AgentImageService } from "./agent-image-service.js";
@@ -110,11 +111,7 @@ export class AgentImageTaskService {
           outputType: "image", requestedCount, request: task.args });
       }
       await progress(Math.floor(index / requestedCount * 100), "generating");
-      const imageStarted = Date.now();
-      timer = setInterval(() => {
-        const local = Math.min(0.9, 0.85 * (1 - Math.exp(-(Date.now() - imageStarted) / 35_000)));
-        void progress(Math.floor((index + local) / requestedCount * 100), "generating").catch(() => { clearInterval(timer); });
-      }, 2_000);
+      timer = imageProgressTimer(percent => progress(percent, "generating"), { index, count: requestedCount });
 
       let item: BatchImage;
       try {

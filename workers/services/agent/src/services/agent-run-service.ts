@@ -1,3 +1,4 @@
+import { imageProgressTimer } from "./image-progress.js";
 import {continuesWork,seriesGoal} from "./agent-series-goal.js";
 import { visualAssessment, visualContract, visualNotice } from "./agent-visual-review.js";
 import { executionPolicy } from "./agent-execution-policy.js";
@@ -2174,12 +2175,7 @@ export class AgentRunService {
               return progressQueue;
             };
             await sendImageProgress(5, "generating");
-            const imageStarted = Date.now();
-            // Provider APIs expose no percentage. Keep estimates below completion until the asset exists.
-            const progressTimer = setInterval(() => {
-              const progress = Math.min(90, Math.floor(5 + 85 * (1 - Math.exp(-(Date.now() - imageStarted) / 35_000))));
-              void sendImageProgress(progress, "generating").catch(() => {});
-            }, 2_000);
+            const progressTimer = imageProgressTimer(percent => sendImageProgress(percent, "generating"));
             try {
               result = await this.images.generate(userId, conversationId, runVersion, args, async (preview) => {
                 clearInterval(progressTimer);
@@ -2354,11 +2350,7 @@ export class AgentRunService {
               return editProgressQueue;
             };
             await sendEditProgress(5, "generating");
-            const editStartedMs = Date.now();
-            const editProgressTimer = setInterval(() => {
-              const progress = Math.min(90, Math.floor(5 + 85 * (1 - Math.exp(-(Date.now() - editStartedMs) / 35_000))));
-              void sendEditProgress(progress, "generating").catch(() => {});
-            }, 2_000);
+            const editProgressTimer = imageProgressTimer(percent => sendEditProgress(percent, "generating"));
             try {
               editResult = await this.images.edit(userId, conversationId, runVersion, {
                 imageAssetId,

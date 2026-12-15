@@ -658,6 +658,8 @@ test("Agent saves plan_tasks through the run service and emits a replayable plan
 test("Agent image_generate stores an image and streams the Content media-library result", async () => {
   const { repository, state } = createRepository();
   state.messages.push({ id: 1, role: "user", content: "你的形象" });
+  let now = Date.now();
+  mock.method(Date, "now", () => now);
   let tick;
   let cleared = false;
   mock.method(globalThis, "setInterval", (callback) => { tick = callback; return 123; });
@@ -667,6 +669,8 @@ test("Agent image_generate stores an image and streams the Content media-library
     async generate(...args) {
       assert.equal(state.events.at(-2).eventType, "tool_start");
       assert.equal(state.events.at(-1).data.progress, 5);
+      tick(); // identical estimate is suppressed
+      now += 6000;
       tick();
       generated = args;
       await args[4]({ url: "data:image/png;base64,YQ==", title: "D1 illustration", contentType: "image/png", storageStatus: "saving" });
@@ -720,7 +724,7 @@ test("Agent image_generate stores an image and streams the Content media-library
   assert.equal(delivered[2].data.estimated, true);
   assert.equal(delivered[3].id, 0);
   assert.equal(delivered[3].data.result.storageStatus, "saving");
-  assert.ok(delivered[4].data.progress >= 5 && delivered[4].data.progress <= 90);
+  assert.ok(delivered[4].data.progress > 5 && delivered[4].data.progress <= 90);
   assert.equal(delivered[6].data.progress, 100);
   assert.equal(delivered[6].data.estimated, false);
   assert.equal(delivered[1].data.invocationId, delivered[7].data.invocationId);

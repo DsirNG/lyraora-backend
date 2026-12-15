@@ -209,3 +209,21 @@ test('partial image batch reports only saved outcomes, not the number of attempt
   assert.equal(steps.at(-1).stage,'partial');
   assert.equal(steps.at(-1).progress,50);
 });
+
+test('estimated image progress is bounded, monotone and never replaces the final receipt', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] });
+  const f = fixture(async () => {
+    for (let i = 0; i < 300; i++) t.mock.timers.tick(1000);
+    return { assetId: 1, url: 'https://example.test/a.png' };
+  });
+  await f.service.start(task);
+  await f.service.alarm();
+  const steps = f.events.filter(e => e.type === 'tool_progress').map(e => e.data);
+  const estimates = steps.filter(s => s.stage === 'generating').map(s => s.progress);
+  assert.equal(estimates[0], 0);
+  assert.ok(estimates.length > 1 && estimates.length <= 25);
+  assert.ok(estimates.every((v, i) => v < 100 && (!i || v > estimates[i - 1])));
+  assert.equal(steps.at(-1).progress, 100);
+  assert.equal(steps.at(-1).completedCount, 1);
+  t.diagnostic(`5 min image: ${steps.length} progress events including start and final`);
+});
