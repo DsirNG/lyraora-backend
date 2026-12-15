@@ -412,7 +412,7 @@ export const PUBLISH_POST_TOOL: AgentFunctionTool = {
 
 export const DELEGATE_SUBTASK_TOOLS: AgentFunctionTool[] = [{
   name: "delegate_subtask",
-  description: "把需要多步只读取证的独立问题交给一个上下文隔离的子智能体，只返回它的结论。brief 必须自包含。",
+  description: "把需要多步只读取证（含项目历史、文档、附件或按页查看项目原图）的独立问题交给一个上下文隔离的子智能体，只返回它的结论。brief 必须自包含。",
   parameters: {
     type: "object",
     properties: {
@@ -426,13 +426,15 @@ export const DELEGATE_SUBTASK_TOOLS: AgentFunctionTool[] = [{
 }];
 
 export const SUBTASK_MAX_STEPS = 5;
-export const SUBTASK_MAX_CALLS_PER_STEP = 3;
+export const SUBTASK_MAX_CALLS_PER_STEP = 4;
 export const SUBTASK_MAX_FINDINGS_CHARS = 4000;
 export const SUBTASK_MAX_OBSERVATION_CHARS = 1200;
 export const SUBTASK_READ_ONLY_TOOLS = new Set([
   "query_knowledge", "query_posts", "get_blog_post", "query_media_assets", "query_plans", "query_plan_series", "query_email_reminders",
-  "query_unsynced_posts", "query_platform_connections", "query_hot_topics", "recall_memory", "search_web", "read_webpage", "read_skill",
+  "query_unsynced_posts", "query_platform_connections", "query_hot_topics", "recall_memory", "recall_history", "search_web", "read_webpage", "read_skill",
   "read_audio", "transcribe_music",
+  "list_projects", "search_project_files", "read_project_file", "read_project_image",
+  "search_project_media", "search_project_history", "search_project_documents", "read_project_document",
 ]);
 
 export const READ_SKILL_TOOL: AgentFunctionTool = {

@@ -84,6 +84,8 @@ export const PARALLEL_SAFE_READ_TOOLS = new Set([
   "query_unsynced_posts", "query_platform_connections", "query_hot_topics", "query_knowledge", "recall_memory", "recall_history", "search_web",
   "read_webpage", "read_skill", "get_presentation", "delegate_subtask",
   "read_audio", "transcribe_music",
+  "list_projects", "search_project_files", "read_project_file", "read_project_image",
+  "search_project_media", "search_project_history", "search_project_documents", "read_project_document",
 ]);
 
 /** Reuse canonical identities within one run. A new user turn can deliberately repeat the same request. */

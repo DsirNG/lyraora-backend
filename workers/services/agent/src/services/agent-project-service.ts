@@ -45,14 +45,16 @@ export class AgentProjectService {
   async turn(scope: ProjectScope, input: string, readers?: {
     text(id: number, offset: number): Promise<Record<string, unknown>>;
     image(row: Record<string, unknown>): Promise<boolean>;
-  }) {
+  }, options?: { readOnlyOnly?: boolean }) {
+    const readOnlyOnly = options?.readOnlyOnly === true;
     const userText = input.trim();
-    const current = await this.repo.current(scope);
-    const command = projectCommand(userText);
+    const current = readOnlyOnly ? null : await this.repo.current(scope);
+    const command = readOnlyOnly ? null : projectCommand(userText);
     // A work title is not a folder selector. Never rebind a sidebar project by title.
-    const work = /《([^》\n]{1,80})》/.exec(userText)?.[1]?.trim();
-    const explicitSwitch = /^(?:请帮我|帮我|请)?(?:打开|切到|进入|切换到|open |resume )/i.test(userText);
+    const work = readOnlyOnly ? undefined : /《([^》\n]{1,80})》/.exec(userText)?.[1]?.trim();
+    const explicitSwitch = !readOnlyOnly && /^(?:请帮我|帮我|请)?(?:打开|切到|进入|切换到|open |resume )/i.test(userText);
     const otherProject =
+      !readOnlyOnly &&
       current &&
       command &&
       command.name !== current.name &&
@@ -123,25 +125,27 @@ export class AgentProjectService {
       projects: await this.repo.list(scope.userId, clean(a.query), Number(a.offset ?? 0)),
     }));
     if (otherProject) return { tools, context };
-    add(
-      "open_project",
-      "按准确名称打开项目并绑定本会话。仅用户明确要求新建时 create=true；续作不得创建。",
-      { project, create: { type: "boolean" } },
-      ["project"],
-      async (a) => {
-        const name = clean(a.project),
-          create = a.create === true;
-        if (!create && current && current.name === name) {
-          return { ok: true, project: current.name, ...(await overview()) };
-        }
-        if (!name || !command || command.create !== create || command.name !== name)
-          return fail("请用户明确发送：创建《名称》项目知识库，或继续《名称》。");
-        const bound = await this.repo.bind(scope, name, create);
-        return bound
-          ? { ok: true, project: bound.name, ...(await overview()) }
-          : fail("未找到项目或会话已绑定其他项目，请核对名称或新开会话。");
-      },
-    );
+    if (!readOnlyOnly) {
+      add(
+        "open_project",
+        "按准确名称打开项目并绑定本会话。仅用户明确要求新建时 create=true；续作不得创建。",
+        { project, create: { type: "boolean" } },
+        ["project"],
+        async (a) => {
+          const name = clean(a.project),
+            create = a.create === true;
+          if (!create && current && current.name === name) {
+            return { ok: true, project: current.name, ...(await overview()) };
+          }
+          if (!name || !command || command.create !== create || command.name !== name)
+            return fail("请用户明确发送：创建《名称》项目知识库，或继续《名称》。");
+          const bound = await this.repo.bind(scope, name, create);
+          return bound
+            ? { ok: true, project: bound.name, ...(await overview()) }
+            : fail("未找到项目或会话已绑定其他项目，请核对名称或新开会话。");
+        },
+      );
+    }
     add("search_project_files", "检索同项目其他会话上传或交付的文档，仅文件索引，query按文件名过滤。",
       { query, offset }, [], async a => {
         const start = Number(a.offset ?? 0);
@@ -218,45 +222,47 @@ export class AgentProjectService {
         (await this.repo.read(scope, clean(a.path), a.version as number | undefined)) ??
         fail("未找到该文档或版本。"),
     );
-    add(
-      "write_project_document",
-      "维护已授权项目的提案，写入完整短文本。新建 expectedVersion=0，更新先读当前版本。不能改已确认或锁定的资料。",
-      { project, path, expectedVersion: offset, content: text(8000) },
-      ["project", "path", "expectedVersion", "content"],
-      async (a, key) => {
-        const name = clean(a.project),
-          file = clean(a.path),
-          content = String(a.content).trim();
-        if (!name || !file || !content || noWrite.test(userText) || /^(确认|锁定) .+ v\d+$/.test(userText))
-          return fail("未授权写入或资料为空。");
-        const previous = await this.repo.read(scope, file);
-        if (previous?.state === "proposal" && previous.content === content && previous.version === a.expectedVersion
-          && (current ?? await this.repo.current(scope))?.name === name) return { ok:true, path:file, state:previous.state, version:previous.version, unchanged:true };
-        const revision = { path: file, version: Number(a.expectedVersion) + 1, state: "proposal" as const };
-        return (await this.repo.append(scope, name, { ...revision, content }, key))
-          ? { ok: true, ...revision }
-          : fail("请核对项目绑定、版本和锁定状态，不能覆盖已确认资料。");
-      },
-    );
-    add(
-      "review_project_document",
-      "仅按本轮用户独立命令确认或锁定指定原文版本，不可修改正文。",
-      { path, version },
-      ["path", "version"],
-      async (a, key) => {
-        const file = clean(a.path),
-          v = Number(a.version);
-        const state: "locked" | "confirmed" | null =
-          userText === `锁定 ${file} v${v}` ? "locked" : userText === `确认 ${file} v${v}` ? "confirmed" : null;
-        if (!state || !current || !file) return fail("需要用户明确确认路径和版本。");
-        const prior = await this.repo.read(scope, file, v);
-        if (!prior || prior.state === state) return fail("版本不存在或状态未变化。");
-        const revision = { path: file, version: v + 1, state, content: prior.content };
-        return (await this.repo.append(scope, current.name, revision, key))
-          ? { ok: true, path: file, version: v + 1, state }
-          : fail("版本已变化或已锁定。");
-      },
-    );
+    if (!readOnlyOnly) {
+      add(
+        "write_project_document",
+        "维护已授权项目的提案，写入完整短文本。新建 expectedVersion=0，更新先读当前版本。不能改已确认或锁定的资料。",
+        { project, path, expectedVersion: offset, content: text(8000) },
+        ["project", "path", "expectedVersion", "content"],
+        async (a, key) => {
+          const name = clean(a.project),
+            file = clean(a.path),
+            content = String(a.content).trim();
+          if (!name || !file || !content || noWrite.test(userText) || /^(确认|锁定) .+ v\d+$/.test(userText))
+            return fail("未授权写入或资料为空。");
+          const previous = await this.repo.read(scope, file);
+          if (previous?.state === "proposal" && previous.content === content && previous.version === a.expectedVersion
+            && (current ?? await this.repo.current(scope))?.name === name) return { ok:true, path:file, state:previous.state, version:previous.version, unchanged:true };
+          const revision = { path: file, version: Number(a.expectedVersion) + 1, state: "proposal" as const };
+          return (await this.repo.append(scope, name, { ...revision, content }, key))
+            ? { ok: true, ...revision }
+            : fail("请核对项目绑定、版本和锁定状态，不能覆盖已确认资料。");
+        },
+      );
+      add(
+        "review_project_document",
+        "仅按本轮用户独立命令确认或锁定指定原文版本，不可修改正文。",
+        { path, version },
+        ["path", "version"],
+        async (a, key) => {
+          const file = clean(a.path),
+            v = Number(a.version);
+          const state: "locked" | "confirmed" | null =
+            userText === `锁定 ${file} v${v}` ? "locked" : userText === `确认 ${file} v${v}` ? "confirmed" : null;
+          if (!state || !current || !file) return fail("需要用户明确确认路径和版本。");
+          const prior = await this.repo.read(scope, file, v);
+          if (!prior || prior.state === state) return fail("版本不存在或状态未变化。");
+          const revision = { path: file, version: v + 1, state, content: prior.content };
+          return (await this.repo.append(scope, current.name, revision, key))
+            ? { ok: true, path: file, version: v + 1, state }
+            : fail("版本已变化或已锁定。");
+        },
+      );
+    }
     return { tools, context };
   }
 }
