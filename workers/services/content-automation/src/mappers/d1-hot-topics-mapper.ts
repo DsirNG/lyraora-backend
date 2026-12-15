@@ -17,9 +17,7 @@ interface SnapshotRow {
   platform: string;
   board_name: string;
   fetched_at: string;
-  /** 0 = 最新 / 上一轮（pick_rank 1 / 2），1 = 约 1 小时前的对比基准。 */
-  pick_kind: number;
-  pick_rank: number;
+  items_json: string | null;
 }
 
 interface ItemRow {
@@ -51,124 +49,72 @@ export class D1HotTopicsMapper implements HotTopicsRepository {
   constructor(private readonly db: D1Binding) {}
 
   async saveSnapshot(board: RawHotTopicBoard, items: StoredHotTopicItem[]): Promise<number> {
-    const existing = await this.db
-      .prepare(
-        "SELECT id FROM hot_topic_snapshot WHERE platform = ? AND fetched_at = ? ORDER BY id DESC LIMIT 1",
-      )
-      .bind(board.platform, board.fetchedAt)
-      .first<{ id: number }>();
-    if (existing) return existing.id;
-
-    const inserted = await this.db
-      .prepare(
-        `INSERT INTO hot_topic_snapshot (platform, board_name, fetched_at, item_count, created_at)
-         VALUES (?, ?, ?, ?, ?) RETURNING id`,
-      )
-      .bind(board.platform, board.boardName, board.fetchedAt, items.length, new Date().toISOString())
-      .first<{ id: number }>();
-    if (!inserted) throw new Error("hot topic snapshot insert failed");
-    if (items.length > 0) {
-      await this.db.batch(
-        items.map((item) =>
-          this.db
-            .prepare(
-              `INSERT OR IGNORE INTO hot_topic_item
-                 (snapshot_id, platform, rank, title, normalized_title, url, hot, hot_label, tag, category, evidence_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              inserted.id,
-              board.platform,
-              item.rank,
-              item.title,
-              item.normalizedTitle,
-              item.url,
-              item.hot,
-              item.hotLabel,
-              item.tag,
-              item.category,
-              item.evidence ? JSON.stringify(item.evidence) : null,
-            ),
-        ),
-      );
-    }
-    return inserted.id;
+    // Persist only the board projection, never arbitrary source fields. One atomic
+    // statement also avoids publishing a header before its items are available.
+    const payload = items.map(({ rank, title, normalizedTitle, url, hot, hotLabel, tag, category, evidence }) =>
+      ({ rank, title, normalizedTitle, url, hot, hotLabel, tag, category, evidence }));
+    const inserted = await this.db.prepare(`INSERT INTO hot_topic_snapshot
+      (platform, board_name, fetched_at, item_count, created_at, items_json)
+      SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS
+        (SELECT 1 FROM hot_topic_snapshot WHERE platform=? AND fetched_at=?) RETURNING id`)
+      .bind(board.platform, board.boardName, board.fetchedAt, items.length, new Date().toISOString(),
+        JSON.stringify(payload), board.platform, board.fetchedAt).first<{ id: number }>();
+    if (inserted) return inserted.id;
+    const existing = await this.db.prepare(`SELECT id FROM hot_topic_snapshot
+      WHERE platform=? AND fetched_at=? ORDER BY id DESC LIMIT 1`)
+      .bind(board.platform, board.fetchedAt).first<{ id: number }>();
+    if (!existing) throw new Error("hot topic snapshot insert failed");
+    return existing.id;
   }
 
   async latestAndBaselineSnapshots(): Promise<Map<HotTopicPlatform, StoredHotTopicSnapshot[]>> {
-    // 一条查询取齐每平台的最新、上一轮与对比基准，避免逐平台往返：
-    // - ranked 窗口按 (platform, fetched_at DESC) 索引取每平台最近两轮；
-    // - baseline 在 fetched_at <= 最新-45min 的范围内（同一索引的范围扫描，
-    //   且快照只保留 48h、10 分钟一轮，每平台至多约 288 份），
-    //   取 fetched_at 最接近「最新-1h」的一份，等距时取较新的一份。
-    const placeholders = HOT_TOPIC_PLATFORMS.map(() => "?").join(", ");
-    const { results: snapshotRows } = await this.db
-      .prepare(
-        `WITH ranked AS (
-           SELECT id, platform, board_name, fetched_at,
-                  ROW_NUMBER() OVER (
-                    PARTITION BY platform ORDER BY fetched_at DESC, id DESC
-                  ) AS rn
-           FROM hot_topic_snapshot
-           WHERE platform IN (${placeholders})
-         ),
-         latest AS (SELECT * FROM ranked WHERE rn = 1),
-         baseline AS (
-           SELECT s.id, s.platform, s.board_name, s.fetched_at,
-                  ROW_NUMBER() OVER (
-                    PARTITION BY s.platform
-                    ORDER BY ABS(unixepoch(s.fetched_at) - (unixepoch(l.fetched_at) - ?)) ASC,
-                             s.fetched_at DESC, s.id DESC
-                  ) AS brn
-           FROM hot_topic_snapshot s
-           JOIN latest l ON l.platform = s.platform
-           WHERE unixepoch(s.fetched_at) <= unixepoch(l.fetched_at) - ?
-         )
-         SELECT id, platform, board_name, fetched_at, 0 AS pick_kind, rn AS pick_rank
-         FROM ranked WHERE rn <= 2
-         UNION ALL
-         SELECT id, platform, board_name, fetched_at, 1 AS pick_kind, 1 AS pick_rank
-         FROM baseline WHERE brn = 1`,
+    // Seek one latest row and the closest candidate on either side of the
+    // one-hour target per platform. Preserve second precision and newer ties.
+    const platforms = HOT_TOPIC_PLATFORMS.map(() => "(?)").join(",");
+    const { results: snapshotRows } = await this.db.prepare(`
+      WITH platforms(platform) AS (VALUES ${platforms}),
+      latest AS MATERIALIZED (
+        SELECT s.id, s.platform, s.fetched_at, unixepoch(s.fetched_at)-? AS target,
+          unixepoch(s.fetched_at)-? AS newest, r.cutoff
+        FROM platforms p CROSS JOIN (SELECT COALESCE(MAX(expired_before),'') cutoff FROM hot_topic_refresh_state) r
+        JOIN hot_topic_snapshot s ON s.id=(SELECT id FROM hot_topic_snapshot
+          WHERE platform=p.platform AND fetched_at>=r.cutoff ORDER BY fetched_at DESC,id DESC LIMIT 1)
+      ), candidates AS (
+        SELECT l.platform, l.target, (SELECT id FROM hot_topic_snapshot WHERE platform=l.platform
+          AND fetched_at>=l.cutoff AND fetched_at < strftime('%Y-%m-%dT%H:%M:%S',l.target+1,'unixepoch')
+          ORDER BY fetched_at DESC,id DESC LIMIT 1) id FROM latest l
+        UNION ALL
+        SELECT l.platform, l.target, (SELECT id FROM hot_topic_snapshot WHERE platform=l.platform
+          AND fetched_at >= MAX(l.cutoff, strftime('%Y-%m-%dT%H:%M:%S',l.target+1,'unixepoch'))
+          AND fetched_at < strftime('%Y-%m-%dT%H:%M:%S',l.newest+1,'unixepoch')
+          ORDER BY unixepoch(fetched_at),fetched_at DESC,id DESC LIMIT 1) FROM latest l
+      ), best AS (
+        SELECT c.platform, s.id, ROW_NUMBER() OVER (PARTITION BY c.platform
+          ORDER BY ABS(unixepoch(s.fetched_at)-c.target),s.fetched_at DESC,s.id DESC) AS pos
+        FROM candidates c JOIN hot_topic_snapshot s ON s.id=c.id
+      ), picked AS (
+        SELECT id FROM latest UNION ALL
+        SELECT COALESCE(b.id, (SELECT id FROM hot_topic_snapshot WHERE platform=l.platform
+          AND fetched_at>=l.cutoff ORDER BY fetched_at DESC,id DESC LIMIT 1 OFFSET 1))
+        FROM latest l LEFT JOIN best b ON b.platform=l.platform AND b.pos=1
       )
-      .bind(
-        ...HOT_TOPIC_PLATFORMS,
-        Math.round(HOT_TOPIC_BASELINE_TARGET_AGE_MS / 1000),
-        Math.round(HOT_TOPIC_BASELINE_MIN_AGE_MS / 1000),
-      )
-      .all<SnapshotRow>();
-
-    // 每平台组装 [最新, 基准 ?? 上一轮]；没有足够旧的基准时退回上一轮，
-    // 只有一轮时只返回最新（服务层据此判定无对比）。
-    const grouped = new Map<
-      HotTopicPlatform,
-      { latest?: StoredHotTopicSnapshot; previous?: StoredHotTopicSnapshot; baseline?: StoredHotTopicSnapshot }
-    >();
+      SELECT s.id,s.platform,s.board_name,s.fetched_at,s.items_json FROM picked p
+      JOIN hot_topic_snapshot s ON s.id=p.id ORDER BY s.platform,s.fetched_at DESC,s.id DESC`)
+      .bind(...HOT_TOPIC_PLATFORMS, HOT_TOPIC_BASELINE_TARGET_AGE_MS / 1000,
+        HOT_TOPIC_BASELINE_MIN_AGE_MS / 1000).all<SnapshotRow>();
+    const perPlatform = new Map<HotTopicPlatform, StoredHotTopicSnapshot[]>();
+    const pickedById = new Map<number, StoredHotTopicSnapshot>();
     for (const row of snapshotRows) {
       if (!PLATFORM_SET.has(row.platform)) continue;
       const platform = row.platform as HotTopicPlatform;
       const snapshot: StoredHotTopicSnapshot = {
-        id: row.id,
-        platform,
-        boardName: row.board_name,
-        fetchedAt: row.fetched_at,
-        items: [],
+        id: row.id, platform, boardName: row.board_name, fetchedAt: row.fetched_at,
+        items: row.items_json == null ? [] : JSON.parse(row.items_json),
       };
-      const group = grouped.get(platform) ?? {};
-      if (row.pick_kind === 1) group.baseline = snapshot;
-      else if (row.pick_rank === 1) group.latest = snapshot;
-      else group.previous = snapshot;
-      grouped.set(platform, group);
-    }
-
-    const perPlatform = new Map<HotTopicPlatform, StoredHotTopicSnapshot[]>();
-    const pickedById = new Map<number, StoredHotTopicSnapshot>();
-    for (const [platform, group] of grouped) {
-      if (!group.latest) continue;
-      const pair = [group.latest, group.baseline ?? group.previous].filter(
-        (snapshot): snapshot is StoredHotTopicSnapshot => Boolean(snapshot),
-      );
+      const pair = perPlatform.get(platform) ?? [];
+      pair.push(snapshot);
       perPlatform.set(platform, pair);
-      for (const snapshot of pair) pickedById.set(snapshot.id, snapshot);
+      if (row.items_json == null) pickedById.set(row.id, snapshot);
     }
     if (pickedById.size === 0) return perPlatform;
 
@@ -197,28 +143,27 @@ export class D1HotTopicsMapper implements HotTopicsRepository {
   }
 
   async latestSnapshotFetchedAt(): Promise<string | null> {
-    const placeholders = HOT_TOPIC_PLATFORMS.map(() => "?").join(", ");
-    const row = await this.db
-      .prepare(
-        `SELECT MAX(fetched_at) AS fetched_at FROM hot_topic_snapshot
-         WHERE platform IN (${placeholders})`,
-      )
-      .bind(...HOT_TOPIC_PLATFORMS)
-      .first<{ fetched_at: string | null }>();
+    const platforms = HOT_TOPIC_PLATFORMS.map(() => "(?)").join(",");
+    const row = await this.db.prepare(`WITH platforms(platform) AS (VALUES ${platforms})
+      SELECT MAX((SELECT fetched_at FROM hot_topic_snapshot WHERE platform=p.platform
+        AND fetched_at >= (SELECT COALESCE(MAX(expired_before),'') FROM hot_topic_refresh_state)
+        ORDER BY fetched_at DESC LIMIT 1)) AS fetched_at FROM platforms p`)
+      .bind(...HOT_TOPIC_PLATFORMS).first<{ fetched_at: string | null }>();
     return row?.fetched_at ?? null;
   }
 
   async pruneSnapshots(cutoffIso: string): Promise<number> {
+    // One legacy board can cascade to 50 items with three indexes each. Drain
+    // only one per round; compact boards have no children. D1 enforces FKs.
     const results = await this.db.batch([
-      this.db
-        .prepare(
-          `DELETE FROM hot_topic_item WHERE snapshot_id IN
-             (SELECT id FROM hot_topic_snapshot WHERE fetched_at < ?)`,
-        )
-        .bind(cutoffIso),
-      this.db.prepare("DELETE FROM hot_topic_snapshot WHERE fetched_at < ?").bind(cutoffIso),
+      this.db.prepare(`UPDATE hot_topic_refresh_state SET expired_before=? WHERE id=1
+        AND (expired_before IS NULL OR expired_before<?)`).bind(cutoffIso, cutoffIso),
+      this.db.prepare(`DELETE FROM hot_topic_snapshot WHERE id IN (SELECT id FROM hot_topic_snapshot
+        WHERE items_json IS NULL AND fetched_at<? ORDER BY fetched_at LIMIT 1)`).bind(cutoffIso),
+      this.db.prepare(`DELETE FROM hot_topic_snapshot WHERE id IN (SELECT id FROM hot_topic_snapshot
+        WHERE items_json IS NOT NULL AND fetched_at<? ORDER BY fetched_at LIMIT 30)`).bind(cutoffIso),
     ]);
-    return results[1]?.meta.changes ?? 0;
+    return results[1].meta.changes + results[2].meta.changes;
   }
 
   async claimRefresh(nowIso: string, minIntervalMs: number, force: boolean): Promise<boolean> {

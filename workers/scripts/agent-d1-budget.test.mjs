@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getPlatformProxy } from 'wrangler';
 import { testD1 } from './test-d1.mjs';
+import { D1HotTopicsMapper } from '../services/content-automation/.test-build/mappers/d1-hot-topics-mapper.js';
+import { HOT_TOPIC_PLATFORMS } from '../services/content-automation/.test-build/interfaces/hot-topics.js';
 import { D1AdminConversationMapper } from '../services/agent/.test-build/mappers/d1-admin-conversation-mapper.js';
 import { D1AgentRunMapper } from '../services/agent/.test-build/mappers/d1-agent-run-mapper.js';
 import { D1AgentToolApprovalMapper } from '../services/agent/.test-build/mappers/d1-agent-tool-approval-mapper.js';
@@ -37,12 +39,12 @@ function metered(db, t) {
   };
 }
 
-test('D1 row budgets: 10k event export, idle outboxes and approvals', async t => {
+async function localBudget(t, service, run) {
   const dir = mkdtempSync(join(tmpdir(), 'agent-d1-budget-'));
   const configPath = join(dir, 'wrangler.json');
   writeFileSync(configPath, JSON.stringify({ name: 'agent-budget', compatibility_date: '2026-01-01',
     d1_databases: [{ binding: 'DB', database_name: 'local-test', database_id: 'local-test' }] }));
-  const source = testD1(new URL('../services/agent/migrations/', import.meta.url));
+  const source = testD1(new URL(`../services/${service}/migrations/`, import.meta.url));
   let proxy;
   try {
     proxy = await getPlatformProxy({ configPath, persist: false, envFiles: [] });
@@ -50,6 +52,17 @@ test('D1 row budgets: 10k event export, idle outboxes and approvals', async t =>
     // Copy the migrated schema only, including partial indexes and triggers.
     for (const { sql } of source.sqlite.prepare(`SELECT sql FROM sqlite_master
       WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid`).all()) await db.prepare(sql).run();
+    await run(db, metered(db, t));
+  } finally {
+    source.close();
+    await proxy?.dispose();
+    unlinkSync(configPath);
+    rmdirSync(dir);
+  }
+}
+
+test('D1 row budgets: 10k event export, idle outboxes and approvals', async t => {
+  await localBudget(t, 'agent', async (db, binding) => {
     const seq = 'WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<10000)';
     await db.prepare(`INSERT INTO agent_conversation(id,user_id,title,status,run_version) VALUES(1,2,'demo','running',1)`).run();
     await db.prepare(`${seq} INSERT INTO agent_event(conversation_id,run_version,event_type,data_content)
@@ -57,7 +70,7 @@ test('D1 row budgets: 10k event export, idle outboxes and approvals', async t =>
     await db.prepare(`${seq} INSERT INTO agent_turn(conversation_id,run_version,claim_id) SELECT 1,i,'old-'||i FROM seq`).run();
     await db.prepare(`${seq} INSERT INTO agent_model_charge(model_call_id,charge_json,delivered_at)
       SELECT 'old-'||i,'{}','2025-01-01' FROM seq`).run();
-    const binding = metered(db, t);
+
     const runs = new D1AgentRunMapper(binding);
     for (const rows of [await runs.pendingDispatches(), await runs.pendingApprovalDispatches(), await runs.pendingModelCharges()]) {
       assert.deepEqual(rows, []);
@@ -89,10 +102,39 @@ test('D1 row budgets: 10k event export, idle outboxes and approvals', async t =>
       assert.deepEqual([pending.eventId, decision.eventId, id], [base + 1, base + 2, base + 3]);
       binding.check(fail ? 'approval failure' : 'approval success', 100, 100);
     }
-  } finally {
-    source.close();
-    await proxy?.dispose();
-    unlinkSync(configPath);
-    rmdirSync(dir);
-  }
+  });
+});
+
+test('D1 row budgets: full 48h hot boards, one refresh and legacy drain', async t => {
+  await localBudget(t, 'content-automation', async (db, binding) => {
+    await db.prepare('INSERT INTO hot_topic_refresh_state(id) VALUES(1)').run();
+    await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<288)
+      INSERT INTO hot_topic_snapshot(platform, fetched_at, created_at, items_json)
+      SELECT value, strftime('%Y-%m-%dT%H:%M:%fZ','2026-12-15', '-'||(i*10)||' minutes'),'now','[]'
+      FROM json_each(?) CROSS JOIN seq`).bind(JSON.stringify(HOT_TOPIC_PLATFORMS)).run();
+    for (const day of [1, 2]) {
+      const { id } = await db.prepare(`INSERT INTO hot_topic_snapshot(platform,fetched_at,created_at)
+        VALUES('weibo',?,'now') RETURNING id`).bind(`2026-12-0${day}`).first();
+      await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<50)
+        INSERT INTO hot_topic_item(snapshot_id,platform,rank,title,normalized_title)
+        SELECT ?,'weibo',i,'item'||i,'item'||i FROM seq`).bind(id).run();
+    }
+    const repo = new D1HotTopicsMapper(binding);
+    const items = Array.from({ length: 50 }, (_, i) => ({ rank: i+1, title: 'item'+i, normalizedTitle: 'item'+i,
+      evidence: { likes: i }, hot: 30, hotLabel: '', url: '', category: null, tag: null }));
+    const fetchedAt = '2026-12-15T00:00:00.000Z';
+    for (const platform of HOT_TOPIC_PLATFORMS) await repo.saveSnapshot({ platform, boardName: platform, fetchedAt }, items);
+    binding.check('15 boards of 50 items', 400, 80);
+    await repo.pruneSnapshots('2026-12-13T00:10:00.000Z');
+    binding.check('expiry including one 50-item legacy board', 1500, 300);
+    assert.equal((await db.prepare('SELECT COUNT(*) n FROM hot_topic_item').first()).n, 50);
+    assert.equal(await repo.latestSnapshotFetchedAt(), fetchedAt);
+    const boards = await repo.latestAndBaselineSnapshots();
+    assert.equal(boards.size, HOT_TOPIC_PLATFORMS.length);
+    for (const pair of boards.values()) {
+      assert.deepEqual(pair[0].items, items);
+      assert.equal(pair[1].fetchedAt, '2026-12-14T23:00:00.000Z');
+    }
+    binding.check('freshness and latest/baseline for all platforms', 1000, 0);
+  });
 });

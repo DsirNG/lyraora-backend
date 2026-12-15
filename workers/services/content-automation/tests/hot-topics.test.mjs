@@ -32,6 +32,7 @@ function testDb(seed) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(readFileSync(new URL("../migrations/0024_hot_topics.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("../migrations/0025_hot_topic_evidence.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("../migrations/0026_hot_topic_compact.sql", import.meta.url), "utf8"));
   if (seed) {
     sqlite.exec(readFileSync(new URL("../migrations/0001_publishing.sql", import.meta.url), "utf8"));
     sqlite.exec("INSERT INTO blog_category(id,name) VALUES ('c','test')");
@@ -642,4 +643,27 @@ test("D1: authentic metric pairings survive refresh, missing followers are unkno
   assert.equal(research.coverage.find(c=>c.platform==="zhihu").status,"missing");
   assert.equal((await service.queryFlat({platform:"zhihu"},42)).topics.length,0);
   assert.deepEqual((await service.boards({})).boards.map(b=>b.platform),["bilibili"]);
+});
+
+test('mixed snapshots preserve evidence, newer baseline ties, deduplication and logical expiry', async () => {
+  const db = testDb();
+  const repo = new D1HotTopicsMapper(db);
+  for (const [id, stamp] of [[1,'01:55'],[2,'02:05']]) {
+    await db.prepare(`INSERT INTO hot_topic_snapshot(id,platform,board_name,fetched_at,item_count,created_at)
+      VALUES(?,'weibo','weibo榜',?,1,'now')`).bind(id, `2026-12-14T${stamp}:00.000Z`).run();
+    await db.prepare(`INSERT INTO hot_topic_item(snapshot_id,platform,rank,title,normalized_title,evidence_json)
+      VALUES(?,'weibo',1,'legacy','legacy','{"likes":17}')`).bind(id).run();
+  }
+  const items = dedupeItems([item(1,'current',{evidence:{likes:25}})]);
+  const latest = board('weibo', NOW.toISOString(), items);
+  const id = await repo.saveSnapshot(latest, items);
+  assert.equal(await repo.saveSnapshot(latest, []), id);
+  const pair = (await repo.latestAndBaselineSnapshots()).get('weibo');
+  assert.equal(pair[0].items[0].evidence.likes, 25);
+  assert.equal(pair[1].id, 2);
+  assert.equal(pair[1].items[0].evidence.likes, 17);
+  await repo.pruneSnapshots('2026-12-15T00:00:00.000Z');
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM hot_topic_snapshot').first()).n, 1);
+  assert.equal(await repo.latestSnapshotFetchedAt(), null);
+  assert.equal((await repo.latestAndBaselineSnapshots()).size, 0);
 });

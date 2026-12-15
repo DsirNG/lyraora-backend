@@ -70,3 +70,12 @@ scheduled refreshes run at most hourly. Apply it to Content Automation D1
 before enabling `HOT_TOPICS_ENABLED` (default off); the aggregator source is
 third-party data without commercial authorization, see
 `src/mappers/hot-topics-source-mapper.ts`.
+
+`0026_hot_topic_compact.sql` is additive; apply before the compact writer. Each
+10-minute refresh stores up to 50 ranked items per board in one snapshot row.
+Readers use legacy children for NULL payloads only. The 48h visibility cutoff
+advances atomically with bounded cleanup (one legacy and up to 30 compact boards
+per successful refresh). Old public cache rows can remain on disk while draining;
+saved topics are independent. Do not mass-delete historical rows or restore the
+entire shared content database to revert a Worker. For rollback retain the dual
+reader and bounded cleanup and revert only the writer to the prior implementation.

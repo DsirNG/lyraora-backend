@@ -182,7 +182,7 @@ export interface HotTopicsRepository {
   latestAndBaselineSnapshots(): Promise<Map<HotTopicPlatform, StoredHotTopicSnapshot[]>>;
   /** 全部平台中最新快照的 fetched_at；无快照返回 null。供查询前新鲜度检查。 */
   latestSnapshotFetchedAt(): Promise<string | null>;
-  /** 清理早于 cutoffIso 的快照及其条目，返回删除的快照数。 */
+  /** 立即隐藏早于 cutoffIso 的快照，分批清理并返回本轮实际删除的快照数。 */
   pruneSnapshots(cutoffIso: string): Promise<number>;
   /**
    * 原子抢占刷新名额：距上次尝试不足 minIntervalMs 时返回 false。
