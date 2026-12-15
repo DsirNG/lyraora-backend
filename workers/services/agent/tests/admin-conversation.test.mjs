@@ -24,8 +24,15 @@ test("admin diagnostics read another owner's messages with stable cursors, tool 
     assert.equal((await handleAdminConversationRequest(request("", ""), service)).status, 401);
     assert.equal((await handleAdminConversationRequest(request("", "USER"), service)).status, 403);
     assert.equal((await handleAdminConversationRequest(request("", "ADMIN", "POST"), service)).status, 405);
-    for (const suffix of ["?limit=51", "?afterId=-1", "?untilId=1e3", "?section=other", "?limit=0", "?afterId=9007199254740992"])
+    for (const suffix of ["?pageOnly=1", "?limit=51", "?afterId=-1", "?untilId=1e3", "?section=other", "?limit=0", "?afterId=9007199254740992"])
       assert.equal((await handleAdminConversationRequest(request(suffix), service)).status, 400);
+    db.sqlite.exec(`INSERT INTO agent_event(conversation_id,run_version,event_type,data_content) VALUES
+      (276,1,'delta','OTHER_PRIVATE'),(275,2,'delta','Bearer SECRET'),(275,2,'delta','NEWER')`);
+    const exportResponse = await handleAdminConversationRequest(request("?section=events&afterId=1&untilId=3&pageOnly=1"), service);
+    const exported = (await exportResponse.json()).data;
+    assert.equal(exported.counts, undefined);
+    assert.deepEqual(exported.records.map(r => r.id), [3]);
+    assert.equal(exported.records[0].data_content, "Bearer [REDACTED]");
     const response = await handleAdminConversationRequest(request("?limit=1"), service);
     assert.equal(response.headers.get("cache-control"), "no-store");
     const { data } = await response.json();

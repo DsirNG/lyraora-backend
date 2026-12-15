@@ -4,6 +4,7 @@ export interface DiagnosticQuery {
   afterId: number;
   untilId: number | null;
   limit: number;
+  pageOnly?: boolean;
 }
 export interface AdminConversationRepository {
   inspect(id: number, query: DiagnosticQuery): Promise<Record<string, unknown> | null>;
