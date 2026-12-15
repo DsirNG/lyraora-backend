@@ -457,3 +457,87 @@ test("createPrivateOssMediaSigner refreshes both bare and expired-signed private
   assert.match(refreshedContent, /https:\/\/api\.dinqor\.cn\/api\/public\/blog\/media\/1\/2026\/12\/proxy\.png/);
   assert.match(refreshedContent, /https:\/\/cdn\.example\.com\/keep\.png/);
 });
+
+test("record-generated deduplicates retries by idempotency key and recovers from orphaned storage 409", async () => {
+  const { service, rows, uploaded, storage } = setup();
+  const idempotencyKey = "8d74084c-62a5-489b-9591-9979fb858daf";
+  const headers = {
+    "content-type": "application/octet-stream",
+    "x-dinqor-user-id": "42",
+    "x-dinqor-original-name": encodeURIComponent("agent-image.png"),
+    "x-dinqor-content-type": "image/png",
+    "x-dinqor-idempotency-key": idempotencyKey,
+    "x-dinqor-idempotency-month": "2026/12",
+  };
+  const first = await handleBlogMediaRequest(new Request("https://content/internal/content/media/record-generated", {
+    method: "POST", headers: { ...headers, "x-dinqor-retry-attempt": "1" }, body: tinyPng,
+  }), service, "https://api.example/api/public/blog/media");
+  assert.equal(first.status, 200);
+  const firstAsset = await first.json();
+  assert.equal(firstAsset.storedName, `42/2026/12/${idempotencyKey}.png`);
+  assert.equal(uploaded.length, 1);
+  assert.equal(rows.length, 1);
+
+  const retry = await handleBlogMediaRequest(new Request("https://content/internal/content/media/record-generated", {
+    method: "POST", headers: { ...headers, "x-dinqor-retry-attempt": "2" }, body: tinyPng,
+  }), service, "https://api.example/api/public/blog/media");
+  assert.equal(retry.status, 200);
+  const retryAsset = await retry.json();
+  assert.equal(retryAsset.id, firstAsset.id);
+  assert.equal(uploaded.length, 1);
+  assert.equal(rows.length, 1);
+
+  const conflictOwner = await handleBlogMediaRequest(new Request("https://content/internal/content/media/record-generated", {
+    method: "POST", headers: { ...headers, "x-dinqor-user-id": "99" }, body: tinyPng,
+  }), service);
+  // Different user produces a different user-prefixed objectKey (99/2026/12/...), whereas mismatched bytes for same user conflicts:
+  assert.equal(conflictOwner.status, 200);
+  const paddedPng = new Uint8Array([...tinyPng, 0]);
+  const conflictSize = await handleBlogMediaRequest(new Request("https://content/internal/content/media/record-generated", {
+    method: "POST", headers, body: paddedPng,
+  }), service);
+  assert.equal(conflictSize.status, 409);
+
+  // Orphaned pending upload in storage-service (409 without D1 row) allocates a fresh object key and succeeds.
+  const orphanKey = "11111111-2222-3333-4444-555555555555";
+  const baseUpload = storage.upload;
+  let seenKeys = [];
+  storage.upload = async (key, bytes, type) => {
+    seenKeys.push(key);
+    if (key.endsWith(`${orphanKey}.png`)) {
+      const err = new Error("Upload pending reconciliation");
+      err.status = 409;
+      throw err;
+    }
+    return baseUpload(key, bytes, type);
+  };
+  const recovered = await service.uploadImage({
+    userId: 42, bytes: tinyPng, originalName: "recovered.png", contentType: "image/png",
+    sourceType: "agent_generated", idempotencyKey: orphanKey, idempotencyMonth: "2026/12", retryAttempt: 2,
+  });
+  assert.equal(seenKeys.length, 2);
+  assert.equal(seenKeys[0], `42/2026/12/${orphanKey}.png`);
+  assert.notEqual(recovered.storedName, `42/2026/12/${orphanKey}.png`);
+});
+
+test("writeStorageObject queues and retries 429 Storage busy responses before succeeding", async () => {
+  const { writeStorageObject } = await import("@dinqor/worker-runtime/object-storage");
+  let attempts = 0;
+  const pauses = [];
+  mock.method(globalThis, "fetch", async () => {
+    attempts++;
+    if (attempts < 3) return Response.json({ code: 429, message: "Storage busy", data: null }, { status: 429 });
+    return Response.json({ code: 200, message: "success", data: { id: "ok" } }, { status: 200 });
+  });
+  await writeStorageObject(
+    { STORAGE_SERVICE_URL: "https://storage.example", STORAGE_SERVICE_TOKEN: "token", STORAGE_SERVICE_ENABLED: "true" },
+    "agent.image",
+    "42/2026/12/test.png",
+    tinyPng,
+    "image/png",
+    "42",
+    async (ms) => { pauses.push(ms); },
+  );
+  assert.equal(attempts, 3);
+  assert.equal(pauses.length, 2);
+});

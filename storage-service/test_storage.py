@@ -323,6 +323,32 @@ class StorageTests(unittest.TestCase):
         response = self.client.put('/v1/admin/rules/agent.document', headers=self.admin, json={'extensions': 'pdf'})
         self.assertEqual(response.status_code, 400)
 
+    def test_slot_queue_waits_for_available_slot_and_times_out_with_429(self):
+        import asyncio
+        self.store.seed_rules('test')
+        headers = {**self.service, 'content-type': 'image/png'}
+
+        async def exercise_queue():
+            gate = asyncio.Semaphore(1)
+            await gate.acquire()
+            transport = httpx.ASGITransport(app=app.app)
+            async with httpx.AsyncClient(transport=transport, base_url='http://testserver') as async_client:
+                with patch.object(app, 'slots', gate), patch.dict(os.environ, {'STORAGE_SLOT_WAIT_SECONDS': '0.05'}):
+                    busy = await async_client.put('/v1/objects/agent.image', params={'key': '42/2026/12/busy.png'}, headers=headers, content=b'png')
+                    self.assertEqual(busy.status_code, 429)
+                    self.assertEqual(busy.json()['code'], 429)
+
+                with patch.object(app, 'slots', gate), patch.dict(os.environ, {'STORAGE_SLOT_WAIT_SECONDS': '2'}):
+                    async def release_soon():
+                        await asyncio.sleep(0.05)
+                        gate.release()
+                    releaser = asyncio.create_task(release_soon())
+                    queued = await async_client.put('/v1/objects/agent.image', params={'key': '42/2026/12/queued.png'}, headers=headers, content=b'png')
+                    await releaser
+                    self.assertEqual(queued.status_code, 200, queued.text)
+
+        asyncio.run(exercise_queue())
+
 
 if __name__ == '__main__':
     unittest.main()

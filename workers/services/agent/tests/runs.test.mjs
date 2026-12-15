@@ -3125,3 +3125,75 @@ test('a fresh project turn receives bounded sibling excerpts and retrieves old u
   assert.equal(count,2);
   assert.doesNotMatch(JSON.stringify(state.events),/乳牙用红线拴着/);
 });
+
+test('10-item image_generate batch queues through at most 4 concurrent tasks and completes all 10 in order', async () => {
+  const { repository, state } = createRepository();
+  repository.listEventsAfter = async (_cid, _rv, afterId) =>
+    state.events
+      .filter((e) => e.id > afterId)
+      .map((e) => ({ id: e.id, eventType: e.eventType, dataContent: JSON.stringify(e.data) }));
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let startedCount = 0;
+  const imageTasks = {
+    async start(task) {
+      startedCount++;
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      const seq = startedCount;
+      setTimeout(() => {
+        inFlight--;
+        void repository.appendEvent(task.conversationId, task.runVersion, 'tool_result', {
+          tool: 'image_generate',
+          invocationId: task.invocationId,
+          result: {
+            ok: true,
+            assetId: 500 + seq,
+            title: task.args.title,
+            url: `https://cdn.example/${500 + seq}.png`,
+            contentType: 'image/png',
+          },
+        });
+      }, 15);
+    },
+  };
+  const imagesStub = {
+    batchCount() { return 1; },
+    async generate() { throw new Error('must use durable imageTasks'); },
+    async findOwned(_u, id) { return { assetId: id, url: `https://cdn.example/${id}.png`, title: `img-${id}`, contentType: 'image/png' }; },
+  };
+  const service = new AgentRunService(
+    repository,
+    { async candidates() { return { managed: true, endpoints: [{ providerId: 1, baseUrl: 'https://models.example/v1', apiKey: 'test', model: 'test', apiStyle: 'CHAT_COMPLETIONS' }] }; } },
+    { async ensureAvailable() { return true; }, async chargeTokens() {} },
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    imagesStub, undefined, imageTasks,
+  );
+
+  let modelStep = 0;
+  mock.method(globalThis, 'fetch', async () => {
+    modelStep++;
+    const delta = modelStep === 1
+      ? {
+          tool_calls: Array.from({ length: 10 }, (_, idx) => ({
+            index: idx,
+            id: `call_${idx + 1}`,
+            function: {
+              name: 'image_generate',
+              arguments: JSON.stringify({ title: `第${idx + 1}页`, prompt: `scene-${idx + 1}` }),
+            },
+          })),
+        }
+      : { content: '10 张图片已全部按队列生成并入库。' };
+    return new Response(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`, {
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  });
+
+  const version = await service.claimTurn(42, 7, '请生成 10 张系列故事插画', []);
+  assert.deepEqual(await service.executeTurn(42, 7, version, () => {}), { ok: true });
+  assert.equal(startedCount, 10);
+  assert.ok(maxInFlight <= 4, `expected max concurrent image tasks <= 4, got ${maxInFlight}`);
+  assert.equal(state.events.filter((e) => e.eventType === 'tool_result' && e.data?.tool === 'image_generate').length, 10);
+});

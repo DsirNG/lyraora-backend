@@ -246,6 +246,9 @@ export class BlogMediaService {
     fromAgentAttachment?: boolean;
     agentTaskId?: number | null;
     generationMeta?: string | null;
+    idempotencyKey?: string | null;
+    idempotencyMonth?: string | null;
+    retryAttempt?: number;
   }): Promise<BlogMediaAsset> {
     safeUserId(input.userId);
     if (!(input.bytes instanceof Uint8Array) || input.bytes.byteLength === 0) {
@@ -267,9 +270,56 @@ export class BlogMediaService {
     }
     const suffix = contentType === "image/jpeg" ? "jpg" : contentType.slice("image/".length);
     const now = new Date();
-    const objectKey = `${input.userId}/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}/${crypto.randomUUID()}.${suffix}`;
-    const stored = await this.storage.upload(objectKey, input.bytes, contentType, input.sourceType === "agent_generated" ? "agent.image" : input.fromAgentAttachment ? "agent.attachment-image" : "blog.media");
+    const yearMonth = input.idempotencyMonth && /^\d{4}\/(?:0[1-9]|1[0-2])$/.test(input.idempotencyMonth)
+      ? input.idempotencyMonth
+      : `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+    const validIdempotencyKey = input.idempotencyKey
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.idempotencyKey)
+      ? input.idempotencyKey.toLowerCase()
+      : null;
+    const matchIdempotentAsset = async (candidateKey: string): Promise<BlogMediaAsset | null> => {
+      const existing = await this.repository.findPublicByStoredName(candidateKey);
+      if (!existing) return null;
+      if (existing.userId !== input.userId || existing.size !== input.bytes.byteLength || existing.contentType !== contentType) {
+        throw new BlogMediaInputError("图片幂等键冲突", 409);
+      }
+      return existing;
+    };
+
+    let objectKey = `${input.userId}/${yearMonth}/${validIdempotencyKey ?? crypto.randomUUID()}.${suffix}`;
+    const primaryObjectKey = validIdempotencyKey ? objectKey : null;
+    if (primaryObjectKey) {
+      const existing = await matchIdempotentAsset(primaryObjectKey);
+      if (existing) return existing;
+    }
+
+    const purpose = input.sourceType === "agent_generated"
+      ? "agent.image"
+      : input.fromAgentAttachment ? "agent.attachment-image" : "blog.media";
+    let stored: Awaited<ReturnType<BlogMediaStorage["upload"]>>;
     try {
+      stored = await this.storage.upload(objectKey, input.bytes, contentType, purpose);
+    } catch (error) {
+      const status = typeof (error as { status?: unknown })?.status === "number"
+        ? (error as { status: number }).status
+        : undefined;
+      if (primaryObjectKey && status === 409) {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        const existing = await matchIdempotentAsset(primaryObjectKey);
+        if (existing) return existing;
+        // Previous attempt left a pending record in storage-service without completing D1 insert; allocate a fresh object key.
+        objectKey = `${input.userId}/${yearMonth}/${crypto.randomUUID()}.${suffix}`;
+        stored = await this.storage.upload(objectKey, input.bytes, contentType, purpose);
+      } else {
+        throw error;
+      }
+    }
+
+    try {
+      if (primaryObjectKey && objectKey === primaryObjectKey && (input.retryAttempt ?? 1) > 1) {
+        const existing = await matchIdempotentAsset(primaryObjectKey);
+        if (existing) return existing;
+      }
       const dimensions = imageDimensions(input.bytes, contentType);
       return await this.repository.insert({
         userId: input.userId,

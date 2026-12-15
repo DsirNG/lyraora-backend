@@ -749,3 +749,30 @@ test("owned media retries a truncated body once without changing ownership or as
   assert.equal((await media.readOwned(42,386)).bytes.length,3);
   assert.equal(calls,2);
 });
+
+test("recordGenerated preserves idempotency headers across 429, 503 and timeout retries", async () => {
+  const seen = [];
+  const pauses = [];
+  mock.method(globalThis, "fetch", async (_url, init) => {
+    seen.push(init.headers);
+    if (seen.length === 1) throw new DOMException("timed out", "TimeoutError");
+    if (seen.length === 2) return new Response("busy", { status: 429 });
+    if (seen.length === 3) return new Response("unavailable", { status: 503 });
+    return Response.json({ id: 487, url: "https://cdn.example/487.png", width: 1024, height: 1365, contentType: "image/png" });
+  });
+  const mapper = new ContentAgentMediaMapper(
+    { CONTENT_AUTOMATION_SERVICE_URL: "https://content.example", CONTENT_AUTOMATION_SERVICE_TOKEN: "service-token" },
+    async (ms) => { pauses.push(ms); },
+  );
+  const asset = await mapper.recordGenerated(42, "agent-image.png", "image/png", new Uint8Array([1, 2, 3]), '{"title":"19｜送不走"}');
+  assert.equal(asset.id, 487);
+  assert.equal(seen.length, 4);
+  assert.equal(pauses.length, 3);
+  const key = seen[0]["x-dinqor-idempotency-key"];
+  const month = seen[0]["x-dinqor-idempotency-month"];
+  assert.match(key, /^[0-9a-f-]{36}$/i);
+  assert.match(month, /^\d{4}\/\d{2}$/);
+  assert.deepEqual(seen.map(h => h["x-dinqor-idempotency-key"]), [key, key, key, key]);
+  assert.deepEqual(seen.map(h => h["x-dinqor-idempotency-month"]), [month, month, month, month]);
+  assert.deepEqual(seen.map(h => h["x-dinqor-retry-attempt"]), ["1", "2", "3", "4"]);
+});

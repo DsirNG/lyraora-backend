@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import time
+from contextlib import asynccontextmanager
 from functools import lru_cache
 
 import httpx
@@ -19,6 +20,31 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 slots = asyncio.Semaphore(4)
 url_slots = asyncio.Semaphore(16)
 large_slots = asyncio.Semaphore(1)
+
+
+def slot_wait_seconds():
+    try:
+        return max(0.0, float(os.environ.get('STORAGE_SLOT_WAIT_SECONDS', '25')))
+    except ValueError:
+        return 25.0
+
+
+@asynccontextmanager
+async def reserve_slot(gate):
+    wait = slot_wait_seconds()
+    if wait <= 0:
+        if gate.locked():
+            raise StorageError(429, 'Storage busy')
+        await gate.acquire()
+    else:
+        try:
+            await asyncio.wait_for(gate.acquire(), timeout=wait)
+        except asyncio.TimeoutError:
+            raise StorageError(429, 'Storage busy') from None
+    try:
+        yield
+    finally:
+        gate.release()
 
 
 @lru_cache
@@ -261,9 +287,7 @@ async def business_object(request: Request, purpose: str):
     if request.method == 'PUT':
         if purpose == 'agent.attachment':
             raise StorageError(405, 'Use the attachment upload endpoint')
-        if gate.locked():
-            raise StorageError(429, 'Storage busy')
-        async with gate:
+        async with reserve_slot(gate):
             data = await body(request, size_limit(purpose))
             parts = key.split('/')
             key_owner = parts[1] if purpose == 'blog.article' and len(parts) > 2 else parts[0]
@@ -319,9 +343,7 @@ async def business_object(request: Request, purpose: str):
         raise StorageError(404, 'Object not found')
 
     access_gate = url_slots if operation == 'url' else gate
-    if access_gate.locked():
-        raise StorageError(429, 'Storage busy')
-    async with access_gate:
+    async with reserve_slot(access_gate):
         return await asyncio.to_thread(access)
 
 
@@ -351,9 +373,7 @@ if os.getenv('SANDBOX_TRANSFER_ENABLED') == '1':
     async def sandbox_transfer(request: Request):
         authorize(request)
         data = await payload(request, 4096)
-        if slots.locked():
-            raise StorageError(429, 'Storage busy')
-        async with slots:
+        async with reserve_slot(slots):
             return result(await asyncio.to_thread(sandbox_exchange.transfer, store(), data))
 
 
@@ -363,9 +383,7 @@ async def upload(request: Request):
     purpose = request.headers.get('x-storage-purpose', 'agent.attachment')
     if purpose not in ('agent.attachment', 'agent.presentation'):
         raise StorageError(400, 'Invalid attachment purpose')
-    if slots.locked():
-        raise StorageError(429, 'Storage busy')
-    async with slots:
+    async with reserve_slot(slots):
         data = await body(request, 20 * 1024 * 1024)
         from urllib.parse import unquote
         row = await asyncio.to_thread(store().upload, request.headers.get('x-owner', ''), purpose,
@@ -382,9 +400,7 @@ async def document(request: Request):
         raise StorageError(400, 'Invalid document')
     if not isinstance(data.get('name'), str) or not data['name'].endswith('.' + data['format']):
         raise StorageError(400, 'Document name must match format')
-    if slots.locked():
-        raise StorageError(429, 'Storage busy')
-    async with slots:
+    async with reserve_slot(slots):
         # Fixed operator-configured URL, never a caller-supplied URL. Converter stays offline.
         url = os.environ.get('DOCUMENT_CONVERTER_URL', '').rstrip('/')
         token = os.environ.get('DOCUMENT_CONVERTER_TOKEN', '')
@@ -441,7 +457,5 @@ async def file_content(request: Request, identifier: str):
         if value is None:
             raise StorageError(404, 'Object not found')
         return Response(content=value[0], media_type=row['content_type'])
-    if slots.locked():
-        raise StorageError(429, 'Storage busy')
-    async with slots:
+    async with reserve_slot(slots):
         return await asyncio.to_thread(read)

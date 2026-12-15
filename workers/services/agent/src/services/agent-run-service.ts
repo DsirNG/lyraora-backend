@@ -2980,13 +2980,25 @@ export class AgentRunService {
         if (canRunConcurrently) {
           const subtaskTotal = preparedBatch.filter((item) => item.call.name === "delegate_subtask").length;
           let subtaskSeq = 0;
-          const batchOutcomes = await Promise.all(preparedBatch.map((item, batchIndex) => {
-            const subtaskOpts = item.call.name === "delegate_subtask" && subtaskTotal > 1
-              ? { parallelIndex: ++subtaskSeq, skipChildSynthesis: true }
-              : undefined;
-            return runPreparedItem(item, batchIndex, subtaskOpts);
+          const isImageBatch = preparedBatch.some(
+            (item) => item.call.name === "image_generate" || item.call.name === "image_edit",
+          );
+          const concurrencyLimit = isImageBatch ? 4 : preparedBatch.length;
+          const batchOutcomes = new Array<Awaited<ReturnType<typeof runPreparedItem>>>(preparedBatch.length);
+          let nextBatchCursor = 0;
+          await Promise.all(Array.from({ length: Math.min(concurrencyLimit, preparedBatch.length) }, async () => {
+            while (nextBatchCursor < preparedBatch.length) {
+              const batchIndex = nextBatchCursor++;
+              const item = preparedBatch[batchIndex]!;
+              const subtaskOpts = item.call.name === "delegate_subtask" && subtaskTotal > 1
+                ? { parallelIndex: ++subtaskSeq, skipChildSynthesis: true }
+                : undefined;
+              const outcome = await runPreparedItem(item, batchIndex, subtaskOpts);
+              batchOutcomes[batchIndex] = outcome;
+              if (outcome.halted) break;
+            }
           }));
-          const halted = batchOutcomes.find((entry) => entry.halted);
+          const halted = batchOutcomes.find((entry) => entry?.halted);
           if (halted?.outcome) return halted.outcome;
         } else {
           let serialCost = estimatedSubrequests + 2;

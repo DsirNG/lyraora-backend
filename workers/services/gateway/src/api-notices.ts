@@ -394,6 +394,7 @@ MCP 服务器重定向已拒绝|The MCP server redirect was rejected
 图片生成失败，请重试。|Image generation failed. Please try again.
 图片生成模型调用失败，请检查图片模型接口配置或供应商状态|Image generation failed. Check the model API configuration or provider status
 图片已经生成，但保存到素材库失败|The image was generated but could not be saved to the media library
+图片幂等键冲突|Image idempotency key conflict
 图片已经保存到素材库，但积分扣费记录失败|The image was saved, but its points charge could not be recorded
 图片素材 ID 无效|Invalid image asset ID
 找不到属于当前用户的图片素材|No image asset belonging to you was found

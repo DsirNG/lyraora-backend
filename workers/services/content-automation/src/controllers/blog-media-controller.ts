@@ -367,6 +367,10 @@ export async function handleBlogMediaRequest(
     const taskValue = request.headers.get("x-dinqor-agent-task-id");
     const taskId = taskValue ? Number(taskValue) : null;
     const contentType = request.headers.get("x-dinqor-content-type") ?? "";
+    const idempotencyKey = request.headers.get("x-dinqor-idempotency-key")?.trim() || null;
+    const idempotencyMonth = request.headers.get("x-dinqor-idempotency-month")?.trim() || null;
+    const retryHeader = request.headers.get("x-dinqor-retry-attempt")?.trim();
+    const retryAttempt = retryHeader ? Number(retryHeader) : 1;
     let originalName = request.headers.get("x-dinqor-original-name");
     let generationMeta = request.headers.get("x-dinqor-generation-meta");
     try {
@@ -375,12 +379,18 @@ export async function handleBlogMediaRequest(
     } catch { return apiError(400, "图片生成元数据格式无效"); }
     if (!Number.isSafeInteger(userId) || userId < 1
       || taskId !== null && (!Number.isSafeInteger(taskId) || taskId < 1)
+      || (idempotencyKey !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idempotencyKey))
+      || (idempotencyMonth !== null && !/^\d{4}\/(?:0[1-9]|1[0-2])$/.test(idempotencyMonth))
+      || (!Number.isSafeInteger(retryAttempt) || retryAttempt < 1 || retryAttempt > 20)
       || !contentType) return apiError(400, "图片生成信息无效");
-    const bytes = await readBytes(request, MAX_IMAGE_BYTES);
-    if (!bytes) return apiError(413, "图片内容为空或超过 10MB");
+    const bytes = await readBytes(request, MAX_INTERNAL_IMAGE_BYTES);
+    if (!bytes) return apiError(413, "图片内容为空或超过 20MB");
     try {
-      const asset = await service.uploadImage({ userId, bytes, originalName, contentType,
-        sourceType: "agent_generated", agentTaskId: taskId, generationMeta });
+      const asset = await service.uploadImage({
+        userId, bytes, originalName, contentType,
+        sourceType: "agent_generated", agentTaskId: taskId, generationMeta,
+        idempotencyKey, idempotencyMonth, retryAttempt,
+      });
       return jsonResponse(await publicMediaAsset(request, asset, publicMediaBaseUrl, service));
     } catch (error) { return errorResponse(error); }
   }

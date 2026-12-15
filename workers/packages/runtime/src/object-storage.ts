@@ -35,7 +35,7 @@ export async function storageObject(env: ObjectStorageEnvironment, purpose: stri
   const headers = new Headers({ authorization: "Bearer " + env.STORAGE_SERVICE_TOKEN });
   if (options.owner) headers.set("x-owner", options.owner);
   if (options.contentType) headers.set("content-type", options.contentType);
-  const timeout = AbortSignal.timeout(30_000);
+  const timeout = AbortSignal.timeout(method === "PUT" ? 45_000 : 30_000);
   let response: Response;
   try {
     response = await fetch(url, { method, headers, body: options.bytes ? new Uint8Array(options.bytes).buffer : undefined,
@@ -51,11 +51,31 @@ export async function storageObject(env: ObjectStorageEnvironment, purpose: stri
   return response;
 }
 
-export async function writeStorageObject(env: ObjectStorageEnvironment, purpose: string, key: string,
-  bytes: Uint8Array, contentType: string, owner?: string) {
-  const response = await storageObject(env, purpose, key, "PUT", { bytes, contentType, owner });
-  await response.body?.cancel();
-  if (!response.ok) throw new ManagedObjectError(response.status);
+export async function writeStorageObject(
+  env: ObjectStorageEnvironment,
+  purpose: string,
+  key: string,
+  bytes: Uint8Array,
+  contentType: string,
+  owner?: string,
+  pause: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+) {
+  const queueBackoffsMs = [1200, 2500, 5000, 8000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await storageObject(env, purpose, key, "PUT", { bytes, contentType, owner });
+      await response.body?.cancel();
+      if (!response.ok) throw new ManagedObjectError(response.status);
+      return;
+    } catch (error) {
+      if (error instanceof ManagedObjectError && error.status === 429 && attempt < queueBackoffsMs.length) {
+        const jitter = Math.floor(Math.random() * 400);
+        await pause(queueBackoffsMs[attempt]! + jitter);
+        continue;
+      }
+      throw error;
+    }
+  }
 }
 
 export async function deleteStorageObject(env: ObjectStorageEnvironment, purpose: string, key: string) {

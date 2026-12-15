@@ -15,7 +15,11 @@ function internalEndpoint(baseUrl: string | undefined, path: string): URL {
 
 /** Cross-account HTTPS mapper for Content-owned media assets. */
 export class ContentAgentMediaMapper implements AgentMediaAssetPort, AgentImageMediaPort {
-  constructor(private readonly env: AgentEnvironment) {}
+  constructor(
+    private readonly env: AgentEnvironment,
+    private readonly pause: (milliseconds: number) => Promise<void> =
+      (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  ) {}
 
   async uploadImage(userId: number, originalName: string, contentType: string, bytes: Uint8Array): Promise<{ id: number; url: string }> {
     if (!this.env.CONTENT_AUTOMATION_SERVICE_TOKEN) throw new Error("Content media contract is not configured");
@@ -72,8 +76,11 @@ export class ContentAgentMediaMapper implements AgentMediaAssetPort, AgentImageM
     generationMeta: string,
   ): Promise<AgentImageAsset> {
     if (!this.env.CONTENT_AUTOMATION_SERVICE_TOKEN) throw new Error("Content media contract is not configured");
-    const maxAttempts = 4;
-    const retryBaseDelaysMs = [600, 1500, 3000];
+    const idempotencyKey = crypto.randomUUID();
+    const now = new Date();
+    const idempotencyMonth = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+    const maxAttempts = 5;
+    const retryBaseDelaysMs = [1200, 2800, 6000, 10_000];
     let response: Response | null = null;
     let lastError = "unknown";
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -90,29 +97,33 @@ export class ContentAgentMediaMapper implements AgentMediaAssetPort, AgentImageM
             "x-dinqor-content-type": contentType,
             "x-dinqor-original-name": encodeURIComponent(originalName),
             "x-dinqor-generation-meta": encodeURIComponent(generationMeta),
+            "x-dinqor-idempotency-key": idempotencyKey,
+            "x-dinqor-idempotency-month": idempotencyMonth,
+            "x-dinqor-retry-attempt": String(attempt),
           },
           body,
           redirect: "manual",
-          signal: AbortSignal.timeout(30_000),
+          signal: AbortSignal.timeout(65_000),
         });
       } catch (err) {
         lastError = err instanceof Error ? err.name : "NetworkError";
         console.warn("agent.image.record-generated.retry", { attempt, maxAttempts, error: lastError, bytes: bytes.byteLength });
         if (attempt < maxAttempts) {
-          const base = retryBaseDelaysMs[attempt - 1] ?? 1500;
-          const jitter = Math.floor(Math.random() * 600);
-          await new Promise((resolve) => setTimeout(resolve, base + jitter));
+          const base = retryBaseDelaysMs[attempt - 1] ?? 6000;
+          const jitter = Math.floor(Math.random() * 800);
+          await this.pause(base + jitter);
           continue;
         }
         throw new Error(`Content media contract failed (${lastError})`);
       }
       if (response.ok) break;
       lastError = `HTTP ${response.status}`;
+      await response.body?.cancel().catch(() => {});
       console.warn("agent.image.record-generated.failed", { attempt, maxAttempts, status: response.status, bytes: bytes.byteLength });
-      if ((response.status === 429 || response.status >= 500) && attempt < maxAttempts) {
-        const base = retryBaseDelaysMs[attempt - 1] ?? 1500;
-        const jitter = Math.floor(Math.random() * 600);
-        await new Promise((resolve) => setTimeout(resolve, base + jitter));
+      if ((response.status === 408 || response.status === 429 || response.status >= 500) && attempt < maxAttempts) {
+        const base = retryBaseDelaysMs[attempt - 1] ?? 6000;
+        const jitter = Math.floor(Math.random() * 800);
+        await this.pause(base + jitter);
         continue;
       }
       throw new Error(`Content media registration failed (${lastError})`);
