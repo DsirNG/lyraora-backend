@@ -114,6 +114,8 @@ export class D1ClusterTrafficMapper implements ClusterTrafficRepository {
     const [serviceRows, timelineRows, errorRows] = await Promise.all([
       this.db
         .prepare(
+          // Unary + keeps SQLite from scanning the service-first index to avoid a sort.
+          // Seek the minute range first, then group only the requested window.
           `SELECT service,
                   SUM(requests) AS requests,
                   SUM(status_2xx) AS status2xx,
@@ -123,7 +125,7 @@ export class D1ClusterTrafficMapper implements ClusterTrafficRepository {
                   MAX(max_latency_ms) AS maxLatencyMs
            FROM admin_gateway_traffic_buckets
            WHERE minute_utc >= ?
-           GROUP BY service
+           GROUP BY +service
            ORDER BY requests DESC, service ASC`,
         )
         .bind(sinceIso)

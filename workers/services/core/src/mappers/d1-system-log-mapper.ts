@@ -142,21 +142,19 @@ export class D1SystemLogMapper implements SystemLogRepository {
     const whereClause = `WHERE ${where.join(" AND ")}`;
     const offset = (query.page - 1) * query.size;
 
-    const [summaryRow, filteredCountRow, rows] = await Promise.all([
+    // Count filtered matches during the existing summary scan, not in a third query.
+    const matches = where.slice(1).join(" AND ") || "1";
+    const [summaryRow, rows] = await Promise.all([
       this.db
         .prepare(
-          `SELECT COUNT(*) AS total,
+          `SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE ${matches}) AS matches,
                   SUM(CASE WHEN status >= 500 OR level = 'ERROR' THEN 1 ELSE 0 END) AS errorCount,
                   SUM(CASE WHEN status >= 400 AND status < 500 THEN 1 ELSE 0 END) AS warnCount,
                   SUM(CASE WHEN latency_ms >= ? THEN 1 ELSE 0 END) AS slowCount
            FROM admin_system_logs
            WHERE occurred_at >= ?`,
         )
-        .bind(SLOW_LATENCY_MS, query.sinceIso)
-        .first<Record<string, unknown>>(),
-      this.db
-        .prepare(`SELECT COUNT(*) AS total FROM admin_system_logs ${whereClause}`)
-        .bind(...params)
+        .bind(...params.slice(1), SLOW_LATENCY_MS, query.sinceIso)
         .first<Record<string, unknown>>(),
       this.db
         .prepare(
@@ -204,7 +202,7 @@ export class D1SystemLogMapper implements SystemLogRepository {
 
     return {
       records,
-      total: Number(filteredCountRow?.total ?? 0),
+      total: Number(summaryRow?.matches ?? 0),
       page: query.page,
       size: query.size,
       summary: {

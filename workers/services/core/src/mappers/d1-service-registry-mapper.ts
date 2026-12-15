@@ -79,8 +79,8 @@ export class D1ServiceRegistryMapper implements ServiceRegistryRepository {
         SELECT id,?,?,?,?,? FROM admin_registered_services WHERE ${guard}`)
         .bind(result.checkedAt, Number(result.success), result.latencyMs, result.httpStatus, result.reason, service.id, service.revision, service.leaseToken),
       updateServiceStmt,
-      this.db.prepare(`DELETE FROM admin_service_probe_history WHERE service_id=? AND id NOT IN
-        (SELECT id FROM admin_service_probe_history WHERE service_id=? ORDER BY id DESC LIMIT 100)`).bind(service.id, service.id),
+      this.db.prepare(`DELETE FROM admin_service_probe_history WHERE service_id=? AND id <=
+        (SELECT id FROM admin_service_probe_history WHERE service_id=? ORDER BY id DESC LIMIT 1 OFFSET 100)`).bind(service.id, service.id),
     ]);
   }
   async cleanup(cutoff: string) {

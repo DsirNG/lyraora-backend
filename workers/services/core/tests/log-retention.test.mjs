@@ -47,3 +47,39 @@ test('D1 diagnostics emit counters without results or SQL parameters', async t =
   assert.equal(name,'d1.usage');
   assert.deepEqual({...stats,since:0},{workload:'core.logs',reads:1018,writes:4,statements:2,maxRead:998,since:0});
 });
+
+test('traffic summaries seek the requested minute window before service grouping', async t => {
+  const db = testD1(new URL('../migrations/', import.meta.url));
+  t.after(() => db.close());
+  const repo = new D1ClusterTrafficMapper(db.binding);
+  const bucket = { requests: 2, status2xx: 1, status4xx: 1, status5xx: 0, totalLatencyMs: 15, maxLatencyMs: 10 };
+  await repo.ingest([
+    { ...bucket, minuteUtc: '2026-12-14T14:59:00Z', service: 'old' },
+    { ...bucket, minuteUtc: now, service: 'agent' },
+    { ...bucket, minuteUtc: now, service: 'core' },
+    { ...bucket, minuteUtc: '2026-12-14T15:01:00Z', service: 'core' },
+  ], [], '2026-12-01');
+  const prepare = t.mock.method(db.binding, 'prepare');
+  const report = await repo.report(now, true, 50);
+  assert.deepEqual(report.byService.map(r => [r.service, r.requests]), [['core', 4], ['agent', 2]]);
+  assert.equal(report.timeline[0].requests, 6);
+  const sql = prepare.mock.calls[0].arguments[0];
+  const plan = db.sqlite.prepare('EXPLAIN QUERY PLAN ' + sql).all(now).map(row => row.detail).join(' ');
+  assert.match(plan, /SEARCH admin_gateway_traffic_buckets .*minute_utc>/, plan);
+});
+
+test('log filters share summary scan and preserve totals beyond last page', async t => {
+  const db = testD1(new URL('../migrations/', import.meta.url));
+  t.after(() => db.close());
+  const logs = new D1SystemLogMapper(db.binding);
+  await logs.ingest([{ ...entry, latencyMs: 1600, message: 'needle' }, entry,
+    { ...entry, service: 'core', latencyMs: 2000 }, { ...entry, occurredAt: '2026-12-08' }], '2026-12-07');
+  const prepare = t.mock.method(db.binding, 'prepare');
+  const query = { page: 2, size: 1, sinceIso: now };
+  const filtered = await logs.list({ ...query, service: 'agent', level: 'ERROR', statusGroup: 'slow', keyword: 'needle' });
+  assert.equal(prepare.mock.callCount(), 2);
+  assert.deepEqual(filtered.records, []);
+  assert.equal(filtered.total, 1);
+  assert.deepEqual(filtered.summary, { total: 3, errorCount: 3, warnCount: 0, slowCount: 2 });
+  assert.equal((await logs.list(query)).total, 3);
+});
