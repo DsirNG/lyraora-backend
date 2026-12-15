@@ -542,6 +542,15 @@ HTML 代码超过大小限制|The HTML code exceeds the size limit
 项目名称无效|Invalid project name
 项目创建失败|Could not create the project
 项目编号无效|Invalid project ID
+项目不存在|Project not found
+文档路径无效|Invalid document path
+文档版本号无效|Invalid document version
+文档内容不能为空或超过 8000 个字符|Document content is required and must not exceed 8,000 characters
+文档状态无效|Invalid document state
+请求标识无效|Invalid request identifier
+未找到该项目文档|Project document not found
+文档已锁定，请先解除锁定后再编辑|Document is locked. Unlock it before editing
+文档版本已变化，请刷新后重试|Document version has changed. Refresh and try again
 项目参数无效|Invalid project parameters
 项目不存在或会话已变化|The project is unavailable or the conversation has changed
 移动参数无效|Invalid conversation move

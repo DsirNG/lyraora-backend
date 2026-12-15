@@ -319,6 +319,11 @@ export const ROUTES =
   },
   {
     "method": "POST",
+    "path": "/api/agent/projects/{id}/documents/review",
+    "service": "agent"
+  },
+  {
+    "method": "POST",
     "path": "/api/publishing/{platform:csdn|juejin}/authorization/cancel",
     "service": "platform-integration"
   },
@@ -740,6 +745,21 @@ export const ROUTES =
   {
     "method": "POST",
     "path": "/api/agent/conversations/{id}/read",
+    "service": "agent"
+  },
+  {
+    "method": "GET",
+    "path": "/api/agent/projects/{id}/documents",
+    "service": "agent"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/agent/projects/{id}/documents",
+    "service": "agent"
+  },
+  {
+    "method": "GET",
+    "path": "/api/agent/projects/{id}/knowledge",
     "service": "agent"
   },
   {

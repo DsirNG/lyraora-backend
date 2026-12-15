@@ -15,6 +15,7 @@ import { apiError, verifyServiceRequestToken, createBusinessService, type Worker
 import { handleAgentOssSmokeTestRequest } from "./controllers/agent-oss-smoke-test-controller.js";
 import { handleAgentAttachmentSmokeTestRequest } from "./controllers/agent-attachment-smoke-test-controller.js";
 import { handleAgentConversationRequest } from "./controllers/agent-conversation-controller.js";
+import { handleAgentProjectKnowledgeRequest } from "./controllers/agent-project-knowledge-controller.js";
 import { handleAgentConfigRequest } from "./controllers/agent-config-controller.js";
 import { D1AgentUserPreferencesMapper } from "./mappers/d1-agent-user-preferences-mapper.js";
 import { AgentConfigService } from "./services/agent-config-service.js";
@@ -32,6 +33,8 @@ import { D1AgentConversationMapper } from "./mappers/d1-agent-conversation-mappe
 import type { AgentEnvironment } from "./interfaces/agent-environment.js";
 import { AgentAuthService } from "./services/agent-auth-service.js";
 import { AgentConversationService } from "./services/agent-conversation-service.js";
+import { D1ProjectKnowledgeMapper } from "./mappers/d1-project-knowledge-mapper.js";
+import { ProjectKnowledgeService } from "./services/project-knowledge-service.js";
 import { handleAdminDocumentServiceRequest } from "./controllers/admin-document-service-controller.js";
 import { handleAdminCodeSandboxRequest } from "./controllers/admin-code-sandbox-controller.js";
 import { handleAdminStorageRequest } from "./controllers/admin-storage-controller.js";
@@ -105,6 +108,10 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   if (pluginResponse) return pluginResponse;
   const memoryResponse = await handleAgentMemoryRequest(request, graph.memoryService, resolveUser);
   if (memoryResponse) return memoryResponse;
+
+  const projectKnowledgeService = new ProjectKnowledgeService(new D1ProjectKnowledgeMapper(env.DB), graph.contentMedia);
+  const projectKnowledgeResponse = await handleAgentProjectKnowledgeRequest(request, projectKnowledgeService, resolveUser);
+  if (projectKnowledgeResponse) return projectKnowledgeResponse;
 
   const conversationService = new AgentConversationService(new D1AgentConversationMapper(env.DB, historyOnly), graph.attachmentService, env.AGENT_MEDIA_PUBLIC_BASE_URL, new OssAgentImageUrlMapper(env));
   return handleAgentConversationRequest(request, conversationService, resolveUser);
