@@ -1,6 +1,6 @@
 export interface AgentPlanItem {
   title: string;
-  status: "PENDING" | "IN_PROGRESS" | "DONE" | "DROPPED";
+  status: "PENDING" | "IN_PROGRESS" | "PAUSED" | "DONE" | "DROPPED";
   note?: string;
 }
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { afterEach, mock } from "node:test";
 import { testD1 } from "../../../scripts/test-d1.mjs";
 import { D1ProjectMapper } from "../.test-build/mappers/d1-project-mapper.js";
+import { AgentPlanService } from "../.test-build/services/agent-plan-service.js";
 import { AgentProjectService } from "../.test-build/services/agent-project-service.js";
 import { AgentRunService } from "../.test-build/services/agent-run-service.js";
 import { AgentWebResearchService, DEEP_WEB_RESEARCH_BUDGET, WEB_RESEARCH_BUDGET } from "../.test-build/services/agent-web-research-service.js";
@@ -345,4 +346,288 @@ test("plan_tasks followed by delegate_subtask calls runs subtasks concurrently w
   assert.equal(sawFourImagesInStep2, true);
   assert.equal(sawFiveImagesInStep3, true);
   assert.equal(state.messages.at(-1).content, "前两集5页原图与人物规范均已并发核对完成。");
+});
+
+test("subtask deduplicates repeated search_project_media calls and runs post-loop vision synthesis when read_project_image finishes on step 5", async (t) => {
+  const db = testD1(new URL("../migrations/", import.meta.url));
+  t.after(() => db.close());
+
+  db.sqlite.exec(`
+    INSERT INTO agent_project(id, user_id, name) VALUES (10, 42, '吊脚楼');
+    INSERT INTO agent_conversation(id, user_id, title, run_version) VALUES (313, 42, '重试排版', 1), (321, 42, '当前核对', 0);
+    INSERT INTO agent_project_binding(conversation_id, project_id) VALUES (313, 10), (321, 10);
+    INSERT INTO agent_attachment(id, user_id, object_key, name, content_type, size_bytes)
+      VALUES (223, 42, 'agent/42/e02-24.png', 'e02-24.png', 'image/png', 1024);
+    INSERT INTO agent_message(id, conversation_id, run_version, role, kind, content)
+      VALUES (2900, 313, 1, 'assistant', 'artifact', '${JSON.stringify({
+        kind: "gallery",
+        id: "gal-e02",
+        title: "《吊脚饭》第二集｜床底那碗饭",
+        items: [{ position: 24, attachmentId: 223 }],
+      })}');
+  `);
+
+  const state = {
+    conversation: { id: 321, userId: 42, status: "ready", runVersion: 0 },
+    messages: [],
+    events: [],
+    nextId: 1,
+  };
+  const repo = {
+    async findOwnedConversation() { return { ...state.conversation }; },
+    async claimTurn(_u, _c, content) {
+      state.conversation.status = "running";
+      state.conversation.runVersion += 1;
+      state.messages.push({ id: 1, role: "user", content });
+      return state.conversation.runVersion;
+    },
+    async recentMessages() { return state.messages; },
+    async appendEvent(conversationId, runVersion, eventType, data) {
+      const id = state.nextId++;
+      state.events.push({ id, conversationId, runVersion, eventType, data });
+      return id;
+    },
+    async startToolInvocation() { return true; },
+    async finishToolInvocation() {},
+    async saveSpecialMessage() {},
+    async finishTurn(_u, conversationId, runVersion, answer) {
+      state.conversation.status = "ready";
+      state.messages.push({ id: 2, role: "assistant", content: answer });
+      const id = state.nextId++;
+      state.events.push({ id, conversationId, runVersion, eventType: "complete", data: { status: "ready" } });
+      return { completeEventId: id };
+    },
+    async failTurn() { return 1; },
+    async cancelTurn() { return null; },
+    async isCancellationRequested() { return false; },
+    async listEventsAfter() { return []; },
+  };
+
+  const attachmentsStub = {
+    async resolveOwned(_userId, refs) {
+      return refs.map((ref) => ({
+        id: ref.id,
+        name: `att-${ref.id}.png`,
+        url: `https://cdn.example/att-${ref.id}.png`,
+        contentType: "image/png",
+        size: 1024,
+      }));
+    },
+  };
+
+  const mapper = new D1ProjectMapper(db.binding);
+  let mediaSearchDbCalls = 0;
+  const origMedia = mapper.media.bind(mapper);
+  mapper.media = async (scope, query, position, offset, messageId = 0, attachmentId = 0) => {
+    if (messageId === 0) mediaSearchDbCalls++;
+    return origMedia(scope, query, position, offset, messageId, attachmentId);
+  };
+  const projectService = new AgentProjectService(mapper);
+
+  const charges = [];
+  const service = new AgentRunService(
+    repo,
+    { async candidates() { return { managed: true, endpoints: [{ providerId: 1, baseUrl: "https://models.example/v1", apiKey: "sk-test", model: "vision-model", apiStyle: "CHAT_COMPLETIONS" }] }; } },
+    { async ensureAvailable() { return true; }, async chargeTokens(c) { charges.push(c); } },
+    undefined, undefined, undefined,
+    attachmentsStub,
+    ...Array(18).fill(undefined),
+    projectService,
+  );
+
+  const sseResponse = (delta) =>
+    new Response(`data: ${JSON.stringify({ choices: [{ delta }], usage: { prompt_tokens: 10, completion_tokens: 4 } })}\n\ndata: [DONE]\n\n`, {
+      headers: { "content-type": "text/event-stream" },
+    });
+
+  let childStepCalls = 0;
+  let sawAttachedImageInFinalSynthesis = false;
+  mock.method(globalThis, "fetch", async (_url, init) => {
+    const body = JSON.parse(init.body);
+    const sys = body.messages?.[0]?.content ?? "";
+    if (sys.includes("只读取证子智能体")) {
+      const lastUserText = String(body.messages.at(-1)?.content ?? "");
+      if (lastUserText.includes("复核索引")) {
+        return sseResponse({ content: "索引核对无误。" });
+      }
+      childStepCalls++;
+      const offeredTools = (body.tools ?? []).map((tool) => tool.function.name);
+      const imageMessages = body.messages.filter((m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image_url"));
+      if (childStepCalls === 1 || childStepCalls === 2) {
+        return sseResponse({
+          tool_calls: [{
+            index: 0,
+            id: `s_${childStepCalls}`,
+            function: { name: "search_project_media", arguments: JSON.stringify({ position: 24 }) },
+          }],
+        });
+      }
+      if (childStepCalls === 3 || childStepCalls === 4) {
+        assert.match(lastUserText, /请勿重复调用/);
+        return sseResponse({
+          tool_calls: [{
+            index: 0,
+            id: `s_other_${childStepCalls}`,
+            function: { name: "search_project_media", arguments: JSON.stringify({ position: 24, offset: childStepCalls * 12 }) },
+          }],
+        });
+      }
+      if (childStepCalls === 5) {
+        assert.ok(offeredTools.includes("read_project_image"));
+        return sseResponse({
+          tool_calls: [{
+            index: 0,
+            id: "read_24",
+            function: { name: "read_project_image", arguments: JSON.stringify({ messageId: 2900, position: 24 }) },
+          }],
+        });
+      }
+      assert.equal(offeredTools.length, 0);
+      assert.equal(imageMessages.length, 1);
+      sawAttachedImageInFinalSynthesis = true;
+      return sseResponse({ content: "第24页实见文字：床底那只蓝边缺口碗空了；画面：西屋床沿灶灰上有湿印。" });
+    }
+    const serialized = JSON.stringify(body.messages);
+    if (!serialized.includes("蓝边缺口碗空了")) {
+      return sseResponse({
+        tool_calls: [
+          {
+            index: 0,
+            id: "sub_a",
+            function: { name: "delegate_subtask", arguments: JSON.stringify({ objective: "核对#2900位置24", tools: ["read_project_image"] }) },
+          },
+          {
+            index: 1,
+            id: "sub_b",
+            function: { name: "delegate_subtask", arguments: JSON.stringify({ objective: "复核索引", tools: ["search_project_media"] }) },
+          },
+        ],
+      });
+    }
+    return sseResponse({ content: "第24页视觉核验已完成。" });
+  });
+
+  const v = await service.claimTurn(42, 321, "并行测试第二集第24张原图读取", []);
+  const res = await service.executeTurn(42, 321, v, () => {}, true);
+  assert.deepEqual(res, { ok: true });
+  assert.equal(mediaSearchDbCalls, 3, "Identical search_project_media({position:24}) on step 2 must be deduplicated without hitting D1");
+  assert.equal(sawAttachedImageInFinalSynthesis, true);
+  const subtaskResults = state.events.filter((e) => e.eventType === "tool_result" && e.data.tool === "delegate_subtask");
+  assert.equal(subtaskResults.length, 2);
+  const visionSubtask = subtaskResults.find((e) => e.data.result.objective === "核对#2900位置24");
+  assert.equal(visionSubtask.data.result.completed, true);
+  assert.match(visionSubtask.data.result.findings, /蓝边缺口碗空了/);
+  assert.ok(charges.some((c) => c.bizKey.endsWith(":subtask:p1:final")));
+});
+
+test("follow-up turn inherits persisted unfinished planJson, triggers self-check, and transitions lingering IN_PROGRESS step to PAUSED if turn stops", async () => {
+  const initialPlan = [
+    { title: "逐页补核前两集并更新档案", status: "IN_PROGRESS" },
+    { title: "核对母稿和版本冲突", status: "PENDING" },
+    { title: "整理全剧正文供审阅", status: "PENDING" },
+  ];
+  const state = {
+    conversation: {
+      id: 321,
+      userId: 42,
+      status: "ready",
+      runVersion: 1,
+      planJson: JSON.stringify(initialPlan),
+    },
+    messages: [
+      { id: 1, role: "user", content: "按三步计划整理《吊脚饭》前两集档案" },
+      { id: 2, role: "assistant", content: "已建立三步计划，正在执行第一步。" },
+    ],
+    events: [],
+    nextId: 1,
+  };
+  const repo = {
+    async findOwnedConversation() { return { ...state.conversation }; },
+    async claimTurn(_u, _c, content) {
+      state.conversation.status = "running";
+      state.conversation.runVersion += 1;
+      state.messages.push({ id: state.messages.length + 1, role: "user", content });
+      return state.conversation.runVersion;
+    },
+    async recentMessages() { return state.messages; },
+    async appendEvent(conversationId, runVersion, eventType, data) {
+      const id = state.nextId++;
+      state.events.push({ id, conversationId, runVersion, eventType, data });
+      return id;
+    },
+    async startToolInvocation() { return true; },
+    async finishToolInvocation() {},
+    async saveSpecialMessage() {},
+    async finishTurn(_u, conversationId, runVersion, answer) {
+      state.conversation.status = "ready";
+      state.messages.push({ id: state.messages.length + 1, role: "assistant", content: answer });
+      const id = state.nextId++;
+      state.events.push({ id, conversationId, runVersion, eventType: "complete", data: { status: "ready" } });
+      return { completeEventId: id };
+    },
+    async failTurn() { return 1; },
+    async cancelTurn() { return null; },
+    async isCancellationRequested() { return false; },
+    async listEventsAfter() { return []; },
+  };
+  const plans = new AgentPlanService({
+    async replace(_u, conversationId, runVersion, items) {
+      state.conversation.planJson = JSON.stringify(items);
+      return repo.appendEvent(conversationId, runVersion, "plan", items);
+    },
+  });
+  const contentTools = {
+    async execute() {
+      return { data: { posts: [] }, answer: "暂无匹配记录" };
+    },
+  };
+  const service = new AgentRunService(
+    repo,
+    { async candidates() { return { managed: true, endpoints: [{ providerId: 1, baseUrl: "https://api.openai.com/v1", apiKey: "sk-test", model: "gpt-4.1", apiStyle: "RESPONSES" }] }; } },
+    { async ensureAvailable() { return true; }, async chargeTokens() {} },
+    undefined, undefined, undefined, undefined, undefined, undefined, plans, undefined, undefined, contentTools,
+  );
+
+  let modelTurn = 0;
+  let sawPersistedPlanInInstructions = false;
+  mock.method(globalThis, "fetch", async (_url, init) => {
+    const body = JSON.parse(init.body);
+    modelTurn++;
+    if (String(body.instructions ?? "").includes("逐页补核前两集并更新档案")) {
+      sawPersistedPlanInInstructions = true;
+    }
+    let events;
+    if (modelTurn === 1) {
+      // Follow-up turn executes a tool WITHOUT calling plan_tasks again
+      events = [
+        { type: "response.output_item.added", output_index: 0, item: { type: "function_call", call_id: "q1", name: "query_posts", arguments: "" } },
+        { type: "response.function_call_arguments.done", output_index: 0, call_id: "q1", name: "query_posts", arguments: JSON.stringify({ search: "吊脚饭" }) },
+      ];
+    } else if (modelTurn === 2) {
+      // Model tries to stop early without closing or pausing the persisted 3-step plan
+      events = [{ type: "response.output_text.delta", delta: "目前已查完第一批，要不要继续？" }];
+    } else {
+      // Even after reflection self-check, suppose the model still stops with text due to a blocker without calling plan_tasks
+      const inputJson = JSON.stringify(body.input);
+      assert.match(inputJson, /still has 3 unfinished step/);
+      events = [{ type: "response.output_text.delta", delta: "因缺少原图授权暂时停在第一步，确认后继续。" }];
+    }
+    return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+
+  const liveEvents = [];
+  const v = await service.claimTurn(42, 321, "继续执行刚才的计划", []);
+  const res = await service.executeTurn(42, 321, v, (_id, eventType, data) => liveEvents.push({ eventType, data }));
+  assert.deepEqual(res, { ok: true });
+  assert.equal(sawPersistedPlanInInstructions, true, "System instructions must include persisted unfinished planJson");
+  assert.equal(modelTurn, 3, "TurnReview self-check must fire using inherited unfinished plan count");
+  assert.ok(liveEvents.some((e) => e.eventType === "reflection"));
+  const finalPlan = JSON.parse(state.conversation.planJson);
+  assert.equal(finalPlan[0].status, "PAUSED", "Lingering IN_PROGRESS step must automatically transition to PAUSED when turn stops");
+  assert.match(finalPlan[0].note, /已暂停/);
+  const planEvents = liveEvents.filter((e) => e.eventType === "plan");
+  assert.equal(planEvents.length, 1);
+  assert.equal(planEvents[0].data[0].status, "PAUSED");
 });

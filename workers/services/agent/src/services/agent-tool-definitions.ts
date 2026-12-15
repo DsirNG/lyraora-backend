@@ -199,7 +199,7 @@ export const BLOG_GENERATION_TOOLS: AgentFunctionTool[] = [{
 
 export const PLAN_TASKS_TOOLS: AgentFunctionTool[] = [{
   name: "plan_tasks",
-  description: "为需要多个步骤的任务保存或替换完整计划。每次传入全部步骤；状态为 PENDING、IN_PROGRESS、DONE、DROPPED。最多一个步骤处于 IN_PROGRESS；DROPPED 必须附上 note。单步任务不要调用。",
+  description: "为需要多个步骤的任务保存或替换完整计划。每次传入全部步骤；状态为 PENDING、IN_PROGRESS、PAUSED、DONE、DROPPED。最多一个步骤处于 IN_PROGRESS；DROPPED 必须附上 note；若本轮因阻塞、报错或需用户确认而暂停执行，停止前必须把原 IN_PROGRESS 步骤更新为 PAUSED 并附上 note 说明原因，不得保留 IN_PROGRESS 直接结束回复。单步任务不要调用。",
   parameters: {
     type: "object",
     properties: {
@@ -218,7 +218,7 @@ export const PLAN_TASKS_TOOLS: AgentFunctionTool[] = [{
           type: "object",
           properties: {
             title: { type: "string", maxLength: 120 },
-            status: { type: "string", enum: ["PENDING", "IN_PROGRESS", "DONE", "DROPPED"] },
+            status: { type: "string", enum: ["PENDING", "IN_PROGRESS", "PAUSED", "DONE", "DROPPED"] },
             note: { type: "string", maxLength: 300 },
           },
           required: ["title", "status"], additionalProperties: false,

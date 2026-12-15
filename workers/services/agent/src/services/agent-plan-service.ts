@@ -4,7 +4,7 @@ export class AgentPlanError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-const STATUSES = new Set(["PENDING", "IN_PROGRESS", "DONE", "DROPPED"]);
+const STATUSES = new Set(["PENDING", "IN_PROGRESS", "PAUSED", "DONE", "DROPPED"]);
 
 function parsePlan(value: unknown): AgentPlanItem[] {
   if (!value || typeof value !== "object" || Array.isArray(value)
@@ -40,7 +40,10 @@ export class AgentPlanService {
     const items = parsePlan(value);
     const eventId = await this.repository.replace(userId, conversationId, runVersion, items, leaseOwner);
     if (eventId === null) throw new AgentPlanError(409, "当前会话已变化，无法更新计划");
-    const unfinished = items.filter((item) => item.status === "PENDING" || item.status === "IN_PROGRESS");
+    const unfinished = items.filter((item) => item.status === "PENDING" || item.status === "IN_PROGRESS" || item.status === "PAUSED");
+    const pausedOnly = unfinished.length > 0
+      && items.some((item) => item.status === "PAUSED")
+      && !items.some((item) => item.status === "IN_PROGRESS");
     return {
       eventId,
       result: {
@@ -50,7 +53,9 @@ export class AgentPlanService {
         items,
         hint: unfinished.length === 0
           ? "计划状态已收口。按实际回执核对用户交付目标，不能仅凭计划宣称完成。"
-          : "计划已保存。现在继续执行下一个未完成步骤。",
+          : pausedOnly
+            ? "计划已标记为暂停。请在回复中向用户说明当前已核验进展、暂停原因或需确认事项。"
+            : "计划已保存。现在继续执行下一个未完成步骤。",
       },
     };
   }
