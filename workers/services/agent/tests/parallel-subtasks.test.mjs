@@ -5,6 +5,7 @@ import { D1ProjectMapper } from "../.test-build/mappers/d1-project-mapper.js";
 import { AgentPlanService } from "../.test-build/services/agent-plan-service.js";
 import { AgentProjectService } from "../.test-build/services/agent-project-service.js";
 import { AgentRunService } from "../.test-build/services/agent-run-service.js";
+import { receipt } from "../.test-build/services/agent-tool-projection.js";
 import { AgentWebResearchService, DEEP_WEB_RESEARCH_BUDGET, WEB_RESEARCH_BUDGET } from "../.test-build/services/agent-web-research-service.js";
 
 afterEach(() => mock.restoreAll());
@@ -124,6 +125,16 @@ test("multiple delegate_subtask calls in one step execute concurrently with isol
   const subtaskEvents = state.events.filter((e) => e.eventType === "tool_result" && e.data.tool === "delegate_subtask");
   assert.equal(subtaskEvents.length, 2);
   assert.notEqual(subtaskEvents[0].data.invocationId, subtaskEvents[1].data.invocationId);
+  const progressStages = state.events
+    .filter((e) => e.eventType === "tool_progress" && e.data.tool === "delegate_subtask")
+    .map((e) => e.data.stage);
+  assert.ok(progressStages.some((s) => s.startsWith("子任务 #1/2（第 1 步）：")));
+  assert.ok(progressStages.some((s) => s.startsWith("子任务 #2/2（第 1 步）：")));
+  assert.ok(!progressStages.some((s) => /^子任务 \d+\/\d+：/.test(s)), "Step counter must not masquerade as subtask total 1/5 or 2/5");
+  const compacted = receipt(subtaskEvents[0].data);
+  assert.equal(compacted.result.objective, "调研历史博客");
+  assert.equal(compacted.result.completed, true);
+  assert.match(compacted.result.findings, /子结论A/);
   assert.equal(state.messages.at(-1).content, "综合两路并发调研：已有 D1 博客与 Weekly 计划。");
 });
 

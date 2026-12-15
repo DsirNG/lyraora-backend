@@ -27,7 +27,7 @@ export function projectToolEvent(type: string, payload: unknown): unknown {
   } };
 }
 
-const fields = ["invocationId", "tool", "galleryId", "resolvedCount", "expectedCount", "partial", "id", "postId", "externalId", "assetId", "taskId", "planId", "seriesId",
+const fields = ["invocationId", "tool", "objective", "completed", "galleryId", "resolvedCount", "expectedCount", "partial", "id", "postId", "externalId", "assetId", "taskId", "planId", "seriesId",
   "approvalId", "approved", "requiresApproval", "pendingApproval", "attachmentId", "presentationId", "quizSessionId", "reminderId", "platform", "ok", "status", "deliveryStatus",
   "outcomeUnknown", "cancelled", "errorCode", "title", "error", "receiptNote", "url", "publicUrl"];
 
@@ -64,8 +64,11 @@ export function receipt(value: unknown): unknown {
   const core = compactFields(result);
   if (value.tool === "plan_tasks" && Array.isArray(result.items)) {
     core.unfinished = result.unfinished;
-    core.items = result.items.filter(record).filter(row => row.status === "PENDING" || row.status === "IN_PROGRESS")
+    core.items = result.items.filter(record).filter(row => row.status === "PENDING" || row.status === "IN_PROGRESS" || row.status === "PAUSED")
       .slice(0, 20).map(compactFields);
+  }
+  if (value.tool === "delegate_subtask" && typeof result.findings === "string" && result.findings) {
+    core.findings = result.findings.slice(0, 1200).replace(/[\uD800-\uDBFF]$/, "");
   }
   if (record(result.post)) core.post = compactFields(result.post);
   for (const key of ["posts", "images", "files"]) {

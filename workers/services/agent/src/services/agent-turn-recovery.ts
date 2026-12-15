@@ -81,9 +81,9 @@ export async function recoverQueuedTurn(repository: AgentTurnRepository, convers
   if (batch && !failed) {
     const actions = batch.actions.filter(a => !completed.has(journalIdentity(conversationId, runVersion, a)));
     if (actions.length || (batch.decisionOnly && receipts.length)) return { started, generation: state.generation, batch: { ...batch, actions, deliveries },
-      receipts: receipts.length ? boundedToolResults(receipts.map(projectedReceipt), 32_000) : undefined };
+      receipts: receipts.length ? boundedToolResults(receipts.map(projectedReceipt), 64_000) : undefined };
   }
   // A continuation model response may have been lost. Summarize durable receipts with
   // tools disabled instead of asking a fresh model to recreate the old plan.
-  return { started, generation: state.generation, deliveries, receipts: receipts.length ? boundedToolResults(receipts.map(projectedReceipt), 32_000) : undefined };
+  return { started, generation: state.generation, deliveries, receipts: receipts.length ? boundedToolResults(receipts.map(projectedReceipt), 64_000) : undefined };
 }
