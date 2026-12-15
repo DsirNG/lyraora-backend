@@ -108,8 +108,10 @@ verified hash stored separately, and use an approved private workspace for proce
    observations. Independently protect the original `archiveHash` (exact bytes) and
    `digest` (ordered typed data and schema). Do not proceed on missing rows, SQL errors,
    unknown effects, migration drift or partial exports. Counts alone cannot catch edits.
-3. Import only that reviewed export into a **new empty unbound** D1. Never apply the
-   full dump over a database already initialized by migrations. Re-export the target,
+3. Use `prepareAgentImport(sourceBytes, expectedArchiveHash)` to generate a **separate**
+   bounded import file for a new empty D1 with no active users or writers. Verify the
+   budget and private file hash as described below. Never import over existing tables.
+   The original unmodified archive remains the authority. Re-export the target,
    run `verifyAgentRestore(sourceBytes, targetBytes, expectedArchiveHash)` and compare
    its result against the target via `requireInventory`. Repeat for a separate rollback
    drill using synthetic data only. Do not test destructive rewinds on live users.
@@ -195,7 +197,7 @@ node scripts/agent-storage-check.mjs source <source-version-uuid>
 node scripts/agent-storage-check.mjs staging <staging-version-uuid>
 ```
 
-The command accepts only the original production service or frozen staging. It checks the
+The command also accepts `destination` for the sealed first-install checks below. It checks the
 single 100% version before and after reading, resolves both namespace IDs from that
 version, and reads only Cloudflare storage metadata. It uses the Wrangler credential
 provider in-process via private stdio, not token arguments, raw configuration files or
@@ -371,3 +373,29 @@ queues without consumers. It is intentionally invalid after provisioning secrets
 objects. Also verify no custom routes, the untouched D1 schema, the source account release,
 and private health (200) vs readiness (503). Neither a frozen deployment nor a healthy process
 is authorization to copy data, enable a scheduler, register a consumer or change the gateway.
+
+
+## Long messages and restore cost
+
+A remote D1 export can contain a single INSERT too long for D1 to re-import. Keep the
+original archive and its independent hash. `prepareAgentImport` authenticates that hash,
+verifies the original, rebuilds from typed rows and the reviewed schema, then checks a
+second in-memory replay. It never splits on SQL delimiters. Statements are limited to
+80 KiB including UTF-8 encoding. Long values are assembled in 32 KiB binary chunks in an
+import-only table; each original record is inserted whole. The buffer is removed, sequence
+counters restored, and secondary indexes and audit triggers built after inserting data.
+Do not use this on any active or nonempty D1. An interrupted import requires inspection,
+not automatic retry. A leftover buffer table is schema drift and blocks acceptance.
+
+Treat `prepared.bytes()` as private plaintext like the original. Immediately before import,
+re-read the protected file and pass those exact bytes as `importBytes` to
+`checkRestoreBudget({proof,before,after,usage,prepared,importBytes})` in
+`scripts/agent-import-budget.mjs`. Use independent source inventories and a fresh
+**destination account** UTC-day D1 Analytics observation (scope `destination-account`,
+`start` and `asOf` in Unix milliseconds, `rowsRead` and `rowsWritten`), not a rolling
+24-hour window or a sum over surviving databases. Check usage completeness, other
+ongoing writes, telemetry lag and plan limits independently. Missing or stale evidence,
+changed files, or estimates leaving fewer than 25,000 writes or 1,000,000 reads stop the
+import. Estimates include index entries, an extra write per row, scratch writes and padding;
+these are local safety thresholds, not metering guarantees. Compare actual import metadata,
+post-import inventory, the re-export digest and remaining budget before allowing traffic.

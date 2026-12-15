@@ -140,6 +140,8 @@ test('two PPT versions, owned files, opaque receipts and completed image survive
 function fixtureExport(db) {
   const lines=['PRAGMA defer_foreign_keys=TRUE;'];
   const objects=db.prepare("SELECT name,type,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name").all();
+  // Normalize schema line endings only. Quoted message data must retain CRLF exactly.
+  for (const obj of objects) obj.sql=obj.sql.replaceAll('\r\n','\n');
   const tables=objects.filter(o=>o.type==='table');
   for (const table of tables) lines.push(table.sql.replace('CREATE TABLE d1_migrations(',
     'CREATE TABLE IF NOT EXISTS "d1_migrations"(\n\t\t')+';');
@@ -152,7 +154,7 @@ function fixtureExport(db) {
     }
   }
   for (const obj of objects.filter(o=>o.type!=='table')) lines.push(obj.sql+';');
-  return Buffer.from(lines.join('\n').replaceAll('\r\n','\n'));
+  return Buffer.from(lines.join('\n'));
 }
 
 test('D1 SQL archive replays with exact migration history, sequence gaps, audit and typed row parity',async t=>{
@@ -369,4 +371,56 @@ test('legacy deployment guard stops before a mixed release, transfer, writer pin
   }
   await assert.rejects(verifyOriginalAgent(fixture(null,true)),/single-writer/);
   await assert.rejects(verifyOriginalAgent({...fixture(),policyMode:undefined}),/single-writer/);
+});
+
+test('bounded D1 restore preserves long UTF-8, binary, multiple oversized cells and trigger order',async t=>{
+  const {prepareAgentImport,verifyAgentExport,verifyAgentRestore}=await import('./agent-d1-export.mjs');
+  const db=fixture(t);
+  const big="A".repeat(32767)+"🧪换行\r\n\\n' transaction; --\n".repeat(4500);
+  db.prepare('UPDATE agent_event SET data_content=?').run(big);
+  db.prepare('UPDATE agent_tool_invocation SET arguments_json=?,result_json=?').run(big,big+'end');
+  db.prepare('INSERT INTO agent_event(conversation_id,run_version,event_type,data_content) VALUES(7,2,?,?)')
+    .run('blob_test',Buffer.from('00abcdff'.repeat(28000),'hex'));
+  const archive=fixtureExport(db),proof=verifyAgentExport(archive);
+  const prepared=prepareAgentImport(archive,proof.archiveHash);
+  assert.equal(prepared.summary.splitRows,3);
+  assert.ok(prepared.summary.bufferWrites>12);
+  assert.ok(prepared.summary.largestStatement<=80*1024);
+  assert.equal(prepared.summary.digest,manifest(db).digest);
+  assert.doesNotMatch(JSON.stringify(prepared),/transaction|INSERT|blob_test/);
+  const copy=prepared.bytes();copy[0]=0;
+  const {DatabaseSync}=await import('node:sqlite');
+  const dest=new DatabaseSync(':memory:');t.after(()=>dest.close());
+  dest.exec('BEGIN;'+prepared.bytes().toString('utf8')+'COMMIT;');
+  assert.equal(dest.prepare('SELECT count(*) n FROM sqlite_schema WHERE name LIKE ?').get('%import_buffer%').n,0);
+  assert.equal(dest.prepare('SELECT data_content FROM agent_event WHERE id=1').get().data_content,big);
+  assert.equal(dest.prepare('SELECT count(*) n FROM admin_runtime_settings_audit').get().n,2);
+  assert.deepEqual(verifyAgentRestore(archive,fixtureExport(dest),proof.archiveHash),proof);
+  assert.throws(()=>prepareAgentImport(copy,proof.archiveHash),/archive changed/);
+});
+
+test('restore budget includes indexes, extra buffer writes and source parity; missing or stale usage stops import',async t=>{
+  const {agentInventorySql,prepareAgentImport,verifyAgentExport}=await import('./agent-d1-export.mjs');
+  const {restoreEstimate,checkRestoreBudget}=await import('./agent-import-budget.mjs');
+  const db=fixture(t),archive=fixtureExport(db),proof=verifyAgentExport(archive);
+  const prepared=prepareAgentImport(archive,proof.archiveHash);
+  assert.equal(prepared.summary.splitRows,0);
+  const before=db.prepare(agentInventorySql()).get(),after=db.prepare(agentInventorySql()).get();
+  const start=Date.UTC(2026,11,15),now=start+60000;
+  const usage={scope:'destination-account',start,asOf:now-1000,rowsRead:4000,rowsWritten:300};
+  const input={prepared,proof,before,after,usage,importBytes:prepared.bytes()};
+  const {estimate}=checkRestoreBudget(input,now);
+  assert.ok(estimate.writes>estimate.rows && estimate.indexEntries>0);
+  assert.equal(restoreEstimate(proof.counts,20).writes,estimate.writes+25);
+  const more={...proof.counts,agent_event:proof.counts.agent_event+100};
+  assert.equal(restoreEstimate(more).writes,estimate.writes+375);
+  for(const counts of [{...more,extra:1},{...more,d1_migrations:32},{...more,agent_event:-1},{...more,agent_turn:1.2}])
+    assert.throws(()=>restoreEstimate(counts),/budget/);
+  const tampered=prepared.bytes();tampered[5]^=1;
+  for(const change of [{importBytes:tampered},{before:null},{after:{...after,agent_event:100}}, {prepared:null},
+      {usage:null},{usage:{...usage,rowsWritten:75000}},{usage:{...usage,rowsRead:4000000}},
+      {usage:{...usage,rowsRead:-1}},{usage:{...usage,scope:'single-database'}},
+      {usage:{...usage,start:start-86400000}},{usage:{...usage,asOf:start-1000}},{usage:{...usage,asOf:now+1}}])
+    assert.throws(()=>checkRestoreBudget({...input,...change},now),/budget|inventory/);
+  assert.throws(()=>checkRestoreBudget(input,now+300000),/budget/);
 });
