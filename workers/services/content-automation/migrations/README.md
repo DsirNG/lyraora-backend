@@ -79,3 +79,5 @@ per successful refresh). Old public cache rows can remain on disk while draining
 saved topics are independent. Do not mass-delete historical rows or restore the
 entire shared content database to revert a Worker. For rollback retain the dual
 reader and bounded cleanup and revert only the writer to the prior implementation.
+
+Migration `0027` indexes non-null stored names for public image lookups. It preserves duplicate names and the existing content-type filter. The previous Worker remains compatible. To revert after rollout, use a forward migration dropping only `idx_blog_media_stored_name`.

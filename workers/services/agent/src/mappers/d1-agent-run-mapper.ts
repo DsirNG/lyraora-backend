@@ -186,14 +186,12 @@ export class D1AgentRunMapper implements AgentTurnRepository {
         recent AS (SELECT id FROM agent_message WHERE conversation_id=? AND role IN ('user','assistant')
           AND kind IN ('message','answer') ORDER BY id DESC LIMIT 40)
         SELECT id, role, kind, content, attachments_json AS attachmentsJson FROM agent_message
-          -- Use primary-key lookups for the bounded id set, not a scan of the conversation.
-          WHERE +conversation_id=? AND id IN (
-            SELECT id FROM (SELECT id, 1 AS pinned FROM first_message UNION ALL
-              SELECT id, 0 AS pinned FROM recent WHERE id NOT IN (SELECT id FROM first_message))
-            ORDER BY pinned DESC, id DESC LIMIT 40
-          ) ORDER BY id
+          WHERE +conversation_id=? AND id IN (SELECT id FROM first_message UNION ALL SELECT id FROM recent)
+          ORDER BY id
       `).bind(conversationId, conversationId, conversationId).all<AgentRunMessage>();
-      return result.results;
+      // A 41st row means the initial user goal predates the latest forty messages.
+      const history = result.results;
+      return history.length > 40 ? [history[0]!, ...history.slice(-39)] : history;
     }
 
     const { coversUntilId, summary } = parseCompactionContent(latestCompaction.content, latestCompaction.id);

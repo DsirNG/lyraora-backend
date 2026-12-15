@@ -62,6 +62,21 @@ async function localBudget(t, service, run) {
   }
 }
 
+test('D1 row budgets: public media lookup, misses and duplicate names', async t => {
+  const { D1BlogMediaMapper } = await import('../services/content-automation/.test-build/mappers/d1-blog-media-mapper.js');
+  await localBudget(t, 'content-automation', async (db, binding) => {
+    await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<5000)
+      INSERT INTO blog_media_asset(id,user_id,url,original_name,stored_name,size,content_type)
+      SELECT i,1,'/test','sample',CASE WHEN i>=4998 THEN 'shared' ELSE 'key-'||i END,1,
+        CASE WHEN i=4998 THEN 'text/plain' ELSE 'image/png' END FROM seq`).run();
+    const media = new D1BlogMediaMapper(binding);
+    assert.equal(await media.findPublicByStoredName('absent'), null);
+    assert.equal((await media.findPublicByStoredName('key-4997')).id, 4997);
+    assert.equal((await media.findPublicByStoredName('shared')).id, 4999);
+    binding.check('public media index', 12, 0);
+  });
+});
+
 test('D1 row budgets: 10k event export, idle outboxes and approvals', async t => {
   await localBudget(t, 'agent', async (db, binding) => {
     const seq = 'WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<10000)';
@@ -159,7 +174,10 @@ test('D1 row budgets: long conversation, 60 streamed deltas and reconnect', asyn
     assert.equal(context.length, 40);
     assert.equal(context[0].content, 'old-1');
     assert.equal(context.at(-1).content, 'new');
-    binding.check('message context', 350, 0);
+    assert.equal(context[1].content, 'old-964');
+    assert.equal(new Set(context.map(row => row.id)).size, 40);
+    assert.equal('pinned' in context[0], false);
+    binding.check('message context', 180, 0);
     assert.equal((await runs.contextSnapshot(2, 1)).lastId, context.at(-1).id);
     binding.check('active conversation snapshot', 30, 0);
     await runs.previousDelivery(2, 1, version);
