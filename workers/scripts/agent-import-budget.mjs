@@ -1,5 +1,5 @@
 import { baselineVersion } from './agent-migration-baseline.mjs';
-// Read-only sizing for the reviewed 0001–0032 D1 restore. Never reads configuration values,
+// Read-only sizing for the reviewed 0001–0033 D1 restore. Never reads configuration values,
 // opens the network, starts an import or infers remaining quota from a list of active DBs.
 import {createHash} from 'node:crypto';
 import {emptyReplica} from './agent-cutover.mjs';

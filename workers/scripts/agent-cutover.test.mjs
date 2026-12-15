@@ -29,7 +29,7 @@ test('replay preserves sequence gaps, settings audit, triggers, charge and turn 
   const {destination:db,baseline}=rehearse(source);
   t.after(()=>db.close());
   assert.deepEqual(manifest(db),baseline);
-  assert.equal(baseline.counts.d1_migrations,32);
+  assert.equal(baseline.counts.d1_migrations,33);
   assert.equal(baseline.counts.admin_runtime_settings_audit,2);
   checkPreWriteRollback(source,db,baseline,evidence);
   assert.throws(()=>db.exec("INSERT INTO agent_turn(conversation_id,run_version,claim_id,client_turn_id) VALUES(7,3,'c','first')"),/UNIQUE/);
@@ -71,7 +71,7 @@ test('missing evidence, incomplete migration, empty store, active work, unknown 
     ["UPDATE agent_tool_invocation SET status='RUNNING'",/unsettled_tools/],
     ['UPDATE agent_model_charge SET delivered_at=NULL',/pending_charges/],
     ["INSERT INTO agent_plugin_oauth_state(state_hash,user_id,plugin_key,capabilities_json,code_verifier_encrypted,expires_at) VALUES('x',12,'demo','[]','fixture','2099-01-01')",/open_oauth/],
-    ["DELETE FROM d1_migrations WHERE id=32",/history/],
+    ["DELETE FROM d1_migrations WHERE id=33",/history/],
     ["UPDATE d1_migrations SET name='unexpected' WHERE id=31",/history/],
   ]) {
     db.exec(`BEGIN; ${sql}`);
@@ -414,8 +414,8 @@ test('restore budget includes indexes, extra buffer writes and source parity; mi
   assert.ok(estimate.writes>estimate.rows && estimate.indexEntries>0);
   assert.equal(restoreEstimate(proof.counts,20).writes,estimate.writes+25);
   const more={...proof.counts,agent_event:proof.counts.agent_event+100};
-  assert.equal(restoreEstimate(more).writes,estimate.writes+875);
-  for(const counts of [{...more,extra:1},{...more,d1_migrations:31},{...more,d1_migrations:33},{...more,agent_event:-1},{...more,agent_turn:1.2}])
+  assert.equal(restoreEstimate(more).writes,estimate.writes+1000);
+  for(const counts of [{...more,extra:1},{...more,d1_migrations:32},{...more,d1_migrations:34},{...more,agent_event:-1},{...more,agent_turn:1.2}])
     assert.throws(()=>restoreEstimate(counts),/budget/);
   const tampered=prepared.bytes();tampered[5]^=1;
   for(const change of [{importBytes:tampered},{before:null},{after:{...after,agent_event:100}}, {prepared:null},

@@ -138,3 +138,42 @@ test('D1 row budgets: full 48h hot boards, one refresh and legacy drain', async 
     binding.check('freshness and latest/baseline for all platforms', 1000, 0);
   });
 });
+
+test('D1 row budgets: long conversation, 60 streamed deltas and reconnect', async t => {
+  await localBudget(t, 'agent', async (db, binding) => {
+    await db.prepare(`INSERT INTO agent_conversation(id,user_id,title,status,run_version) VALUES(1,2,'demo','ready',1000)`).run();
+    await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<1000)
+      INSERT INTO agent_message(conversation_id,run_version,role,kind,content)
+      SELECT 1,i,'user','message','old-'||i FROM seq`).run();
+    await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<10000)
+      INSERT INTO agent_event(conversation_id,run_version,event_type,data_content)
+      SELECT 1,1000,'delta','{}' FROM seq`).run();
+    const runs = new D1AgentRunMapper(binding);
+    await db.prepare(`INSERT INTO agent_message(conversation_id,run_version,role,kind,content)
+      VALUES(1,1000,'assistant','answer','old answer')`).run();
+    const version = await runs.claimTurn(2, 1, 'new', []);
+    assert.equal(version, 1001);
+    binding.check('claim', 100, 50);
+    const context = await runs.recentMessages(1);
+    assert.equal(context.length, 40);
+    assert.equal(context[0].content, 'old-1');
+    assert.equal(context.at(-1).content, 'new');
+    binding.check('message context', 350, 0);
+    await runs.previousDelivery(2, 1, version);
+    binding.check('previous delivery', 20, 0);
+    let cursor = 0;
+    for (let i = 0; i < 60; i++) {
+      const id = await runs.appendEvent(1, version, 'delta', { text: 'a' });
+      const page = await runs.ownedEventPage(2, 1, version, cursor);
+      assert.equal(page.running, true);
+      assert.deepEqual(page.events.map(e => e.id), [id]);
+      cursor = id;
+    }
+    const end = await runs.finishTurn(2, 1, version, 'a'.repeat(60));
+    const reconnect = await runs.ownedEventPage(2, 1, version, 0);
+    assert.equal(reconnect.running, false);
+    assert.equal(reconnect.events.length, 61);
+    assert.equal(reconnect.events.at(-1).id, end.completeEventId);
+    binding.check('stream and reconnect', 1000, 300);
+  });
+});

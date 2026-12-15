@@ -171,12 +171,14 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     if (!latestCompaction) {
       const result = await this.db.prepare(`
         -- Legacy conversations can exceed the tail limit without any summary. Keep their initial goal, too.
-        WITH first_message AS (SELECT id FROM agent_message WHERE conversation_id=? AND role='user'
+        WITH first_message AS (SELECT id FROM agent_message
+          WHERE conversation_id=? AND kind IN ('message','answer') AND role='user'
           AND kind='message' ORDER BY id LIMIT 1),
         recent AS (SELECT id FROM agent_message WHERE conversation_id=? AND role IN ('user','assistant')
           AND kind IN ('message','answer') ORDER BY id DESC LIMIT 40)
         SELECT id, role, kind, content, attachments_json AS attachmentsJson FROM agent_message
-          WHERE conversation_id=? AND id IN (
+          -- Use primary-key lookups for the bounded id set, not a scan of the conversation.
+          WHERE +conversation_id=? AND id IN (
             SELECT id FROM (SELECT id, 1 AS pinned FROM first_message UNION ALL
               SELECT id, 0 AS pinned FROM recent WHERE id NOT IN (SELECT id FROM first_message))
             ORDER BY pinned DESC, id DESC LIMIT 40
@@ -362,9 +364,11 @@ export class D1AgentRunMapper implements AgentTurnRepository {
           last_completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       WHERE id = ? AND user_id = ? AND run_version = ? AND status = 'running' AND cancel_requested = 0 AND (? = 1 OR run_lease_owner IS ?)
+      RETURNING id
     `).bind(conversationId, userId, runVersion, this.imageTask ? 1 : 0, this.owner),
     ]);
-    if (results[2].meta.changes !== 1) throw new Error("本轮对话已结束或被替代");
+    // agent_turn_retire can add a second change to the D1 count. Check the updated row itself.
+    if (results[2].results?.[0]?.id !== conversationId) throw new Error("本轮对话已结束或被替代");
     const completeEventId = results[1].results?.[0]?.id;
     if (typeof completeEventId !== "number") throw new Error("智能体事件保存失败");
     return { completeEventId };

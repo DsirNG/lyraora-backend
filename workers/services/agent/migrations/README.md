@@ -193,3 +193,12 @@ Verify the four new indexes on `agent_event` and compare `agent.report.search`,
 rows read at comparable traffic. Watch rows written too: the indexes skip token
 deltas but add entries for selected tool events. A Worker rollback does not require
 removing indexes. Never edit migration history to simulate a 0031 database.
+
+## 0033 — Conversation context and previous delivery
+
+Check account headroom for scanning agent_message and agent_event, take a recovery
+bookmark and ensure no transfer is frozen. The Worker can run on 0032. Apply only
+to the active source; rollback of the Worker can keep both partial indexes.
+Verify idx_agent_compaction_lookup and idx_agent_delivery_lookup. Rehearse again
+on empty staging with 33 migrations and recalculate restore costs before cutover.
+Never apply this directly to the sealed destination.

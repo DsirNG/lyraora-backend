@@ -53,7 +53,7 @@ export function stage(mode) {
   if (databases.length !== 1) throw Error('Provision the dedicated staging database first');
   const source = ts.parseConfigFileTextToJson('wrangler.jsonc', readFileSync(join(dir,'wrangler.jsonc'),'utf8')).config;
   const config = stagingConfig(account, coreAccount, databases[0], source);
-  console.log(`${name}: 0001–0032 only; no public ingress, production credentials, consumers or schedules.`);
+  console.log(`${name}: 0001–0033 only; no public ingress, production credentials, consumers or schedules.`);
   if (mode === 'plan') return;
   const tmp = join(dir, `.wrangler-stage-${randomUUID()}`);
   mkdirSync(tmp);
