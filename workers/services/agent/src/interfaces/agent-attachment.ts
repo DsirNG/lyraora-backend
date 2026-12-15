@@ -58,4 +58,5 @@ export interface AgentAttachmentStorage {
   delete(objectKey: string): Promise<void>;
   signedReadUrl(objectKey: string, options?: { currentBucketOnly?: boolean }): Promise<string>;
   read(objectKey: string, maxBytes: number): Promise<Uint8Array>;
+  openReadStream?(objectKey: string, maxBytes: number, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
 }

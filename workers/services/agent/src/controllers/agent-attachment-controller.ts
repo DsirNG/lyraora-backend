@@ -59,6 +59,23 @@ export async function handleAgentAttachmentRequest(
     const id = Number(readMatch[1]);
     if (!Number.isSafeInteger(id) || id < 1) return apiError(400, "附件信息无效");
     try {
+      if (readMatch[2] === "content" && typeof service.readOwnedStream === "function") {
+        const streamed = await service.readOwnedStream(userId, id, request.signal);
+        const responseBody = "body" in streamed
+          ? streamed.body
+          : (() => {
+            const buffer = new ArrayBuffer(streamed.bytes.byteLength);
+            new Uint8Array(buffer).set(streamed.bytes);
+            return buffer;
+          })();
+        return new Response(responseBody, { headers: {
+          "content-type": streamed.contentType,
+          "content-length": String(streamed.size),
+          "content-disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(streamed.name),
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+        } });
+      }
       const file = readMatch[2] === "preview" ? await service.previewOwned(userId, id) : await service.readOwned(userId, id);
       const buffer = new ArrayBuffer(file.bytes.byteLength);
       new Uint8Array(buffer).set(file.bytes);

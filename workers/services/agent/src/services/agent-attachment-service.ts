@@ -164,6 +164,23 @@ export class AgentAttachmentService {
     return this.readOwnedBytes(userId, attachmentId, signal);
   }
 
+  /** Streams owner-verified attachment bytes directly to the HTTP response to avoid multi-copy Worker memory spikes on large files. */
+  async readOwnedStream(userId: number, attachmentId: number, signal?: AbortSignal): Promise<
+    | { body: ReadableStream<Uint8Array>; size: number; name: string; contentType: string }
+    | { bytes: Uint8Array; size: number; name: string; contentType: string }
+  > {
+    signal?.throwIfAborted();
+    const row = await this.repository.findOwned(userId, attachmentId);
+    if (!row) throw new AgentAttachmentError("附件不存在或不属于当前用户", 404);
+    if (row.size <= 0 || row.size > MAX_BYTES) throw new AgentAttachmentError("附件大小无效", 413);
+    if (!row.objectKey.startsWith("content-media/") && typeof this.storage.openReadStream === "function") {
+      const body = await this.storage.openReadStream(row.objectKey, row.size, signal);
+      return { body, size: row.size, name: row.name, contentType: row.contentType };
+    }
+    const file = await this.readOwnedBytes(userId, attachmentId, signal);
+    return { bytes: file.bytes, size: file.bytes.byteLength, name: file.name, contentType: file.contentType };
+  }
+
   /** Reads owner-verified bytes for any attachment (documents, PDFs, spreadsheets, or images) for isolated sandbox execution. */
   async readOwnedBytes(userId: number, attachmentId: number, signal?: AbortSignal) {
     signal?.throwIfAborted();

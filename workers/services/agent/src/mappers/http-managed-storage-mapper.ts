@@ -97,6 +97,35 @@ export class HttpManagedStorageMapper implements AgentAttachmentStorage {
     await response.body?.cancel();
   }
 
+  async openReadStream(key: string, maxBytes: number, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+    if (!key.startsWith("storage:")) {
+      if (typeof this.legacy.openReadStream === "function") return this.legacy.openReadStream(key, maxBytes, signal);
+      const bytes = await this.legacy.read(key, maxBytes);
+      return new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(bytes);
+          controller.close();
+        },
+      });
+    }
+    const { owner, id } = this.identity(key);
+    const response = await storageRequest(this.env, "/v1/files/" + id + "/content?maxBytes=" + maxBytes,
+      { method: "GET", headers: { "x-owner": owner } }, false, this.transport, signal);
+    if (!response.ok || !response.body) throw new AgentAttachmentError("附件读取失败", 502);
+    let size = 0;
+    const limiter = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        size += chunk.byteLength;
+        if (size > maxBytes) {
+          controller.error(new AgentAttachmentError("附件大小超限", 413));
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+    });
+    return response.body.pipeThrough(limiter);
+  }
+
   async read(key: string, maxBytes: number) {
     if (!key.startsWith("storage:")) return this.legacy.read(key, maxBytes);
     const { owner, id } = this.identity(key);
@@ -124,7 +153,8 @@ export async function storageRequest(env: StorageServiceEnvironment, path: strin
     url.search = path.includes("?") ? path.slice(path.indexOf("?")) : "";
   } catch { throw new AgentAttachmentError("存储服务尚未配置", 503); }
   const importing = path === "/v1/files/sandbox-transfer" && typeof init.body === "string" && JSON.parse(init.body).operation === "import";
-  const timeout = AbortSignal.timeout(importing ? 90_000 : path === "/v1/documents" ? 78_000 : 30_000);
+  const readingContent = /^\/v1\/files\/[a-f0-9-]{36}\/content(?:\?|$)/.test(path);
+  const timeout = AbortSignal.timeout(importing || readingContent ? 90_000 : path === "/v1/documents" ? 78_000 : 30_000);
   let response: Response;
   try { response = await transport(url, { ...init, redirect: "manual", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     headers: { ...init.headers, authorization: "Bearer " + token } });

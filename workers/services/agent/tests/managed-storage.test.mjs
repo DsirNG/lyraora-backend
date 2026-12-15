@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HttpManagedStorageMapper } from '../.test-build/mappers/http-managed-storage-mapper.js';
 import { handleAdminStorageRequest } from '../.test-build/controllers/admin-storage-controller.js';
+import { handleAgentAttachmentRequest } from '../.test-build/controllers/agent-attachment-controller.js';
 import { AgentAttachmentService } from '../.test-build/services/agent-attachment-service.js';
 import { DocumentArtifactService } from '../.test-build/services/document-artifact-service.js';
 
@@ -114,3 +115,45 @@ test('signed URL failure never deletes an already persisted attachment', async (
    assert.equal(save.status,200);assert.equal(seen.url,'https://storage.test/v1/admin/cloud-credentials/phone-binding');
  }finally{globalThis.fetch=previous;}
  });
+
+test('managed attachment content endpoint streams bytes directly without buffering the whole file', async () => {
+  const calls = [];
+  const mapper = new HttpManagedStorageMapper(env, {}, async (url, init) => {
+    calls.push({ url: String(url), headers: init.headers });
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([80, 75]));
+        controller.enqueue(new Uint8Array([3, 4]));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200 });
+  });
+  const repository = {
+    async findOwned(userId, attachmentId) {
+      if (userId !== 42 || attachmentId !== 244) return null;
+      return {
+        id: 244,
+        userId: 42,
+        objectKey: 'storage:42:' + id,
+        name: 'sample.zip',
+        contentType: 'application/zip',
+        size: 4,
+        mediaAssetId: null,
+        createdAt: '2026-12-15T08:13:58.915Z',
+      };
+    },
+  };
+  const service = new AgentAttachmentService(repository, mapper);
+  const res = await handleAgentAttachmentRequest(
+    new Request('https://agent.test/api/agent/conversations/attachments/244/content', { method: 'GET' }),
+    service,
+    async () => 42,
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/zip');
+  assert.equal(res.headers.get('content-length'), '4');
+  assert.deepEqual(new Uint8Array(await res.arrayBuffer()), new Uint8Array([80, 75, 3, 4]));
+  assert.equal(calls[0].url, 'https://storage.test/v1/files/' + id + '/content?maxBytes=4');
+  assert.equal(calls[0].headers['x-owner'], '42');
+});
