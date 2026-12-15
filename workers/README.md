@@ -44,6 +44,10 @@ Read the row totals in `scripts/agent-d1-budget.test.mjs` diagnostics:
   precheck, one charge and a duplicate delivery per turn). These are separate
   mapper/handler simulations, not an end-to-end HTTP load test. Budget extra
   model calls, tool approvals, image jobs, exports, and other traffic separately.
+  A separate short-answer test connects HTTP handlers, the queue consumer, SSE
+  reconnects, and Core settlement on two local databases. It substitutes identity,
+  queue transport and model output. Compare these totals with the high-chunk
+  scenario; do not add both for the same 100 turns.
 - **Content account:** the simulated day covers 1,440 scheduler attempts, 144
   successful refreshes of 15 boards, one view per refresh, and a saturated
   cleanup backlog. Allow another 28,800 writes for legacy cascades even if local

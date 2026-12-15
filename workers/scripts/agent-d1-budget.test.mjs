@@ -312,3 +312,92 @@ if (process.env.D1_ACCEPTANCE === '1') test('D1 daily hot boards: full refreshes
     binding.check('24h: 1440 claims, 144 refreshes, board views and max expiry', 250000, 60000 - cascadeReserve);
   });
 });
+
+// Complement the high-chunk mapper budget with the HTTP/queue path. Only identity,
+// queue transport and the external model are simulated. Core has a separate local DB.
+if (process.env.D1_ACCEPTANCE === '1') test('five-user queued HTTP chat, Core settlement and SSE resume', async t => {
+  const { AgentRunService } = await import('../services/agent/.test-build/services/agent-run-service.js');
+  const { handleAgentRunRequest } = await import('../services/agent/.test-build/controllers/agent-run-controller.js');
+  const { runAgentRunBatch } = await import('../services/agent/.test-build/agent-run-queue.js');
+  const { CoreAgentBillingMapper } = await import('../services/agent/.test-build/mappers/core-agent-billing-mapper.js');
+  const { D1BillingMapper } = await import('../services/core/.test-build/mappers/d1-billing-mapper.js');
+  const { BillingService } = await import('../services/core/.test-build/services/billing-service.js');
+  const { handleBillingRequest } = await import('../services/core/.test-build/billing.js');
+  await localBudget(t, 'core', async (core, coreMeter) => {
+    const service = new BillingService(new D1BillingMapper(coreMeter));
+    const billing = new CoreAgentBillingMapper({ CORE_SERVICE_URL: 'https://local.invalid', CORE_SERVICE_TOKEN: 'local-only',
+      CORE_SERVICE: { fetch: request => handleBillingRequest(request, {}, service, async () => assert.fail('unexpected login')) } });
+    await core.prepare(`INSERT INTO billing_model_price(model,input_milli_per_1k_token,output_milli_per_1k_token)
+      VALUES('local',50,200)`).run();
+    await localBudget(t, 'agent', async (db, agentMeter) => {
+      const users = [1, 2, 3, 4, 5];
+      const rounds = 20;
+      for (const user of users) {
+        await core.prepare(`INSERT INTO sys_user(id,username) VALUES(?,?)`).bind(user, `local-${user}`).run();
+        await core.prepare(`INSERT INTO sys_user_points(user_id,balance) VALUES(?,100000)`).bind(user).run();
+        await db.prepare(`INSERT INTO agent_conversation(id,user_id,title,status,run_version)
+          VALUES(?,?,'demo','ready',0)`).bind(user,user).run();
+      }
+      await Promise.all(users.map(async user => {
+        const runs = new AgentRunService(new D1AgentRunMapper(agentMeter), {
+          async candidates() { return { managed: true, endpoints: [{ model: 'local' }] }; },
+        }, billing);
+        let calls = 0;
+        t.mock.method(runs, 'callModel', async (_endpoints, _messages, delta) => {
+          await delta(`reply-${user}-${++calls}.`);
+          await delta(' Done.');
+          return { model: 'local', thought: '', toolCalls: [], usage: { inputTokens: 1000, outputTokens: 1000, cachedTokens: 0 } };
+        });
+        const url = `https://local.invalid/api/agent/conversations/${user}/`;
+        const resolveUser = async () => user;
+        for (let i = 1; i <= rounds; i++) {
+          const pending = [];
+          const context = { waitUntil: task => pending.push(task) };
+          let delivery, acks = 0;
+          const stream = await handleAgentRunRequest(new Request(url + 'messages/stream', {
+            method: 'POST', body: JSON.stringify({ content: `Explain item ${i}`, clientTurnId: crypto.randomUUID() }),
+          }), runs, resolveUser, context, { mode: 'queue', async enqueue(body) { delivery = body; return true; } });
+          assert.equal(stream.status, 200);
+          assert.equal(delivery.runVersion, i);
+          // On the first turn each client drops the stream immediately after acceptance.
+          // The queue must still complete and the new connection must replay the turn.
+          let accepted;
+          if (i === 1) {
+            const reader = stream.body.getReader();
+            accepted = new TextDecoder().decode((await reader.read()).value);
+            assert.match(accepted, /event: accepted/);
+            await reader.cancel();
+          }
+          const message = { body: delivery, attempts: 1, ack() { acks++; }, retry() { assert.fail('unexpected retry'); } };
+          await runAgentRunBatch({ queue: 'local', messages: [message] }, { runs }, context);
+          await Promise.all(pending);
+          assert.equal(acks, 1);
+          const live = accepted ? accepted + await (await handleAgentRunRequest(
+            new Request(url + `events?runVersion=${i}`), runs, resolveUser)).text() : await stream.text();
+          assert.match(live, /event: accepted/);
+          assert.doesNotMatch(live, /event: error/);
+          assert.equal(live.match(/event: complete/g)?.length, 1);
+          assert.ok(live.includes(`reply-${user}-${i}.`));
+          const first = live.match(/^id: (\d+)\n/m);
+          assert.ok(first);
+          const resumed = await handleAgentRunRequest(new Request(url + `events?runVersion=${i}`,
+            { headers: { 'last-event-id': first[1] } }), runs, resolveUser);
+          assert.equal(resumed.status, 200);
+          const replay = await resumed.text();
+          assert.deepEqual([...replay.matchAll(/^id: (\d+)/gm)].map(m => m[1]),
+            [...live.matchAll(/^id: (\d+)/gm)].slice(1).map(m => m[1]));
+          assert.equal(replay.match(/event: complete/g)?.length, 1);
+          const contextResponse = await handleAgentRunRequest(new Request(url + 'context'), runs, resolveUser);
+          assert.equal(contextResponse.status, 200);
+          assert.equal((await contextResponse.json()).data.busy, false);
+        }
+        assert.equal(calls, rounds);
+        assert.equal(await service.balance(user), 100000 - rounds * 250);
+      }));
+      assert.equal((await db.prepare('SELECT COUNT(*) n FROM agent_model_charge WHERE delivered_at IS NULL').first()).n, 0);
+      agentMeter.check('HTTP Agent: 100 queued turns, resumes and context views', 50000, 6000);
+    });
+    assert.equal((await core.prepare('SELECT COUNT(*) n FROM points_ledger').first()).n, 100);
+    coreMeter.check('HTTP Core: associated checks and settlement', 5000, 1000);
+  });
+});
