@@ -26,6 +26,40 @@ account:
   `*_SERVICE_URL` HTTPS vars (`*.dinqor.workers.dev` /
   `*.dinqor-web.workers.dev`) authenticated via `CLUSTER_INTERNAL_SECRET`.
 
+## D1 capacity rehearsal (local only)
+
+Run from `workers/` in a fresh PowerShell session. This builds the current mappers
+before running the optional workload tests. The D1 fixtures use disposable local
+workerd storage, not remote SQL, model calls, or customer balances.
+
+```powershell
+$env:D1_ACCEPTANCE = '1'
+try { pnpm check } finally { Remove-Item Env:D1_ACCEPTANCE }
+```
+
+Read the row totals in `scripts/agent-d1-budget.test.mjs` diagnostics:
+
+- **Production application account:** add the five-user Agent workload (20 turns
+  each, 60 persisted chunks and a full replay per turn) and Core billing (one
+  precheck, one charge and a duplicate delivery per turn). These are separate
+  mapper/handler simulations, not an end-to-end HTTP load test. Budget extra
+  model calls, tool approvals, image jobs, exports, and other traffic separately.
+- **Content account:** the simulated day covers 1,440 scheduler attempts, 144
+  successful refreshes of 15 boards, one view per refresh, and a saturated
+  cleanup backlog. Allow another 28,800 writes for legacy cascades even if local
+  counters miss them. Forced refreshes bypass the interval and are extra.
+- **Management account:** budget logs and configuration independently. Unused
+  quota in another account cannot be counted as application capacity.
+
+Before acceptance, record UTC date, active versions, and each account's D1 Daily
+usage. Do not substitute rolling 24-hour figures or top-query samples. For reads
+and writes separately add used rows, remaining background work through UTC
+midnight, and remaining scenario load. Avoid double-counting an entire simulated
+day as *remaining* background. Stop if any account exceeds 80% of its confirmed
+limit or if measurements are missing. Verify actual five-user flows and check
+for quota errors and post-run totals before signing off. A local pass does not
+authorize a migration; follow `services/agent/ISOLATION.md` for any cutover.
+
 ## Start locally
 
 From this directory:

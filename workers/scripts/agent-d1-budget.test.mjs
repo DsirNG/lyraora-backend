@@ -23,7 +23,8 @@ function metered(db, t) {
   }
   return {
     prepare(sql) {
-      return { all: async () => record(await db.prepare(sql).all()), bind(...args) {
+      return { run: async () => record(await db.prepare(sql).run()),
+        all: async () => record(await db.prepare(sql).all()), bind(...args) {
         const statement = db.prepare(sql).bind(...args);
         return { statement, run: async () => record(await statement.run()), all: async () => record(await statement.all()),
           first: async () => record(await statement.all()).results[0] ?? null };
@@ -267,5 +268,47 @@ test('Core D1: five users precheck and settle 100 Agent calls with retries and e
     }));
     assert.equal((await db.prepare('SELECT COUNT(*) n FROM points_ledger').first()).n, 105);
     binding.check('100 Core prechecks, charges and duplicate deliveries', 25000, 1100);
+  });
+});
+
+// Simulate one UTC day without advancing wall time or accessing any deployed service.
+if (process.env.D1_ACCEPTANCE === '1') test('D1 daily hot boards: full refreshes with legacy and compact expiry', async t => {
+  await localBudget(t, 'content-automation', async (db, binding) => {
+    const start = Date.parse('2026-12-15T00:00:00Z');
+    const { HOT_TOPIC_REFRESH_MIN_INTERVAL_MS: interval } = await import(
+      '../services/content-automation/.test-build/services/hot-topics-service.js');
+    assert.equal(interval * 144, 86_400_000, 'recalculate the daily refresh budget after a cadence change');
+    const platforms = HOT_TOPIC_PLATFORMS;
+    const repo = new D1HotTopicsMapper(binding);
+    // Seed 144 full legacy boards and enough expired compact boards to saturate every drain.
+    await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<144)
+      INSERT INTO hot_topic_snapshot(id,platform,fetched_at,created_at,item_count)
+      SELECT i,'weibo',strftime('%Y-%m-%dT%H:%M:%fZ','2026-12-10','+'||i||' minutes'),'old',50 FROM seq`).run();
+    await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<50)
+      INSERT INTO hot_topic_item(snapshot_id,platform,rank,title,normalized_title)
+      SELECT s.id,s.platform,i,'legacy'||i,'legacy'||i FROM hot_topic_snapshot s CROSS JOIN seq`).run();
+    await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<4320)
+      INSERT INTO hot_topic_snapshot(platform,fetched_at,created_at,items_json)
+      SELECT 'weibo',strftime('%Y-%m-%dT%H:%M:%fZ','2026-12-08','+'||i||' minutes'),'old','[]' FROM seq`).run();
+    const items = Array.from({ length: 50 }, (_, i) => ({ rank: i+1, title: 'item'+i, normalizedTitle: 'item'+i }));
+    for (let i = 0; i < 144; i++) {
+      const now = start + i * interval;
+      const fetchedAt = new Date(now).toISOString();
+      assert.equal(await repo.claimRefresh(fetchedAt, interval, false), true);
+      for (const platform of platforms) await repo.saveSnapshot({ platform, boardName: platform, fetchedAt }, items);
+      await repo.markRefreshSuccess(fetchedAt);
+      await repo.pruneSnapshots(new Date(now - 48 * 3600_000).toISOString());
+      assert.equal(await repo.latestSnapshotFetchedAt(), fetchedAt);
+      assert.equal((await repo.latestAndBaselineSnapshots()).size, platforms.length);
+      for (let minute = 1; minute < 10; minute++) {
+        assert.equal(await repo.claimRefresh(new Date(now + minute * 60000).toISOString(), interval, false), false);
+      }
+    }
+    assert.equal((await db.prepare('SELECT COUNT(*) n FROM hot_topic_item').first()).n, 0);
+    assert.equal((await db.prepare('SELECT COUNT(*) n FROM hot_topic_snapshot').first()).n, platforms.length * 144);
+    // Reserve the entire legacy cascade again in case local workerd undercounts FK writes:
+    // each item has its table entry, UNIQUE constraint and two secondary indexes.
+    const cascadeReserve = 144 * 50 * 4;
+    binding.check('24h: 1440 claims, 144 refreshes, board views and max expiry', 250000, 60000 - cascadeReserve);
   });
 });
