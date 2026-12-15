@@ -95,17 +95,11 @@ export class D1AgentToolApprovalMapper implements AgentToolApprovalRepository {
       || (results[3]?.meta?.changes ?? 0) !== 1 || (results[4]?.meta?.changes ?? 0) !== 1) {
       throw new Error("Agent approval could not be persisted");
     }
-    const approval = await this.db.prepare(`
-      SELECT ${APPROVAL_COLUMNS} FROM agent_approval WHERE invocation_id = ?
-    `).bind(input.invocationId).first<AgentApprovalRecord>();
-    const event = await this.db.prepare(`
-      SELECT id FROM agent_event
-      WHERE conversation_id = ? AND run_version = ? AND event_type = 'approval_required'
-        AND json_extract(data_content, '$.invocationId') = ?
-    `).bind(input.conversationId, input.runVersion, input.invocationId).first<{ id: number }>();
-    if (!approval || !event) throw new Error("Agent approval could not be persisted");
-
-    return { approval, eventId: event.id };
+    // Use the rows returned by this transition, not a later scan of the stream.
+    const approval = results[2].results?.[0] as unknown as AgentApprovalRecord | undefined;
+    const eventId = results[4].results?.[0]?.id;
+    if (!approval || typeof eventId !== "number") throw new Error("Agent approval could not be persisted");
+    return { approval, eventId };
   }
 
   async listApprovals(userId: number, conversationId: number): Promise<AgentApprovalRecord[] | null> {
@@ -190,24 +184,12 @@ export class D1AgentToolApprovalMapper implements AgentToolApprovalRepository {
 
     const changed = results.every((result) => (result?.meta?.changes ?? 0) === 1);
     if (changed) {
-      const approval = await this.db.prepare(`
-        SELECT ${APPROVAL_COLUMNS} FROM agent_approval WHERE id = ?
-      `).bind(approvalId).first<AgentApprovalRecord>();
-      const invocation = await this.db.prepare(`
-        SELECT invocation_id AS invocationId, arguments_json AS argumentsJson
-        FROM agent_tool_invocation WHERE invocation_id = (
-          SELECT invocation_id FROM agent_approval WHERE id = ?
-        )
-      `).bind(approvalId).first<{ invocationId: string; argumentsJson: string }>();
-      const event = await this.db.prepare(`
-        SELECT id FROM agent_event
-        WHERE conversation_id = ? AND run_version = ? AND event_type = ?
-          AND json_extract(data_content, '$.invocationId') = (
-            SELECT invocation_id FROM agent_approval WHERE id = ?
-          )
-      `).bind(conversationId, approval?.runVersion ?? 0, eventType, approvalId).first<{ id: number }>();
-      if (!approval || !invocation || !event) throw new Error("Agent approval decision could not be completed");
-      return { kind: "decided", approval, argumentsJson: invocation.argumentsJson, eventId: event.id };
+      const approval = results[0].results?.[0] as unknown as AgentApprovalRecord | undefined;
+      const invocation = results[1].results?.[0];
+      const eventId = results[3].results?.[0]?.id;
+      if (!approval || invocation?.invocationId !== approval.invocationId || typeof invocation?.argumentsJson !== "string"
+        || typeof eventId !== "number") throw new Error("Agent approval decision could not be completed");
+      return { kind: "decided", approval, argumentsJson: invocation.argumentsJson, eventId };
     }
     const existing = await this.db.prepare(`
       SELECT status FROM agent_approval
@@ -298,13 +280,9 @@ export class D1AgentToolApprovalMapper implements AgentToolApprovalRepository {
     ]);
     if ((rows[0]?.meta?.changes ?? 0) !== 1 || (rows[1]?.meta?.changes ?? 0) !== 1
       || (rows[2]?.meta?.changes ?? 0) !== 1) throw new Error("Agent tool invocation changed before completion");
-    const event = await this.db.prepare(`
-      SELECT id FROM agent_event
-      WHERE conversation_id = ? AND run_version = ? AND event_type = ?
-        AND json_extract(data_content, '$.invocationId') = ?
-    `).bind(conversationId, runVersion, eventType, invocationId).first<{ id: number }>();
-    if (!event) throw new Error("Agent tool completion event could not be read");
-    return event.id;
+    const eventId = rows[2].results?.[0]?.id;
+    if (typeof eventId !== "number") throw new Error("Agent tool completion event could not be read");
+    return eventId;
   }
 
   async failInvocation(
@@ -350,12 +328,8 @@ export class D1AgentToolApprovalMapper implements AgentToolApprovalRepository {
     ]);
     if ((rows[0]?.meta?.changes ?? 0) !== 1 || (rows[1]?.meta?.changes ?? 0) !== 1
       || (rows[2]?.meta?.changes ?? 0) !== 1) throw new Error("Agent tool invocation changed before failure was recorded");
-    const event = await this.db.prepare(`
-      SELECT id FROM agent_event
-      WHERE conversation_id = ? AND run_version = ? AND event_type = ?
-        AND json_extract(data_content, '$.invocationId') = ?
-    `).bind(conversationId, runVersion, eventType, invocationId).first<{ id: number }>();
-    if (!event) throw new Error("Agent tool failure event could not be read");
-    return event.id;
+    const eventId = rows[2].results?.[0]?.id;
+    if (typeof eventId !== "number") throw new Error("Agent tool failure event could not be read");
+    return eventId;
   }
 }
