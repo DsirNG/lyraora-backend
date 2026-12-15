@@ -578,3 +578,51 @@ test('legacy confirmed proposal and last two saved receipts restore their actual
  assert.match(ledger.progress(true),/2\/20/);
  assert.equal(seriesGoal([{role:'user',content:'制作第1—20页PPT'}]),undefined);
 });
+
+test('multi-batch Python visual inspection across distinct attachments advances research progress instead of stalling at maxSegments', async t => {
+  const { repo, runs, db } = turnFixture(t);
+  const service = runs([
+    [call('run_python', { code: 'inspect 1', attachmentIds: [101] })],
+    [call('run_python', { code: 'inspect 2', attachmentIds: [102] })],
+    [call('run_python', { code: 'inspect 3', attachmentIds: [103] })],
+    '全量审核完成：第102页人物手部存在瑕疵，其余合格。',
+  ]);
+  const internal = service as any;
+  internal.policy = { ...internal.policy, autoContinue: true, maxSegments: 2 };
+  for (const id of [101, 102, 103]) {
+    db.raw.prepare(
+      "INSERT INTO agent_attachment(id, user_id, object_key, name, content_type, size_bytes) VALUES(?, 42, ?, ?, 'image/jpeg', ?)",
+    ).run(id, `storage:42:${id}`, `page_${id}.jpg`, 4 * 1024 * 1024);
+  }
+  const queued: any[] = [];
+  internal.runDispatcher = {
+    async dispatch(msg: any) { queued.push(msg); },
+  };
+  internal.codeSandbox = {
+    configured: true,
+    async execute() {
+      return {
+        ok: true,
+        exitCode: 0,
+        deliveredFiles: [],
+        inspectAttachments: [{ id: -1, name: 'crop.jpg', url: 'data:image/jpeg;base64,YQ==', dataUrl: 'data:image/jpeg;base64,YQ==', contentType: 'image/jpeg', size: 10 }],
+        inspectedImages: [{ name: 'crop.jpg', contentType: 'image/jpeg', size: 10, width: 100, height: 100 }],
+        hint: 'preview_available',
+      };
+    },
+  };
+  const first = message();
+  await repo.claimTurn(42, 7, '用 python 全量审核所有已生成图片文件', [], { dispatch: first });
+  queued.push(first);
+  while (queued.length) {
+    const next = queued.shift();
+    await runAgentRunBatch(
+      { queue: 'test', messages: [{ body: next, ack() {}, retry() { assert.fail(); } }] },
+      { runs: service, approvals: {} as any },
+      { waitUntil() {} },
+    );
+  }
+  const answer = String(db.raw.prepare("SELECT content FROM agent_message WHERE kind='answer' ORDER BY id DESC LIMIT 1").get()!.content);
+  assert.doesNotMatch(answer, /多次尝试仍未取得新的交付结果/);
+  assert.match(answer, /全量审核完成/);
+});

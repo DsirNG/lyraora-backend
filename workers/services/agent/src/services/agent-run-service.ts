@@ -2717,6 +2717,52 @@ export class AgentRunService {
         const en = language.replyLanguage === "en";
         return [deliveries.notice(en), en ? "No new verified results across repeated attempts. Paused to avoid repeating work." : "多次尝试仍未取得新的交付结果，已暂停，避免重复执行。"].filter(Boolean).join("\n");
       };
+      const synthesizeBeforePause = async (): Promise<string> => {
+        if (
+          deliveries.pending
+          || toolsUsedInTurn.length === 0
+          || stoppedByUser
+          || abortController.signal.aborted
+          || estimatedSubrequests + 2 > SUBREQUEST_SOFT_CEILING
+        ) {
+          return pauseReason();
+        }
+        try {
+          const en = language.replyLanguage === "en";
+          const synthMessages: AgentInputMessage[] = [
+            ...messages,
+            {
+              role: "user",
+              content: en
+                ? "Tool inspection budget for this turn is complete. Do not call any more tools. Present a clear, thorough summary of all verified findings gathered so far, and explicitly note any items that still remain unchecked."
+                : "本轮工具核验步数已达上限，请不要再调用工具，直接基于已完成查看的真实证据完整输出你的审核/分析结论，并如实注明尚未核验到的剩余项（如有）。",
+            },
+          ];
+          let synthText = "";
+          const synthResult = await model(
+            `pause-synthesis:${callsExecuted}`,
+            gateway.endpoints,
+            synthMessages,
+            async (delta) => { synthText += delta; },
+            abortController.signal,
+            [],
+            turnReasoning,
+          );
+          estimatedSubrequests += 2;
+          diagSubrequests = estimatedSubrequests;
+          await recordThought(synthResult.thought);
+          const finalSynth = synthText.trim();
+          if (finalSynth) {
+            const combined = `${finalSynth}\n\n${pauseReason()}`;
+            await onDelta(combined);
+            await answerStream?.flush();
+            return combined;
+          }
+        } catch {
+          // Fall back to deterministic pause notice if synthesis fails.
+        }
+        return pauseReason();
+      };
       const pauseActivePlanIfNeeded = async () => {
         if (
           !this.plans
@@ -2828,7 +2874,7 @@ export class AgentRunService {
           await ensureActive();
           deferCompletion = false;
           await pauseActivePlanIfNeeded();
-          const terminal = await finishTurn(pauseReason());
+          const terminal = await finishTurn(await synthesizeBeforePause());
           onEvent(terminal.completeEventId, "complete", {status:"ready"});
           return {ok:true};
         }
@@ -3277,6 +3323,31 @@ export class AgentRunService {
                 projectPages.add(`m:${row.messageId}:${row.position ?? row.attachmentId ?? 0}`);
               }
             }
+          } else if (entry.call.name === "run_python" && isRecord(entry.output) && isRecord(entry.output.result)) {
+            const data = entry.output.result;
+            if (data.ok === true && data.visualEvidence === "preview_available" && projectPages.size < 512) {
+              let parsedArgs: unknown = entry.call.arguments;
+              if (typeof parsedArgs === "string") {
+                try { parsedArgs = JSON.parse(parsedArgs); } catch { parsedArgs = null; }
+              }
+              if (isRecord(parsedArgs)) {
+                const attIds = Array.isArray(parsedArgs.attachmentIds) ? parsedArgs.attachmentIds : [];
+                const astIds = Array.isArray(parsedArgs.assetIds) ? parsedArgs.assetIds : [];
+                for (const id of attIds) {
+                  if (projectPages.size >= 512) break;
+                  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) projectPages.add(`sa:${id}`);
+                }
+                for (const id of astIds) {
+                  if (projectPages.size >= 512) break;
+                  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) projectPages.add(`si:${id}`);
+                }
+              }
+            }
+          } else if (entry.call.name === "delegate_subtask" && isRecord(entry.output) && isRecord(entry.output.result)) {
+            const data = entry.output.result;
+            if (data.completed === true && typeof data.objective === "string" && data.objective.trim() && projectPages.size < 512) {
+              projectPages.add(`st:${data.objective.trim().slice(0, 80)}`);
+            }
           }
           deliveries.observe(entry.call, entry.output);
           const failure = observed.has(entry.invocationId) ? observed.get(entry.invocationId) : failureMemory.observe(entry.call.name, entry.output);
@@ -3310,7 +3381,7 @@ export class AgentRunService {
           await ensureActive();
           if (stalled() || (this.policy.autoContinue && nextIdleSegments() >= this.policy.maxSegments)) {
             await pauseActivePlanIfNeeded();
-            const terminal = await finishTurn(pauseReason());
+            const terminal = await finishTurn(await synthesizeBeforePause());
             onEvent(terminal.completeEventId,"complete",{status:"ready"});
             return {ok:true};
           }
