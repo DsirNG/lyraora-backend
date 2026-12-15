@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
-import gatewayWorker from "../.test-build/index.js";
+import { readFileSync } from "node:fs";
+import gatewayWorker, { adminGateway } from "../.test-build/index.js";
 
 const secret = "gateway-local-test-secret-with-at-least-32-bytes";
 
@@ -181,7 +182,7 @@ test("authenticated private requests resolve active identity and replace forged 
   });
 });
 
-test("admin routes reject authenticated non-admin users", async () => {
+test("public gateway has no admin routes, even for a signed-in account", async () => {
   const token = signToken({ role: "USER" });
   let upstreamCalled = false;
   await withFetch(async (input, init) => {
@@ -198,7 +199,7 @@ test("admin routes reject authenticated non-admin users", async () => {
       }),
       environment(),
     );
-    assert.equal(response.status, 403);
+    assert.equal(response.status, 404);
     assert.equal(upstreamCalled, false);
   });
 });
@@ -328,8 +329,53 @@ test("Swagger UI and OpenAPI docs are public and generated from the Gateway rout
   assert.match(response.headers.get("content-type"), /application\/json/);
   const spec = await response.json();
   assert.equal(spec.openapi, "3.0.3");
+  assert.ok(!Object.keys(spec.paths).some((path) => path.startsWith("/api/admin/")));
   assert.ok(spec.paths["/api/notifications/events"].get);
   assert.ok(spec.paths["/api/notifications"].get);
   assert.ok(Object.keys(spec.paths).length > 100);
   assert.equal(JSON.stringify(spec).includes("/internal/"), false);
+});
+
+test("deployed origins are isolated and each login preflight reaches only its own gateway", async () => {
+  const config = (name) => JSON.parse(readFileSync(new URL("../../" + name + "/wrangler.jsonc", import.meta.url))).vars;
+  const site = "https://xiaod.dpdns.org";
+  const admin = "https://admin.xiaod.dpdns.org";
+  const preflight = (worker, vars, origin, path) => worker.fetch(new Request("https://gateway.example" + path, {
+    method: "OPTIONS", headers: { origin, "access-control-request-method": "POST" },
+  }), vars);
+  for (const [worker, vars, origin, other, path] of [
+    [gatewayWorker, config("gateway"), site, admin, "/api/auth/login"],
+    [adminGateway, config("admin-gateway"), admin, site, "/api/admin/auth/login"],
+  ]) {
+    const allowed = await preflight(worker, vars, origin, path);
+    assert.equal(allowed.status, 204);
+    assert.equal(allowed.headers.get("access-control-allow-origin"), origin);
+    const denied = await preflight(worker, vars, other, path);
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers.get("access-control-allow-origin"), null);
+  }
+  assert.equal((await preflight(adminGateway, { CORS_ALLOWED_ORIGINS: "*" }, site, "/api/admin/auth/login")).status, 403);
+});
+
+test("admin gateway delegates live role checks to Core and rejects user paths and unverified identities", async () => {
+  const env = environment();
+  const call = (path, method = "GET") => adminGateway.fetch(new Request("https://admin.example" + path, {
+    method, headers: { authorization: "Bearer test", "x-user-role": "USER" },
+  }), env);
+  const forwarded = [];
+  let userId = null;
+  env.CORE_SERVICE = { async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === "/internal/admin/auth/resolve") return Response.json({ userId });
+    forwarded.push([path, request.headers.get("x-user-role")]);
+    return Response.json({ code: 200 });
+  } };
+  assert.equal((await call("/api/auth/login", "POST")).status, 404);
+  assert.equal((await call("/api/admin/users")).status, 401);
+  assert.equal((await call("/api/admin/auth/login", "POST")).status, 200);
+  userId = 17;
+  const users = await call("/api/admin/users");
+  assert.equal(users.status, 200);
+  assert.equal(users.headers.get("cache-control"), "no-store");
+  assert.deepEqual(forwarded, [["/api/admin/auth/login", null], ["/api/admin/users", "ADMIN"]]);
 });

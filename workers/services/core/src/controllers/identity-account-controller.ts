@@ -75,15 +75,17 @@ async function login(
   const body = await readJsonObject(request, MAX_BODY_BYTES);
   if (body instanceof Response) return body;
   const input = body as LoginInput;
+  const admin = new URL(request.url).pathname === "/api/admin/auth/login";
   const type = input.type === undefined ? "password" : input.type;
+  if (admin && type !== "password") return apiError(400, "管理端仅支持密码登录");
   if (type !== "password" && type !== "code") return apiError(400, "登录类型不正确");
   if (typeof input.account !== "string" || !input.account.trim() || input.account.length > 254) {
     return apiError(400, "账号不能为空或过长");
   }
   const account = input.account.trim();
   const limited = await dependencies.enforceLimits(request, [
-    { namespace: "auth-login-account", identifier: account.toLowerCase(), limit: 5 },
-    { namespace: "auth-login-ip", identifier: requestIp(request), limit: 20 },
+    { namespace: admin ? "admin-login-account" : "auth-login-account", identifier: account.toLowerCase(), limit: 5 },
+    { namespace: admin ? "admin-login-ip" : "auth-login-ip", identifier: requestIp(request), limit: 20 },
   ]);
   if (limited) return limited;
 
@@ -107,14 +109,18 @@ async function login(
     }
   } else {
     if (typeof input.password !== "string" || input.password.length < 1 || input.password.length > 256) {
+      if (admin) return apiError(400, "密码不能为空或过长");
       return authBusinessError(1001, "用户名或密码错误");
     }
     user = await dependencies.accounts.authenticatePassword(account, input.password, pepper);
+    if (admin && (!user || user.status !== 1 || user.role !== "ADMIN")) {
+      return apiError(403, "账号、密码或管理权限不正确");
+    }
     if (!user) return authBusinessError(1001, "用户名或密码错误；旧账号请先重置密码");
   }
   if (!user) return apiError(503, "账号暂时无法创建");
   if (user.status !== 1) return authBusinessError(1001, "账号已被禁用，请联系管理员");
-  await dependencies.grantRegistrationPoints(user.id);
+  if (!admin) await dependencies.grantRegistrationPoints(user.id);
   return dependencies.createTokenResponse(user);
 }
 
@@ -209,7 +215,7 @@ export async function handleIdentityAccountRequest(
     const email = normalizedEmail(url.searchParams.get("email"));
     return email ? sendVerificationCode(request, email, dependencies) : apiError(400, "邮箱格式不正确");
   }
-  if (request.method === "POST" && url.pathname === "/api/auth/login") {
+  if (request.method === "POST" && (url.pathname === "/api/auth/login" || url.pathname === "/api/admin/auth/login")) {
     return login(request, dependencies);
   }
   if (request.method === "POST" && url.pathname === "/api/auth/register") {

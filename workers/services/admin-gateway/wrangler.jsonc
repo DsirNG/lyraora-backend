@@ -1,0 +1,54 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "dinqor-admin-gateway",
+  "workers_dev": false,
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-10",
+  "secrets": {
+    "required": [
+      "CORE_SERVICE_TOKEN",
+      "AGENT_SERVICE_TOKEN",
+      "PAYMENT_SERVICE_TOKEN"
+    ]
+  },
+  "vars": {
+    "CORS_ALLOWED_ORIGINS": "https://admin.xiaod.dpdns.org",
+    "GATEWAY_RATE_LIMIT_ENABLED": "true"
+  },
+  "routes": [
+    {
+      "pattern": "admin-api.xiaod.dpdns.org",
+      "custom_domain": true
+    }
+  ],
+  "services": [
+    {
+      "binding": "CORE_SERVICE",
+      "service": "dinqor-core"
+    },
+    {
+      "binding": "AGENT_SERVICE",
+      "service": "dinqor-agent"
+    },
+    {
+      "binding": "PAYMENT_SERVICE",
+      "service": "dinqor-payment"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "GATEWAY_RATE_LIMITER",
+      "namespace_id": "1002",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ],
+  "dev": {
+    "port": 8795
+  },
+  "observability": {
+    "enabled": true
+  }
+}

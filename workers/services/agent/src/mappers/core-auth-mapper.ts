@@ -5,12 +5,13 @@ import type { AgentEnvironment } from "../interfaces/agent-environment.js";
 export class CoreAuthMapper implements AgentAuthRepository {
   constructor(private readonly env: AgentEnvironment) {}
 
-  async resolveActiveUser(accessToken: string): Promise<number | null | Response> {
-    if (!this.env.CORE_SERVICE_URL || !this.env.CORE_SERVICE_TOKEN) {
+  async resolveActiveUser(accessToken: string, admin = false): Promise<number | null | Response> {
+    if ((!this.env.CORE_SERVICE_URL && !this.env.CORE_SERVICE) || !this.env.CORE_SERVICE_TOKEN) {
       return apiError(503, "身份服务暂不可用");
     }
     try {
-      const endpoint = new URL("/internal/agent/auth/resolve", this.env.CORE_SERVICE_URL);
+      const endpoint = new URL(admin ? "/internal/admin/auth/resolve" : "/internal/agent/auth/resolve",
+        this.env.CORE_SERVICE_URL || "https://core.internal");
       if (endpoint.protocol !== "https:" && endpoint.hostname !== "127.0.0.1"
         && endpoint.hostname !== "localhost") return apiError(503, "身份服务暂不可用");
       const request = new Request(endpoint, {

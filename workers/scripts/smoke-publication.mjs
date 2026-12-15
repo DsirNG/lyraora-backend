@@ -1,3 +1,4 @@
+import { localAdmin } from "./local-admin.mjs";
 import { createHmac, randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -63,7 +64,8 @@ try {
   });
   userInserted = true;
   const adminId = userId + 1;
-  runD1(`INSERT INTO sys_user(id, username, nickname, email, role, status) VALUES (${adminId}, '${username}-admin', 'Smoke Admin', '${username}-admin@example.test', 'ADMIN', 1)`, {
+  const admin = await localAdmin(username + "-admin", coreVars.AUTH_PASSWORD_PEPPER);
+  runD1(`INSERT INTO sys_user(id, password, username, nickname, email, role, status) VALUES (${adminId}, '${admin.passwordHash}', '${username}-admin', 'Smoke Admin', '${username}-admin@example.test', 'ADMIN', 1)`, {
     databaseName: "dinqor-core-local",
     directory: coreDirectory,
   });
@@ -145,10 +147,7 @@ try {
   try {
     const connected = new TextDecoder().decode((await streamReader.read()).value);
     if (!connected.includes(": connected")) throw new Error("Content SSE stream did not register the active connection.");
-    const broadcastResponse = await fetch(`${gatewayUrl}/api/admin/notifications/test-broadcast`, {
-      method: "PATCH",
-      headers: { authorization: `Bearer ${accessToken(gatewayVars.JWT_SECRET, adminId, "ADMIN")}` },
-    });
+    const broadcastResponse = await admin.request("/api/admin/notifications/test-broadcast", "PATCH");
     const broadcast = await broadcastResponse.json();
     if (!broadcastResponse.ok || broadcast.data !== 1) {
       throw new Error("Core admin diagnostic did not reach Content or count the active SSE connection.");
@@ -471,7 +470,7 @@ try {
     databaseName: "dinqor-core-local",
     directory: coreDirectory,
   });
-  if (adminInserted) runD1(`DELETE FROM sys_user WHERE id = ${userId + 1}`, {
+  if (adminInserted) runD1(`DELETE FROM auth_refresh_session WHERE account_id = ${userId + 1} AND sid LIKE 'adm~%'; DELETE FROM sys_user WHERE id = ${userId + 1}`, {
     databaseName: "dinqor-core-local",
     directory: coreDirectory,
   });

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const workspace = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const services = [
+  { name: "admin-gateway", packageName: "@dinqor/admin-gateway-worker", port: 8795 },
   { name: "gateway", packageName: "@dinqor/gateway-worker", port: 8787 },
   { name: "core", packageName: "@dinqor/core-worker", databaseName: "dinqor-core-local", port: 8788 },
   { name: "agent", packageName: "@dinqor/agent-worker", databaseName: "dinqor-agent-local", port: 8789 },
@@ -121,7 +122,8 @@ const coreSecretEnvironmentKeys = [
   "WECHAT_CREDENTIAL_ENCRYPTION_KEY",
   "AUTH_REFRESH_ENCRYPTION_KEY",
 ];
-const tokens = Object.fromEntries(services.slice(1).map((service) => [
+const backends = services.filter((service) => service.databaseName);
+const tokens = Object.fromEntries(backends.map((service) => [
   service.name,
   randomBytes(32).toString("hex"),
 ]));
@@ -202,16 +204,17 @@ async function localConfigFor(service) {
     needsLocalConfig = true;
   }
 
-  if (service.name === "gateway") {
-    const serviceUrls = Object.fromEntries(services.slice(1).map((target) => {
+  if (service.name === "gateway" || service.name === "admin-gateway") {
+    const serviceUrls = Object.fromEntries(backends.map((target) => {
       const key = target.name.toUpperCase().replaceAll("-", "_");
       return [`${key}_SERVICE_URL`, `http://127.0.0.1:${target.port}`];
     }));
     config.vars = {
       ...config.vars,
       ...serviceUrls,
-      CORS_ALLOWED_ORIGINS: process.env.CORS_ALLOWED_ORIGINS
-        || "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,https://dinqor.cn,https://xiaodongding.dpdns.org",
+      CORS_ALLOWED_ORIGINS: service.name === "admin-gateway"
+        ? process.env.ADMIN_CORS_ALLOWED_ORIGINS || "http://localhost:3001,http://127.0.0.1:3001"
+        : process.env.CORS_ALLOWED_ORIGINS || config.vars.CORS_ALLOWED_ORIGINS + ",http://localhost:5173,http://127.0.0.1:5173",
     };
     needsLocalConfig = true;
   }
@@ -406,10 +409,12 @@ try {
   for (const service of services) await applyLocalMigrations(service, pnpmEntry);
 
   for (const service of services) {
-    const values = service.name === "gateway"
+    const values = service.name === "admin-gateway"
+      ? { CORE_SERVICE_TOKEN: tokens.core, AGENT_SERVICE_TOKEN: tokens.agent, PAYMENT_SERVICE_TOKEN: tokens.payment }
+      : service.name === "gateway"
       ? {
         JWT_SECRET: localJwtSecret,
-        ...Object.fromEntries(services.slice(1).map((target) => {
+        ...Object.fromEntries(backends.map((target) => {
           const key = target.name.toUpperCase().replaceAll("-", "_");
           return [`${key}_SERVICE_TOKEN`, tokens[target.name]];
         })),
@@ -432,6 +437,8 @@ try {
         ...(["core", "agent"].includes(service.name) ? { JWT_SECRET: localJwtSecret } : {}),
         ...(service.name === "core"
           ? {
+            ADMIN_JWT_SECRET: randomBytes(32).toString("base64url"),
+            ADMIN_REFRESH_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
             PLATFORM_INTEGRATION_SERVICE_TOKEN: tokens["platform-integration"],
             CONTENT_AUTOMATION_SERVICE_TOKEN: tokens["content-automation"],
             ...Object.fromEntries(coreSecretEnvironmentKeys.flatMap((key) =>
@@ -514,6 +521,7 @@ try {
     "content-automation",
     "bloghtml-preview",
     "gateway",
+    "admin-gateway",
   ];
   for (const name of startupOrder) {
     const service = services.find((candidate) => candidate.name === name);

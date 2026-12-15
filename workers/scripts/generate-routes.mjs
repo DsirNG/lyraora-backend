@@ -98,7 +98,7 @@ if (process.argv.includes("--check")) {
   } catch {
     // A missing generated file is reported by the same stale-output error below.
   }
-  if (existing !== content) {
+  if (existing.replaceAll("\r\n", "\n") !== content) {
     console.error("Gateway route manifest is stale. Run `pnpm generate:routes`.");
     process.exitCode = 1;
   }
@@ -108,7 +108,7 @@ if (process.argv.includes("--check")) {
   } catch {
     // A missing generated policy uses the same stale-output error below.
   }
-  if (existingPolicy !== policyContent) {
+  if (existingPolicy.replaceAll("\r\n", "\n") !== policyContent) {
     console.error("Gateway access policy is stale. Run `pnpm generate:routes`.");
     process.exitCode = 1;
   }

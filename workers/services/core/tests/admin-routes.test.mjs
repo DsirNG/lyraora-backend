@@ -22,6 +22,9 @@ function createDb(role = "ADMIN") {
       const statement = {
         bind(...bound) { values = bound; return statement; },
         async first() {
+          if (sql.includes("FROM auth_refresh_session WHERE sid")) {
+            return { accountId: Number(values[0].slice(4)), status: "ACTIVE", expiresAt: "2099-01-01T00:00:00Z" };
+          }
           if (sql.includes("FROM sys_user WHERE id = ? AND NOT EXISTS")) {
             return values[0] === 42 ? {
               id: 42, username: "admin", nickname: "Admin", email: "admin@example.com", avatar: null,
@@ -120,14 +123,14 @@ function createDb(role = "ADMIN") {
 
 function env(role = "ADMIN", overrides = {}) {
   return {
-    DB: createDb(role), INTERNAL_SERVICE_TOKEN: serviceToken, JWT_SECRET: jwtSecret,
+    DB: createDb(role), INTERNAL_SERVICE_TOKEN: serviceToken, JWT_SECRET: jwtSecret, ADMIN_JWT_SECRET: jwtSecret + "-admin",
     ADMIN_MODEL_GATEWAY_ENABLED: "true", MODEL_PROVIDER_ENCRYPTION_KEY: encryptionKey,
     WECHAT_CREDENTIAL_ENCRYPTION_KEY: encryptionKey, ...overrides,
   };
 }
 
 async function request(path, options = {}) {
-  const accessToken = await signJwtToken("42", jwtSecret, { role: options.role ?? "ADMIN", ver: 0, type: "access" }, 600);
+  const accessToken = await signJwtToken("42", jwtSecret + "-admin", { sid: "adm~42", role: options.role ?? "ADMIN", ver: 0, type: "access" }, 600);
   const headers = { "x-dinqor-service-token": serviceToken, authorization: `Bearer ${accessToken}` };
   if (options.body !== undefined) headers["content-type"] = "application/json";
   return new Request(`https://core.test${path}`, {

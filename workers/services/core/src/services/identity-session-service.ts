@@ -7,6 +7,7 @@ import type { IdentityUser } from "../interfaces/identity-repository.js";
 import { fingerprintAccessToken } from "./identity-auth-service.js";
 
 export interface IdentitySessionSettings {
+  admin?: boolean;
   jwtSecret?: string;
   refreshProtocolEnabled?: string;
   refreshEncryptionKey?: string;
@@ -153,7 +154,8 @@ export class IdentitySessionService {
       || !await encryptionKey(settings.refreshEncryptionKey)) {
       throw new Error("Stateful refresh is missing its signing or encryption secret");
     }
-    const sid = newId();
+    // '~' never occurs in legacy base64url session IDs. Scope is part of the persisted primary key.
+    const sid = settings.admin ? "adm~" + newId() : newId();
     const familyId = newId();
     const tokenId = newId();
     const secret = newSecret();
@@ -213,10 +215,11 @@ export class IdentitySessionService {
     const key = await encryptionKey(settings.refreshEncryptionKey);
     const parsed = parseRefreshToken(token);
     if (!key || !parsed) return key ? { kind: "invalid" } : { kind: "unconfigured" };
+    if (parsed.sid.startsWith("adm~") !== Boolean(settings.admin)) return { kind: "invalid" };
     const session = await this.sessions.findRefreshSession(parsed.sid);
     if (!session) return { kind: "invalid" };
     const user = await this.sessions.findActiveUserById(session.accountId);
-    if (!user || session.status !== "ACTIVE" || Date.parse(session.expiresAt) <= this.now()) {
+    if (!user || (settings.admin && (user.role !== "ADMIN" || user.status !== 1)) || session.status !== "ACTIVE" || Date.parse(session.expiresAt) <= this.now()) {
       return { kind: "invalid" };
     }
 

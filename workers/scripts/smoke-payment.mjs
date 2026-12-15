@@ -1,3 +1,4 @@
+import { localAdmin } from "./local-admin.mjs";
 import { createHash, createHmac, randomInt } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -70,10 +71,13 @@ const payload = encode({
 const signingInput = `${header}.${payload}`;
 const token = `${signingInput}.${createHmac("sha256", coreVars.JWT_SECRET).update(signingInput).digest("base64url")}`;
 
+const admin = await localAdmin(username, coreVars.AUTH_PASSWORD_PEPPER);
+let inserted = false;
 try {
-  runD1(coreDirectory, "dinqor-core-local", `INSERT INTO sys_user(id, username, nickname, email, role, status) VALUES (${userId}, '${username}', 'Payment Smoke', '${username}@example.test', 'ADMIN', 1)`);
+  runD1(coreDirectory, "dinqor-core-local", `INSERT INTO sys_user(id, password, username, nickname, email, role, status) VALUES (${userId}, '${admin.passwordHash}', '${username}', 'Payment Smoke', '${username}@example.test', 'ADMIN', 1)`);
+  inserted = true;
   runD1(paymentDirectory, "dinqor-payment-local", `INSERT INTO virtual_pay_order(out_trade_no, user_id, openid, product_id, tier, goods_price, quantity, duration_days, status) VALUES ('${tradeNo}', ${userId}, 'openid-smoke-${userId}', 'smoke-plus', 'PLUS', 1200, 1, 30, 'PENDING')`);
-  const settingsResponse = await api("/api/admin/virtual-pay-settings", token);
+  const settingsResponse = await admin.request("/api/admin/virtual-pay-settings");
   const settings = await settingsResponse.json();
   if (!settingsResponse.ok || settings.code !== 200 || typeof settings.data.appKeyConfigured !== "boolean") {
     throw new Error("Payment admin settings route failed through the Gateway");
@@ -144,5 +148,5 @@ try {
 } finally {
   runD1(coreDirectory, "dinqor-core-local", `DELETE FROM payment_entitlement_grant WHERE event_key IN ('${grantKey}', '${callbackEventKey}')`);
   runD1(paymentDirectory, "dinqor-payment-local", `DELETE FROM virtual_pay_order WHERE out_trade_no = '${tradeNo}'`);
-  runD1(coreDirectory, "dinqor-core-local", `DELETE FROM sys_user WHERE id = ${userId}`);
+  if (inserted) runD1(coreDirectory, "dinqor-core-local", `DELETE FROM auth_refresh_session WHERE account_id = ${userId} AND sid LIKE 'adm~%'; DELETE FROM sys_user WHERE id = ${userId} AND username = '${username}'`);
 }

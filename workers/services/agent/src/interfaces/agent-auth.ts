@@ -1,3 +1,3 @@
 export interface AgentAuthRepository {
-  resolveActiveUser(accessToken: string): Promise<number | null | Response>;
+  resolveActiveUser(accessToken: string, admin?: boolean): Promise<number | null | Response>;
 }

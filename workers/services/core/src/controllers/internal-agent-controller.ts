@@ -30,7 +30,8 @@ export async function handleInternalAgentAuthResolve(
   identity: IdentityAuthService,
 ): Promise<Response | null> {
   const url = new URL(request.url);
-  if (url.pathname !== "/internal/agent/auth/resolve" || request.method !== "POST") return null;
+  const admin = url.pathname === "/internal/admin/auth/resolve";
+  if ((!admin && url.pathname !== "/internal/agent/auth/resolve") || request.method !== "POST") return null;
   const contentLength = request.headers.get("content-length");
   if (contentLength && Number(contentLength) > MAX_BODY_BYTES) return jsonResponse({ userId: null });
   let body: unknown;
@@ -50,5 +51,6 @@ export async function handleInternalAgentAuthResolve(
   });
   const user = await resolveCurrentUser(authRequest, env, identity);
   if (user instanceof Response) return user.status === 401 ? jsonResponse({ userId: null }) : user;
+  if (admin && user.role !== "ADMIN") return jsonResponse({ userId: null });
   return jsonResponse({ userId: user.id });
 }

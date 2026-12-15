@@ -102,7 +102,14 @@ const POLICY_GROUPS = [
 
 const POLICY_ROOT = ACCESS_POLICY as unknown as Record<string, unknown>;
 const policyRules = loadPolicyRules();
-const compiledRoutes: Route[] = ROUTES.map((route) => ({
+const isAdminPath = (path: string) => path === "/api/admin" || path.startsWith("/api/admin/");
+const publicRoutes = ROUTES.filter((route) => !isAdminPath(route.path));
+const adminAuthRoutes = ["login", "refresh", "logout", "me"].map((action) => ({
+  method: action === "me" ? "GET" : "POST",
+  path: "/api/admin/auth/" + action,
+  service: "core" as const,
+}));
+const compiledRoutes: Route[] = [...ROUTES, ...adminAuthRoutes].map((route) => ({
   ...route,
   matcher: patternToRegExp(route.path),
 }));
@@ -136,7 +143,7 @@ function openApiPath(routePath: string): string {
 
 function openApiDocument(): Record<string, unknown> {
   const paths: Record<string, Record<string, unknown>> = {};
-  for (const route of ROUTES) {
+  for (const route of publicRoutes) {
     const path = openApiPath(route.path);
     const pathItem = paths[path] ?? {};
     const methods = route.method === "ANY"
@@ -202,7 +209,7 @@ function openApiDocument(): Record<string, unknown> {
       description: "Public API routes served by the Cloudflare Workers Gateway. Request and response shapes follow each endpoint's runtime contract.",
     },
     servers: [{ url: "/" }],
-    tags: [...new Set(ROUTES.map((route) => route.service))].map((name) => ({ name })),
+    tags: [...new Set(publicRoutes.map((route) => route.service))].map((name) => ({ name })),
     paths,
     components: {
       securitySchemes: {
@@ -414,11 +421,11 @@ function trustedIdentity(claims: AccessTokenClaims): UserIdentity | null {
   return { userId: claims.sub, role, jti, sid };
 }
 
-type AuthResolution = "valid" | "invalid" | "unavailable";
+type AuthResolution = number | null | "unavailable";
 
 async function resolveActiveIdentity(
   token: string,
-  identity: UserIdentity,
+  admin: boolean,
   env: GatewayEnvironment,
 ): Promise<AuthResolution> {
   const [coreUrl, coreToken, coreBinding] = destination("core", env);
@@ -426,7 +433,7 @@ async function resolveActiveIdentity(
   if ((!baseUrl && !coreBinding) || !coreToken) return "unavailable";
 
   try {
-    const endpoint = new URL("/internal/agent/auth/resolve", baseUrl ?? "https://core.internal");
+    const endpoint = new URL(admin ? "/internal/admin/auth/resolve" : "/internal/agent/auth/resolve", baseUrl ?? "https://core.internal");
     const response = await fetchWithServiceBinding(coreBinding, endpoint, {
       method: "POST",
       headers: {
@@ -440,8 +447,9 @@ async function resolveActiveIdentity(
     if (!response.ok) return "unavailable";
     const payload: unknown = await response.json();
     if (!isRecord(payload)) return "unavailable";
-    if (payload.userId === null) return "invalid";
-    return payload.userId === Number(identity.userId) ? "valid" : "invalid";
+    if (payload.userId === null) return null;
+    return typeof payload.userId === "number" && Number.isSafeInteger(payload.userId) && payload.userId > 0
+      ? payload.userId : "unavailable";
   } catch {
     return "unavailable";
   }
@@ -476,14 +484,27 @@ async function authorize(
   if (authenticationFailure) return authenticationFailure;
   if (!identity || !token) return null;
 
-  const resolution = await resolveActiveIdentity(token, identity, env);
+  const resolution = await resolveActiveIdentity(token, false, env);
   if (resolution === "unavailable") return required ? apiError(503, "身份服务暂不可用") : null;
-  if (resolution !== "valid") return required ? apiError(401, "未登录或登录已过期") : null;
+  if (resolution !== Number(identity.userId)) return required ? apiError(401, "未登录或登录已过期") : null;
 
   if (decision.access === "admin" && identity.role !== "ADMIN") {
     return apiError(403, "无权限访问");
   }
   return identity;
+}
+
+// Core alone holds the admin signing key and verifies the current account role and session.
+async function authorizeAdmin(request: Request, route: Route, env: GatewayEnvironment): Promise<UserIdentity | null | Response> {
+  const limited = await applyCoarseRateLimit(request, route, null, env);
+  if (limited) return limited;
+  if (route.path === "/api/admin/auth/login" || route.path === "/api/admin/auth/refresh") return null;
+  const token = bearerToken(request, "header");
+  if (!token) return apiError(401, "未登录或登录已过期");
+  const userId = await resolveActiveIdentity(token, true, env);
+  if (userId === "unavailable") return apiError(503, "身份服务暂不可用");
+  if (!userId) return apiError(401, "未登录或登录已过期");
+  return { userId: String(userId), role: "ADMIN" };
 }
 
 async function applyCoarseRateLimit(
@@ -513,16 +534,16 @@ function correlationId(value: string | null): string {
   return candidate && SAFE_CORRELATION_ID.test(candidate) ? candidate : crypto.randomUUID();
 }
 
-function corsContext(request: Request, env: GatewayEnvironment): CorsContext {
+function corsContext(request: Request, env: GatewayEnvironment, admin: boolean): CorsContext {
   const origin = request.headers.get("origin");
   const preflight = request.method === "OPTIONS";
   if (!origin) return { origin: null, allowed: true, preflight };
 
-  const configured = (env.CORS_ALLOWED_ORIGINS || "https://dinqor.cn")
+  const configured = (env.CORS_ALLOWED_ORIGINS || (admin ? "" : "https://dinqor.cn"))
     .split(",")
     .map((candidate) => candidate.trim())
     .filter(Boolean);
-  const allowed = configured.includes("*") || configured.includes(origin);
+  const allowed = (!admin && configured.includes("*")) || (origin !== "null" && origin !== "*" && configured.includes(origin));
   return { origin, allowed, preflight };
 }
 
@@ -598,30 +619,39 @@ function validPreflightMethod(request: Request): boolean {
   return !method || CORS_METHODS.includes(method.toUpperCase());
 }
 
-export default {
-  async fetch(request: Request, env: GatewayEnvironment): Promise<Response> {
+function createGateway(admin: boolean) {
+  const name = admin ? "admin-gateway" : "gateway";
+  const routes = compiledRoutes.filter((route) => isAdminPath(route.path) === admin);
+  async function fetch(request: Request, env: GatewayEnvironment): Promise<Response> {
     const url = new URL(request.url);
     const traceId = correlationId(request.headers.get("x-trace-id"));
     const requestId = correlationId(request.headers.get("x-request-id"));
-    const cors = corsContext(request, env);
-    const finish = (response: Response) => finishResponse(response, traceId, cors, request);
+    const cors = corsContext(request, env, admin);
+    const finish = (response: Response) => {
+      const result = finishResponse(response, traceId, cors, request);
+      if (admin && result.status !== 101) result.headers.set("cache-control", "no-store");
+      return result;
+    };
 
     if (!cors.allowed) return finish(apiError(403, "Origin is not allowed"));
+    if (url.pathname.startsWith("/api/") && isAdminPath(url.pathname) !== admin) {
+      return finish(apiError(404, "Route not found"));
+    }
     if (cors.preflight) {
       return finish(validPreflightMethod(request)
         ? new Response(null, { status: 204 })
         : apiError(403, "CORS method is not allowed"));
     }
     if (request.method === "GET" && url.pathname === "/healthz") {
-      return finish(healthResponse("gateway"));
+      return finish(healthResponse(name));
     }
     if (request.method === "GET" && url.pathname === "/readyz") {
-      return finish(await readyResponse("gateway"));
+      return finish(await readyResponse(name));
     }
-    if (request.method === "GET" && ["/docs", "/swagger-ui", "/swagger-ui/index.html"].includes(url.pathname)) {
+    if (!admin && request.method === "GET" && ["/docs", "/swagger-ui", "/swagger-ui/index.html"].includes(url.pathname)) {
       return finish(swaggerUiResponse());
     }
-    if (request.method === "GET" && ["/openapi.json", "/v3/api-docs"].includes(url.pathname)) {
+    if (!admin && request.method === "GET" && ["/openapi.json", "/v3/api-docs"].includes(url.pathname)) {
       return finish(new Response(JSON.stringify(openApiDocument()), {
         headers: {
           "content-type": "application/json; charset=utf-8",
@@ -630,12 +660,13 @@ export default {
       }));
     }
 
-    const route = compiledRoutes.find((candidate) =>
+    const route = routes.find((candidate) =>
       (candidate.method === "ANY" || candidate.method === request.method)
       && candidate.matcher.test(url.pathname));
     if (!route) return finish(apiError(404, "Route not found"));
 
-    const identity = await authorize(request, route, accessDecision(request.method, url.pathname), env);
+    const identity = admin ? await authorizeAdmin(request, route, env)
+      : await authorize(request, route, accessDecision(request.method, url.pathname), env);
     if (identity instanceof Response) return finish(identity);
 
     const [serviceUrl, serviceToken, serviceBinding] = destination(route.service, env);
@@ -654,9 +685,19 @@ export default {
       const edgeClientIp = request.headers.get("cf-connecting-ip");
       if (edgeClientIp) upstreamRequest.headers.set("x-dinqor-client-ip", edgeClientIp);
       upstreamRequest.headers.set("x-dinqor-service-token", serviceToken);
-      return finish(await fetchWithServiceBinding(serviceBinding, upstreamRequest));
+      const response = await fetchWithServiceBinding(serviceBinding, upstreamRequest);
+      if (admin) {
+        // Never log submitted values, URL parameters, or credentials in the audit event.
+        console.info(JSON.stringify({ event: "admin.request", traceId, actor: identity?.userId,
+          method: request.method, route: route.path, status: response.status }));
+      }
+      return finish(response);
     } catch {
       return finish(apiError(502, `Service ${route.service} is unavailable`));
     }
-  },
-};
+  }
+  return { fetch };
+}
+
+export const adminGateway = createGateway(true);
+export default createGateway(false);

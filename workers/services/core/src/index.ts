@@ -84,6 +84,8 @@ import {
 interface CoreEnvironment extends ServiceEnvironment {
   DB: D1Binding;
   JWT_SECRET?: string;
+  ADMIN_JWT_SECRET?: string;
+  ADMIN_REFRESH_ENCRYPTION_KEY?: string;
   AUTH_PASSWORD_PEPPER?: string;
   JWT_ACCESS_TTL_SECONDS?: string;
   JWT_REFRESH_TTL_SECONDS?: string;
@@ -136,8 +138,9 @@ function configuredPositiveInteger(value: string | undefined, fallback: number):
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function refreshSettings(env: CoreEnvironment) {
+function refreshSettings(env: CoreEnvironment, admin = false) {
   return {
+    admin,
     jwtSecret: env.JWT_SECRET,
     refreshProtocolEnabled: env.AUTH_REFRESH_PROTOCOL_ENABLED,
     refreshEncryptionKey: env.AUTH_REFRESH_ENCRYPTION_KEY,
@@ -175,6 +178,7 @@ async function createTokenResponse(
   user: UserRow,
   env: CoreEnvironment,
   sessions: IdentitySessionService,
+  admin = false,
 ): Promise<Response> {
   if (!env.JWT_SECRET || new TextEncoder().encode(env.JWT_SECRET).byteLength < 32) {
     return apiError(503, "身份服务尚未配置");
@@ -182,7 +186,7 @@ async function createTokenResponse(
   const stateful = env.AUTH_REFRESH_PROTOCOL_ENABLED === "true";
   let issued: Awaited<ReturnType<IdentitySessionService["issueRefreshSession"]>> = null;
   try {
-    issued = await sessions.issueRefreshSession(user.id, refreshSettings(env));
+    issued = await sessions.issueRefreshSession(user.id, refreshSettings(env, admin));
   } catch {
     return apiError(503, "身份服务尚未配置");
   }
@@ -219,9 +223,20 @@ async function handleCoreRequest(
 ): Promise<Response | null> {
   try {
     const url = new URL(request.url);
+    const admin = url.pathname.startsWith("/api/admin/") || url.pathname === "/internal/admin/auth/resolve";
+    if (admin) {
+      // Do not mutate the shared Worker environment or fall back to user signing keys.
+      if (!env.ADMIN_JWT_SECRET || env.ADMIN_JWT_SECRET === env.JWT_SECRET
+        || new TextEncoder().encode(env.ADMIN_JWT_SECRET).byteLength < 32) {
+        return apiError(503, "管理端身份服务尚未配置");
+      }
+      env = { ...env, JWT_SECRET: env.ADMIN_JWT_SECRET, JWT_ACCESS_TTL_SECONDS: "900",
+        AUTH_REFRESH_PROTOCOL_ENABLED: "true", AUTH_REFRESH_SESSION_TTL_SECONDS: "28800",
+        AUTH_REFRESH_ENCRYPTION_KEY: env.ADMIN_REFRESH_ENCRYPTION_KEY };
+    }
     const identityMapper = new D1IdentityMapper(env.DB);
     const billingService = new BillingService(new D1BillingMapper(env.DB));
-    const identityAuth = new IdentityAuthService(identityMapper);
+    const identityAuth = new IdentityAuthService(identityMapper, admin ? identityMapper : undefined);
     const identityAccounts = new IdentityAccountService(identityMapper, identityMapper);
     const wechatAccountBinding = new WechatAccountBindingService(identityAccounts);
     const identityProfiles = new IdentityProfileService(identityMapper);
@@ -279,7 +294,7 @@ async function handleCoreRequest(
       new D1AgentRecitationMapper(env.DB),
       recitation,
     );
-    const sessionSettings = refreshSettings(env);
+    const sessionSettings = refreshSettings(env, admin);
     const userAdmin = new UserAdminService(new D1UserAdminMapper(env.DB));
     const internalAuthResolve = await handleInternalAgentAuthResolve(request, env, identityAuth);
     if (internalAuthResolve) return internalAuthResolve;
@@ -319,7 +334,7 @@ async function handleCoreRequest(
       passwordPepper: env.AUTH_PASSWORD_PEPPER,
       enforceLimits: (limitedRequest, rules) => enforceAuthLimits(limitedRequest, env, rules),
       resolveUser: (authRequest) => resolveCurrentUser(authRequest, env, identityAuth),
-      createTokenResponse: (user) => createTokenResponse(user, env, identitySessions),
+      createTokenResponse: (user) => createTokenResponse(user, env, identitySessions, admin),
       grantRegistrationPoints: (userId) => grantRegistrationPoints(env, billingService, userId),
     });
     if (identityAccountResponse) return identityAccountResponse;
@@ -354,7 +369,7 @@ async function handleCoreRequest(
       async (refreshRequest) => {
         if (!hasRedisCredentials(env)) return null;
         const identity = refreshRequest.headers.get("x-dinqor-client-ip")?.trim() || "unknown";
-        const decision = await consumeFixedWindow(env, "refresh", identity, 30, 60);
+        const decision = await consumeFixedWindow(env, admin ? "admin-refresh" : "refresh", identity, 30, 60);
         if (decision.allowed) return null;
         const retryAfter = Math.max(1, Math.ceil((decision.resetAt - Date.now()) / 1000));
         const limited = apiError(429, "刷新请求过于频繁，请稍后再试");

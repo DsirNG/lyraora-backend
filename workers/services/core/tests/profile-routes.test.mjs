@@ -14,7 +14,7 @@ function environment(overrides = {}) {
   };
   return {
     INTERNAL_SERVICE_TOKEN: serviceToken,
-    JWT_SECRET: secret,
+    JWT_SECRET: secret, ADMIN_JWT_SECRET: secret + "-admin",
     DB: {
       prepare(query) {
         let values = [];
@@ -22,6 +22,9 @@ function environment(overrides = {}) {
         const statement = {
           bind(...bound) { values = bound; return statement; },
           async first() {
+          if (sql.includes("FROM auth_refresh_session WHERE sid")) {
+            return { accountId: Number(values[0].slice(4)), status: "ACTIVE", expiresAt: "2099-01-01T00:00:00Z" };
+          }
             if (sql.includes("FROM sys_user WHERE id = ? AND NOT EXISTS")) return values[0] === 42 ? user : null;
             if (sql.includes("SELECT balance FROM sys_user_points WHERE user_id = ?")) return { balance: 1250 };
             throw new Error(`Unexpected query: ${sql}`);
@@ -35,7 +38,8 @@ function environment(overrides = {}) {
 }
 
 async function request(path, method = "GET") {
-  const token = await signJwtToken("42", secret, { role: "USER", ver: 0, type: "access" }, 600);
+  const admin = path.startsWith("/api/admin/");
+  const token = await signJwtToken("42", admin ? secret + "-admin" : secret, { ...(admin ? { sid: "adm~42" } : {}), role: admin ? "ADMIN" : "USER", ver: 0, type: "access" }, 600);
   return new Request(`https://core.test${path}`, {
     method,
     headers: { authorization: `Bearer ${token}`, "x-dinqor-service-token": serviceToken },

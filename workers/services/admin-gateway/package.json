@@ -1,0 +1,10 @@
+{
+  "name": "@dinqor/admin-gateway-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "deploy": "wrangler deploy"
+  }
+}

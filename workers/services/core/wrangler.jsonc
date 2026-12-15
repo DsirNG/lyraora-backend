@@ -6,6 +6,8 @@
   "secrets": {
     "required": [
       "JWT_SECRET",
+      "ADMIN_JWT_SECRET",
+      "ADMIN_REFRESH_ENCRYPTION_KEY",
       "AUTH_PASSWORD_PEPPER",
       "INTERNAL_SERVICE_TOKEN",
       "PLATFORM_INTEGRATION_SERVICE_TOKEN",

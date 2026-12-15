@@ -35,6 +35,9 @@ function createDb(role = "USER") {
           return statement;
         },
         async first() {
+          if (sql.includes("FROM auth_refresh_session WHERE sid")) {
+            return { accountId: Number(values[0].slice(4)), status: "ACTIVE", expiresAt: "2099-01-01T00:00:00Z" };
+          }
           statements.push({ sql, values });
           if (sql.includes("FROM sys_user WHERE id = ? AND NOT EXISTS")) {
             return values[0] === user.id && user.status === 1 ? { ...user } : null;
@@ -83,8 +86,8 @@ function createDb(role = "USER") {
   };
 }
 
-async function token(role = "USER") {
-  return signJwtToken("42", secret, { role, ver: 0, type: "access" }, 600);
+async function token(role = "USER", admin = false) {
+  return signJwtToken("42", admin ? secret + "-admin" : secret, { ...(admin ? { sid: "adm~42" } : {}), role, ver: 0, type: "access" }, 600);
 }
 
 function request(path, { method = "GET", body, accessToken, internalToken = serviceToken } = {}) {
@@ -102,7 +105,7 @@ function environment(role = "USER") {
   return {
     DB: createDb(role),
     INTERNAL_SERVICE_TOKEN: serviceToken,
-    JWT_SECRET: secret,
+    JWT_SECRET: secret, ADMIN_JWT_SECRET: secret + "-admin",
   };
 }
 
@@ -142,12 +145,12 @@ test("model prices expose Java-compatible defaults and admin upsert requires ADM
   assert.equal(priceData.models["gpt-image-2"].outputMilliPer1kToken, 300);
 
   const forbidden = await coreWorker.fetch(request("/api/admin/billing/model-prices/test-model", {
-    method: "PUT", accessToken, body: { inputMilliPer1kToken: 1, outputMilliPer1kToken: 2 },
+    method: "PUT", accessToken: await token("USER", true), body: { inputMilliPer1kToken: 1, outputMilliPer1kToken: 2 },
   }), env);
   assert.equal(forbidden.status, 403);
 
   const adminEnv = environment("ADMIN");
-  const adminToken = await token("ADMIN");
+  const adminToken = await token("ADMIN", true);
   const saved = await coreWorker.fetch(request("/api/admin/billing/model-prices/test-model", {
     method: "PUT",
     accessToken: adminToken,

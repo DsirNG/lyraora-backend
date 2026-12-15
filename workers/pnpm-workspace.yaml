@@ -1,5 +1,6 @@
 packages:
   - "services/gateway"
+  - "services/admin-gateway"
   - "services/core"
   - "services/agent"
   - "services/payment"

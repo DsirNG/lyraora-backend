@@ -29,15 +29,8 @@ export class AgentAuthService {
     const authorization = request.headers.get("authorization");
     const token = authorization?.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
     if (!token) return apiError(401, LOGIN_EXPIRED_MESSAGE);
-    if (!this.jwtSecret || new TextEncoder().encode(this.jwtSecret).byteLength < 32) {
-      return apiError(503, "身份服务尚未配置");
-    }
-    const claims = await verifyAccessToken(token, this.jwtSecret);
-    if (!claims) return apiError(401, LOGIN_EXPIRED_MESSAGE);
-    if (claims.role !== "ADMIN") return apiError(403, "无权访问");
-    const userId = await this.identity.resolveActiveUser(token);
-    if (userId instanceof Response) return userId;
-    if (userId === null || userId !== Number(claims.sub)) return apiError(401, LOGIN_EXPIRED_MESSAGE);
-    return userId;
+    // Only Core holds the admin key. It checks the live role and revocable management session.
+    const userId = await this.identity.resolveActiveUser(token, true);
+    return userId ?? apiError(401, LOGIN_EXPIRED_MESSAGE);
   }
 }

@@ -25,6 +25,9 @@ export async function resolveCurrentUser(
   const result = await service.authenticateAccessToken(token, env.JWT_SECRET);
   if (result.kind === "unavailable") return apiError(503, "身份服务尚未配置");
   if (result.kind === "invalid") return apiError(401, LOGIN_EXPIRED_MESSAGE);
+  if (new URL(request.url).pathname === "/api/admin/auth/me" && result.user.role !== "ADMIN") {
+    return apiError(403, "无权限访问");
+  }
   return result.user;
 }
 

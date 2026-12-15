@@ -97,11 +97,12 @@ export async function handleIdentitySessionRequest(
   enforceRefreshLimit: (request: Request) => Promise<Response | null>,
 ): Promise<Response | null> {
   const url = new URL(request.url);
-  if (request.method === "POST" && url.pathname === "/api/auth/refresh") {
+  const base = settings.admin ? "/api/admin/auth" : "/api/auth";
+  if (request.method === "POST" && url.pathname === `${base}/refresh`) {
     const limited = await enforceRefreshLimit(request);
     return limited ?? refreshAccessToken(request, settings, service);
   }
-  if (request.method === "POST" && url.pathname === "/api/auth/logout") {
+  if (request.method === "POST" && url.pathname === `${base}/logout`) {
     return logout(request, settings, service);
   }
   return null;

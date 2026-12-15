@@ -55,7 +55,7 @@ export async function handleIdentityProfileRequest(
   resolveUser: (request: Request) => Promise<IdentityUser | Response>,
 ): Promise<Response | null> {
   const url = new URL(request.url);
-  if (request.method === "GET" && url.pathname === "/api/auth/me") {
+  if (request.method === "GET" && (url.pathname === "/api/auth/me" || url.pathname === "/api/admin/auth/me")) {
     const user = await resolveUser(request);
     return user instanceof Response ? user : success(userInfo(user));
   }

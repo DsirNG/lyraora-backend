@@ -15,7 +15,7 @@ pnpm dev
 ```
 
 `pnpm dev` applies pending local D1 migrations and starts Wrangler's local
-runtime for the seven target Workers. It generates temporary service tokens and a
+runtime for the eight target Workers. It generates temporary service tokens and a
 local JWT secret in
 ignored `.dev.vars` files and removes files it created when stopped with
 Ctrl+C. Each Worker exposes `/healthz` and `/readyz`.
@@ -35,7 +35,7 @@ synthetic user has no Juejin credential.
 The Gateway reads its route and access-policy manifests from the Java route
 inventory and `docs/auth-policy.yaml`. It verifies Java-compatible access JWTs,
 asks Core to confirm the account is active before forwarding a private request,
-enforces the ADMIN policy, strips caller-supplied identity/forwarding headers,
+excludes management APIs, strips caller-supplied identity/forwarding headers,
 and adds trusted identity, service-authentication, and correlation headers.
 It supports HTTPS service URLs across Cloudflare accounts and streams upstream
 responses without buffering. CORS defaults to `https://dinqor.cn`; set
@@ -46,8 +46,7 @@ available and the Cloudflare edge IP for anonymous traffic. This limit is
 eventually consistent and location-local, so it is not used for billing or
 other exact accounting. Wrangler's local development runtime simulates the
 binding; local counters do not represent production Cloudflare locations.
-The Workers do not depend on Redis; durable application state belongs to the
-owning service's D1 database.
+Core password login requires the configured Upstash rate limiter. Durable session state belongs to Core D1.
 For local Agent-to-Core and Agent-to-Content calls, the runner injects loopback
 HTTPS-contract URLs and starts Core and Content before Agent. Production calls
 use HTTPS URLs and service tokens, so the services can be deployed to different
@@ -441,3 +440,37 @@ pnpm exec wrangler d1 migrations apply dinqor-content-automation-local --local -
 Production deployment is intentionally not configured yet: each service still
 needs a real D1 database in its target account, production service URLs and
 secrets, and migrated domain schemas/handlers.
+
+## Admin Gateway
+
+- Local: user gateway 8787, admin gateway 8795. Run `pnpm dev` with Core's existing
+  `AUTH_PASSWORD_PEPPER` and test Upstash REST URL/token for login rate limiting.
+  The local runner generates independent admin signing and encryption keys. Temporary
+  admin sessions do not survive a key change. The payment and publication smoke checks
+  also use real loopback password login with temporary test accounts (Node 24).
+- Production: confirm ownership and TLS for `admin.xiaod.dpdns.org` and
+  `admin-api.xiaod.dpdns.org` first; these are proposed values, not verified DNS.
+  Configure the latter as the Admin Gateway custom domain and only the former as its
+  exact HTTPS origin. The user Gateway includes `https://xiaod.dpdns.org`; do not
+  add the management origin to it. Check deployed variable overrides separately.
+- Apply Core migrations through `0009_refresh_sessions.sql`. Configure independent
+  Core secrets `ADMIN_JWT_SECRET` (at least 32 random bytes, distinct from JWT_SECRET)
+  and `ADMIN_REFRESH_ENCRYPTION_KEY` (32 random bytes encoded as standard base64).
+  Keep the existing password pepper and rate limiter. Provision Core, Agent and Payment
+  service tokens on the Admin Gateway, matching their respective service bindings.
+  No signing keys go in the browser or Admin Gateway.
+- The only unauthenticated admin actions are POST `/api/admin/auth/login` (password
+  only, active ADMIN accounts only) and POST `/api/admin/auth/refresh`. GET
+  `/api/admin/auth/me`, POST `/api/admin/auth/logout` and admin business routes require
+  a live administrator session. Access lifetime is 15 minutes, session lifetime 8 hours.
+  Core checks the persisted session, user status, auth version and role via the
+  service-only `/internal/admin/auth/resolve` contract. Event logs include the trace ID,
+  actor if resolved, route template, method and HTTP status, never the request body.
+- Validate on staging before cutting over. Deploy Core and Agent alongside the new
+  admin gateway (`pnpm deploy:admin-gateway`) and admin Pages site in a coordinated
+  window: **new Core no longer accepts old web tokens on admin routes**. Check login,
+  user list, refresh, logout, and both disallowed origins. Release the user gateway
+  and user site together and verify public `/api/admin/users` returns 404. Coordinate
+  rollback of the code versions as a set; do not share keys or widen CORS to recover.
+  Only previously migrated Worker business routes are available. The legacy overview,
+  service registry and other unmigrated Java interfaces are not added by this split.

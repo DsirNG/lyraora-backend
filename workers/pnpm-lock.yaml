@@ -20,6 +20,8 @@ importers:
 
   packages/runtime: {}
 
+  services/admin-gateway: {}
+
   services/agent:
     dependencies:
       '@dinqor/worker-runtime':

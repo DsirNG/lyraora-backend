@@ -1,16 +1,29 @@
 # Backend Architecture
 
+## Worker entry points and identity boundaries
+
+The web and mini-program Gateway never serves `/api/admin/**` or advertises it in OpenAPI.
+The separately deployed Admin Gateway selects only management routes from the same inventory,
+plus the four management session endpoints. Selection is fixed by the Worker entry point.
+The two gateways have distinct origins, rate limit namespaces and service bindings. Core alone
+owns the administrator key, existing user credentials, session rotation and live role checks.
+Agent verifies administrative MCP calls with Core; Payment receives identity from the
+service-authenticated management gateway. Core authorizes its own admin actions as well.
+This affects the Workers target, not Spring Boot. See [rollout](../workers/README.md#admin-gateway).
+
+## Runtime status
+
 The current backend runtime remains Java/Spring Boot, with business capabilities
 grouped by feature and existing MySQL/Redis deployment topology. The proposed
 Cloudflare Workers + D1 target is documented separately in
 [`migration/cloudflare-workers-d1-plan.md`](./migration/cloudflare-workers-d1-plan.md);
-that target has a local seven-Worker runtime, public content reads, Agent
+that target has a local eight-Worker runtime, public content reads, Agent
 conversation APIs including approval-gated publication, plan and email-reminder
 operations, and initial Core flows on D1, but is not a
-production replacement. The Worker target has no Redis dependency. Keep
+production replacement. Core password login uses Upstash for rate limiting. Keep
 current-state ownership below distinct from the Worker deployment boundaries
 until each service is migrated and cut over. The Worker route inventory has
-been reviewed against the seven dispatchers, and cross-service contracts have
+been reviewed against the service dispatchers, and cross-service contracts have
 local regression coverage; account-specific data transfer, provider checks,
 and production cutover remain. Content Automation now creates
 owner-scoped blog posts with D1 idempotency; article bodies over 256 KiB are

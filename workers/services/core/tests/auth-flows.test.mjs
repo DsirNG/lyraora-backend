@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test, { afterEach, mock } from "node:test";
 import coreWorker from "../.test-build/index.js";
 import { signJwtToken } from "../.test-build/auth.js";
-import { verifyPassword } from "../.test-build/password.js";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { hashPassword, verifyPassword } from "../.test-build/password.js";
 
 const jwtSecret = "local-test-jwt-secret-at-least-32-bytes";
 const serviceToken = "core-flow-test-token";
@@ -77,6 +79,9 @@ function createDb() {
           }
         },
         async first() {
+          if (sql.includes("FROM auth_refresh_session WHERE sid")) {
+            return { accountId: Number(values[0].slice(4)), status: "ACTIVE", expiresAt: "2099-01-01T00:00:00Z" };
+          }
           if (sql.includes("INSERT INTO sys_user")) {
             const [username, password, nickname, email, avatar, openid] = values;
             if (users.some((user) => (user.email && email && user.email.toLowerCase() === email.toLowerCase())
@@ -279,7 +284,7 @@ function environment() {
     env: {
       DB: createDb(),
       INTERNAL_SERVICE_TOKEN: serviceToken,
-      JWT_SECRET: jwtSecret,
+      JWT_SECRET: jwtSecret, ADMIN_JWT_SECRET: jwtSecret + "-admin",
       AUTH_PASSWORD_PEPPER: "local-test-password-pepper-at-least-32-bytes",
       JWT_ACCESS_TTL_SECONDS: "600",
       JWT_REFRESH_TTL_SECONDS: "1200",
@@ -491,9 +496,9 @@ test("administrator user routes paginate, protect roles, and invalidate disabled
   const admin = env.DB.seedUser({ username: "admin", role: "ADMIN" });
   const target = env.DB.seedUser({ username: "member", email: "member@example.com" });
   const ordinary = env.DB.seedUser({ username: "ordinary" });
-  const adminToken = await signJwtToken(String(admin.id), jwtSecret, { role: "ADMIN", ver: 0, type: "access" }, 600);
+  const adminToken = await signJwtToken(String(admin.id), env.ADMIN_JWT_SECRET, { sid: "adm~" + admin.id, role: "ADMIN", ver: 0, type: "access" }, 600);
   const targetToken = await signJwtToken(String(target.id), jwtSecret, { role: "USER", ver: 0, type: "access" }, 600);
-  const ordinaryToken = await signJwtToken(String(ordinary.id), jwtSecret, { role: "USER", ver: 0, type: "access" }, 600);
+  const ordinaryToken = await signJwtToken(String(ordinary.id), env.ADMIN_JWT_SECRET, { sid: "adm~" + ordinary.id, role: "USER", ver: 0, type: "access" }, 600);
 
   const denied = await coreWorker.fetch(request("/api/admin/users", { token: ordinaryToken }), env);
   assert.equal(denied.status, 403);
@@ -512,4 +517,70 @@ test("administrator user routes paginate, protect roles, and invalidate disabled
   assert.equal(env.DB.users.find((user) => user.id === target.id).authVersion, 1);
   const staleSession = await coreWorker.fetch(request("/api/auth/me", { token: targetToken }), env);
   assert.equal(staleSession.status, 401);
+});
+
+// Use the actual migration and mapper SQL for session rotation and revocation.
+function sqliteIdentityDb(db) {
+  for (const name of ["0001_identity", "0002_access_token_revocations", "0003_auth_version", "0009_refresh_sessions"]) {
+    db.exec(readFileSync(new URL("../migrations/" + name + ".sql", import.meta.url), "utf8"));
+  }
+  return {
+    prepare(sql) {
+      const query = db.prepare(sql);
+      return { bind: (...values) => ({
+        first: () => query.get(...values) ?? null,
+        run: () => ({ meta: query.run(...values) }),
+      }) };
+    },
+    batch: (statements) => statements.map((statement) => statement.run()),
+  };
+}
+
+test("admin password login, scoped refresh, live role checks and logout use independent sessions", async (t) => {
+  const { env } = environment();
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  env.DB = sqliteIdentityDb(db);
+  env.ADMIN_REFRESH_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
+  env.AUTH_REFRESH_ENCRYPTION_KEY = Buffer.alloc(32, 8).toString("base64");
+  env.AUTH_REFRESH_PROTOCOL_ENABLED = "true";
+  const credentials = { account: "operator", password: "local-fixture" };
+  db.prepare("INSERT INTO sys_user (username,password) VALUES (?, ?)")
+    .run(credentials.account, await hashPassword(credentials.password, env.AUTH_PASSWORD_PEPPER));
+  const post = (path, body, token) => coreWorker.fetch(request(path, { method: "POST", body, token }), env);
+  const base = "/api/admin/auth/";
+  assert.equal((await post(base + "login", { type: "code" })).status, 400);
+  assert.equal((await post(base + "login", credentials)).status, 403);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM auth_refresh_session").get().n, 0);
+  db.exec("UPDATE sys_user SET role = 'ADMIN'");
+  const login = await post(base + "login", credentials);
+  assert.equal(login.status, 200);
+  const session = (await login.json()).data;
+  const me = (path, token) => coreWorker.fetch(request(path + "me", { token }), env);
+  assert.equal((await me(base, session.accessToken)).status, 200);
+  assert.equal((await me("/api/auth/", session.accessToken)).status, 401);
+  const webToken = await signJwtToken("1", env.JWT_SECRET, { role: "ADMIN", type: "access" }, 600);
+  assert.equal((await me(base, webToken)).status, 401);
+  const resolve = async () => (await (await post("/internal/admin/auth/resolve", { accessToken: session.accessToken })).json()).userId;
+  assert.equal(await resolve(), 1);
+  const refresh = (prefix, refreshToken) => post(prefix + "refresh", { refreshToken });
+  assert.equal((await refresh("/api/auth/", session.refreshToken)).status, 401);
+  const { IdentitySessionService } = await import("../.test-build/services/identity-session-service.js");
+  const { D1IdentityMapper } = await import("../.test-build/mappers/d1-identity-mapper.js");
+  const web = await new IdentitySessionService(new D1IdentityMapper(env.DB)).issueRefreshSession(1, {
+    jwtSecret: env.JWT_SECRET, refreshProtocolEnabled: "true", refreshEncryptionKey: env.AUTH_REFRESH_ENCRYPTION_KEY,
+  });
+  assert.equal((await refresh(base, web.refreshToken)).status, 401);
+  assert.equal((await refresh("/api/auth/", web.refreshToken)).status, 200);
+  const rotated = await refresh(base, session.refreshToken);
+  assert.equal(rotated.status, 200);
+  const next = (await rotated.json()).data;
+  assert.notEqual(next.refreshToken, session.refreshToken);
+  db.exec("UPDATE sys_user SET role = 'USER'");
+  assert.equal(await resolve(), null);
+  assert.equal((await refresh(base, next.refreshToken)).status, 401);
+  db.exec("UPDATE sys_user SET role = 'ADMIN'");
+  assert.equal((await post(base + "logout", {}, next.accessToken)).status, 200);
+  assert.equal((await refresh(base, next.refreshToken)).status, 401);
+  assert.equal((await me(base, session.accessToken)).status, 401);
 });
