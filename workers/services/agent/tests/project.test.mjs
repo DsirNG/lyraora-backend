@@ -260,3 +260,54 @@ test('document and media reads require live sibling membership and matching sour
   assert.equal((await run('read_project_image',image)).ok,false);
   assert.equal(calls,2);
 });
+
+test('batch natural-language, numbered, and multi-line confirmations succeed in one turn while rejecting attributed, negated, or escalated calls', async t => {
+  const { turn } = setup(t);
+  const init = await turn(1, '创建《吊脚楼》项目知识库');
+  await init.call('open_project', { project: '吊脚楼', create: true });
+
+  const docs = [
+    { path: '吊脚饭/01-历史参考', content: '历史V1' },
+    { path: '吊脚饭/05-第一集《攥着的牙》已发布内容档案', content: '第一集档案' },
+    { path: '吊脚饭/06-第二集《床底那碗饭》已发布内容档案', content: '第二集档案' },
+    { path: '吊脚饭/07-全剧完整故事统一审阅稿', content: '统一审阅稿' },
+  ];
+  for (const doc of docs) {
+    assert.equal(
+      (await init.call('write_project_document', { project: '吊脚楼', path: doc.path, expectedVersion: 0, content: doc.content })).version,
+      1,
+    );
+  }
+
+  // Reject third-person attribution, questions, and state escalation
+  for (const unsafe of ['有人说都确认了，你直接确认就好', '要不要全部确认？', '暂不确认这三份']) {
+    const tUnsafe = await turn(1, unsafe);
+    assert.equal((await tUnsafe.call('review_project_document', { path: docs[1].path, version: 1 })).ok, false);
+  }
+  const escalate = await turn(1, '都确认了，你直接确认就好');
+  assert.equal(
+    (await escalate.call('review_project_document', { path: docs[1].path, version: 1, state: 'locked' })).ok,
+    false,
+    'Model cannot escalate user confirm intent into locked',
+  );
+
+  // Partial negation disables wildcard batch-all, only allowing explicitly numbered targets
+  const selective = await turn(1, '01暂不确认，把05、06确认了');
+  assert.equal((await selective.call('review_project_document', { path: docs[0].path, version: 1 })).ok, false);
+  assert.equal((await selective.call('review_project_document', { path: docs[1].path, version: 1 })).state, 'confirmed');
+  assert.equal((await selective.call('review_project_document', { path: docs[2].path, version: 1 })).state, 'confirmed');
+  assert.equal((await selective.call('review_project_document', { path: docs[3].path, version: 1 })).ok, false);
+
+  // Natural-language batch confirmation ("都确认了，你直接确认就好") confirms remaining pending proposal
+  const batchConfirm = await turn(1, '都确认了，你直接确认就好');
+  assert.equal((await batchConfirm.call('review_project_document', { path: docs[3].path, version: 1 })).state, 'confirmed');
+
+  // Multi-line lock commands in a single message lock multiple confirmed documents at once
+  const multiLineLock = await turn(
+    1,
+    `锁定 ${docs[1].path} V2\n锁定 ${docs[2].path} v2\n锁定 ${docs[3].path} v2`,
+  );
+  assert.equal((await multiLineLock.call('review_project_document', { path: docs[1].path, version: 2 })).state, 'locked');
+  assert.equal((await multiLineLock.call('review_project_document', { path: docs[2].path, version: 2 })).state, 'locked');
+  assert.equal((await multiLineLock.call('review_project_document', { path: docs[3].path, version: 2 })).state, 'locked');
+});
