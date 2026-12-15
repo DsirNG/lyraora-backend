@@ -14,6 +14,7 @@ export interface SandboxArtifactFileEntry {
   url: string;
   size: number;
   attachmentId: number;
+  assetId?: number;
 }
 
 export interface SandboxExecutionOutcome {
@@ -39,6 +40,7 @@ export interface SandboxExecutionOutcome {
     contentType: string;
     size: number;
     attachmentId: number;
+    assetId?: number;
     url: string;
   }>;
   artifact?: {
@@ -276,11 +278,15 @@ export class AgentCodeSandboxService {
         interruptedUpload = {expected:executed.outputFiles.length, failedPosition:deliveredFiles.length + 1};
         break;
       }
+      const mediaAssetId = typeof uploaded.mediaAssetId === "number" && uploaded.mediaAssetId > 0
+        ? uploaded.mediaAssetId
+        : undefined;
       deliveredFiles.push({
         name: uploaded.name,
         contentType: uploaded.contentType,
         size: uploaded.size,
         attachmentId: uploaded.id,
+        ...(mediaAssetId ? { assetId: mediaAssetId } : {}),
         url: uploaded.url,
       });
       artifactFiles.push({
@@ -291,6 +297,7 @@ export class AgentCodeSandboxService {
         url: uploaded.url,
         size: uploaded.size,
         attachmentId: uploaded.id,
+        ...(mediaAssetId ? { assetId: mediaAssetId } : {}),
       });
       if (deliveredFiles.length < executed.outputFiles.length) {
         await stage?.("output_progress", { completed: deliveredFiles.length, total: executed.outputFiles.length });

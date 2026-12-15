@@ -170,7 +170,7 @@ export class AgentConversationService {
     return this.imageUrls ? this.imageUrls.refresh(userId, normalized) : Promise.resolve(normalized);
   }
 
-  /** Resolve owned document attachments again so history never depends on an expired signed URL. */
+  /** Resolve owned document and sandbox image attachments again so history never depends on an expired signed URL. */
   private async refreshArtifactContents(userId: number, contents: string[]): Promise<string[]> {
     if (!this.attachments) return contents;
     const artifacts = contents.map((content) => {
@@ -180,24 +180,47 @@ export class AgentConversationService {
         const row = parsed as Record<string, unknown>;
         const artifact = row.artifact && typeof row.artifact === "object" && !Array.isArray(row.artifact)
           ? row.artifact as Record<string, unknown> : row;
-        return artifact.type === "artifact" && Array.isArray(artifact.files) ? { parsed, files: artifact.files } : null;
+        if ((artifact.type === "artifact" || artifact.kind === "document") && Array.isArray(artifact.files)) {
+          return { parsed, kind: "files" as const, entries: artifact.files };
+        }
+        if (artifact.kind === "gallery" && Array.isArray(artifact.items)) {
+          return { parsed, kind: "gallery" as const, entries: artifact.items };
+        }
+        return null;
       } catch { return null; }
     });
-    const positions: Array<{ file: Record<string, unknown>; id: number }> = [];
-    for (const artifact of artifacts) for (const value of artifact?.files ?? []) {
+    const positions: Array<{ target: Record<string, unknown>; id: number; mode: "files" | "gallery" }> = [];
+    for (const artifact of artifacts) for (const value of artifact?.entries ?? []) {
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-      const file = value as Record<string, unknown>;
-      if (typeof file.attachmentId === "number" && Number.isSafeInteger(file.attachmentId) && file.attachmentId > 0) {
-        positions.push({ file, id: file.attachmentId });
+      const entry = value as Record<string, unknown>;
+      if (typeof entry.attachmentId === "number" && Number.isSafeInteger(entry.attachmentId) && entry.attachmentId > 0) {
+        positions.push({ target: entry, id: entry.attachmentId, mode: artifact!.kind });
       }
     }
     if (!positions.length) return contents;
-    // One batch ownership lookup covers every file; avoid the five-upload limit per user message.
+    // One batch ownership lookup covers every file and gallery page; avoid the five-upload limit per user message.
     const refreshed = await this.attachments.refreshStoredMany(userId, positions.map((value) => [{ id: value.id }]));
-    positions.forEach(({ file }, index) => {
+    positions.forEach(({ target, mode }, index) => {
       const reference = refreshed[index]?.[0];
-      if (reference) { file.url = reference.url; file.contentType = reference.contentType; file.size = reference.size; }
-      else delete file.url;
+      if (mode === "files") {
+        if (reference) {
+          target.url = reference.url;
+          target.contentType = reference.contentType;
+          target.size = reference.size;
+          if (typeof reference.mediaAssetId === "number" && reference.mediaAssetId > 0) {
+            target.assetId = reference.mediaAssetId;
+          }
+        } else {
+          delete target.url;
+        }
+      } else if (reference && reference.contentType.toLowerCase().startsWith("image/")) {
+        target.url = reference.url;
+        if (typeof reference.mediaAssetId === "number" && reference.mediaAssetId > 0 && target.assetId == null) {
+          target.assetId = reference.mediaAssetId;
+        }
+      } else {
+        delete target.url;
+      }
     });
     return contents.map((content, index) => artifacts[index] ? JSON.stringify(artifacts[index]!.parsed) : content);
   }

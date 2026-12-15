@@ -90,6 +90,54 @@ test('all document files in history receive fresh owned attachment URLs without 
   } finally { sql.close(); }
 });
 
+test('sandbox kind=document artifacts and attachmentId-backed gallery pages receive fresh OSS URLs and mediaAssetId on history load', async () => {
+  const { sql, repository } = database();
+  try {
+    const sandboxArtifact = {
+      id: 'sandbox-7-4-inv1',
+      kind: 'document',
+      name: '第三集加字图',
+      entry: 'E03A_05.jpg',
+      files: [{ path: 'E03A_05.jpg', content: '', contentType: 'image/jpeg', attachmentId: 269, url: 'https://oss.example/expired' }],
+    };
+    const galleryArtifact = {
+      id: '00000000-0000-4000-a000-000000000099',
+      kind: 'gallery',
+      conversationId: 7,
+      title: '第三集',
+      layout: 'stack',
+      items: [{ position: 1, attachmentId: 269, caption: '第1页' }],
+    };
+    const ins = sql.prepare("INSERT INTO agent_message (conversation_id,run_version,role,kind,content) VALUES (7,4,'assistant','artifact',?)");
+    ins.run(JSON.stringify(sandboxArtifact));
+    ins.run(JSON.stringify(galleryArtifact));
+
+    const service = new AgentConversationService(repository, {
+      async refreshStoredMany(_userId, values) {
+        return values.map((refs) =>
+          refs.map((ref) => ({
+            id: ref.id,
+            url: `https://food-cinder.oss-cn-beijing.aliyuncs.com/fresh-${ref.id}.jpg`,
+            contentType: 'image/jpeg',
+            size: 723536,
+            mediaAssetId: 549,
+          })),
+        );
+      },
+    });
+    const snapshot = await service.get(42, 7);
+    const refreshedSandbox = JSON.parse(snapshot.messages[0].content);
+    assert.equal(refreshedSandbox.files[0].url, 'https://food-cinder.oss-cn-beijing.aliyuncs.com/fresh-269.jpg');
+    assert.equal(refreshedSandbox.files[0].assetId, 549);
+
+    const refreshedGallery = JSON.parse(snapshot.messages[1].content);
+    assert.equal(refreshedGallery.items[0].url, 'https://food-cinder.oss-cn-beijing.aliyuncs.com/fresh-269.jpg');
+    assert.equal(refreshedGallery.items[0].assetId, 549);
+  } finally {
+    sql.close();
+  }
+});
+
 
 test('fork copies only earlier history with new IDs, preserves tools/attachments and original, and is idempotent', async () => {
  const {sql,repository:r}=database();
