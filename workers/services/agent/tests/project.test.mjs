@@ -311,3 +311,18 @@ test('batch natural-language, numbered, and multi-line confirmations succeed in 
   assert.equal((await multiLineLock.call('review_project_document', { path: docs[2].path, version: 2 })).state, 'locked');
   assert.equal((await multiLineLock.call('review_project_document', { path: docs[3].path, version: 2 })).state, 'locked');
 });
+
+test('search_project_history, search_project_media, and search_project_documents accept optional limit without schema failure', async (t) => {
+  const { turn } = setup(t);
+  await turn(1, '创建《吊脚楼》项目知识库');
+  const session = await turn(2, '打开吊脚楼');
+  const historyTool = session.tools.get('search_project_history');
+  const mediaTool = session.tools.get('search_project_media');
+  const docsTool = session.tools.get('search_project_documents');
+  assert.ok(historyTool?.definition().parameters.properties.limit);
+  assert.ok(mediaTool?.definition().parameters.properties.limit);
+  assert.ok(docsTool?.definition().parameters.properties.limit);
+  const res = await session.call('search_project_history', { query: '吊脚', limit: 2 });
+  assert.ok(Array.isArray(res.hits));
+  assert.ok(res.hits.length <= 2);
+});

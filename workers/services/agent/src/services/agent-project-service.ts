@@ -6,7 +6,8 @@ const project = text(80),
   path = text(160),
   query = text(120);
 const offset = { type: "integer", minimum: 0 },
-  version = { type: "integer", minimum: 1 };
+  version = { type: "integer", minimum: 1 },
+  limit = { type: "integer", minimum: 1, maximum: 20 };
 const fail = (error: string) => ({ ok: false, error });
 const clean = (value: unknown) =>
   typeof value === "string" && value.trim() && !/[\x00-\x1f]/.test(value) ? value.trim() : "";
@@ -242,48 +243,54 @@ export class AgentProjectService {
     }
     add(
       "search_project_media",
-      "查同项目其他对话的最新图集页和用户上传图片引用；query匹配图集、文件或会话名，position指定图集页码。每页12条。",
-      { query, position: version, offset },
+      "查同项目其他对话的最新图集页和用户上传图片引用；query匹配图集、文件或会话名，position指定图集页码。每页最多12条，可选limit。",
+      { query, position: version, offset, limit },
       [],
       async (a) => {
         const start = Number(a.offset ?? 0);
-        const items = await this.repo.media(scope, clean(a.query), Number(a.position ?? 0), start);
-        return { items, nextOffset: items.length === 12 ? start + 12 : null };
+        const pageLimit = Math.min(12, Math.max(1, Number(a.limit ?? 12)));
+        const raw = await this.repo.media(scope, clean(a.query), Number(a.position ?? 0), start);
+        const items = raw.slice(0, pageLimit);
+        return { items, nextOffset: items.length === pageLimit && raw.length >= pageLimit ? start + pageLimit : null };
       },
     );
     add(
       "search_project_history",
-      "仅查同项目其他对话原话，按消息ID倒序，每页6条。query查关键词，beforeId翻页，conversationId限定来源。用messageId及返回的nextOffset作为offset续读长消息。按需要分段核对，已有依据先整理并标明缺口，不要穷举全部历史。",
-      { query, conversationId: version, beforeId: version, messageId: version, offset },
+      "仅查同项目其他对话原话，按消息ID倒序，每页最多6条（可选limit）。query查关键词，beforeId翻页，conversationId限定来源。用messageId及返回的nextOffset作为offset续读长消息。按需要分段核对，已有依据先整理并标明缺口，不要穷举全部历史。",
+      { query, conversationId: version, beforeId: version, messageId: version, offset, limit },
       [],
       async (a) => {
-        const hits = await this.repo.history(scope, {
+        const pageLimit = Math.min(6, Math.max(1, Number(a.limit ?? 6)));
+        const raw = await this.repo.history(scope, {
           query: clean(a.query),
           conversationId: a.conversationId as number | undefined,
           beforeId: a.beforeId as number | undefined,
           messageId: a.messageId as number | undefined,
           offset: a.offset as number | undefined,
         });
+        const hits = raw.slice(0, pageLimit);
         const pages = hits.map(hit => {
           const end = hit.start + Array.from(hit.excerpt).length;
           return { ...hit, nextOffset: hit.excerpt && end < hit.length ? end : null };
         });
-        return { hits: pages, beforeId: hits.length === 6 ? hits[5]?.messageId : null };
+        return { hits: pages, beforeId: hits.length === pageLimit && raw.length >= pageLimit ? hits[pageLimit - 1]?.messageId : null };
       },
     );
     add(
       "search_project_documents",
-      "查当前项目最新目录和正文摘要，每页12条；指定 historyPath 则查该文档历史版本。",
-      { query, offset, historyPath: path },
+      "查当前项目最新目录和正文摘要，每页最多12条（可选limit）；指定 historyPath 则查该文档历史版本。",
+      { query, offset, historyPath: path, limit },
       [],
-      async (a) => ({
-        documents: await this.repo.search(
+      async (a) => {
+        const pageLimit = Math.min(12, Math.max(1, Number(a.limit ?? 12)));
+        const documents = await this.repo.search(
           scope,
           clean(a.query),
           Number(a.offset ?? 0),
           clean(a.historyPath) || undefined,
-        ),
-      }),
+        );
+        return { documents: documents.slice(0, pageLimit) };
+      },
     );
     add(
       "read_project_document",
