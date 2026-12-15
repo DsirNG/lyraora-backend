@@ -110,6 +110,14 @@ function imageBlob(image: { bytes: Uint8Array; contentType: string }): Blob {
   return new Blob([copy.buffer], { type: image.contentType });
 }
 
+function encodeBase64(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += 8192) {
+    chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + 8192)));
+  }
+  return btoa(chunks.join(""));
+}
+
 function classifyProviderErrorTokens(status: number, tokens: string): AgentImageProviderReason | undefined {
   const lower = tokens.toLowerCase();
   if (/content_policy|safety_system|moderation|content_filter|policy_violation/.test(lower)) {
@@ -218,19 +226,40 @@ export class OpenAiAgentImageMapper implements AgentImageGenerationPort {
 
   async generate(endpoint: AgentImageModelEndpoint, prompt: string, options?: AgentImageGenerationOptions): Promise<AgentGeneratedImage> {
     const gif = options?.outputFormat === "gif";
+    const referenceImages = options?.referenceImages ?? [];
     const frameCount = options?.frameCount ?? 9;
     const frameDurationMs = options?.frameDurationMs ?? 200;
-    if (gif && (endpoint.apiStyle !== "IMAGES_GENERATIONS" || !Number.isInteger(frameCount) || frameCount < 2 || frameCount > 16
+    if (gif && (referenceImages.length > 0 || endpoint.apiStyle !== "IMAGES_GENERATIONS" || !Number.isInteger(frameCount) || frameCount < 2 || frameCount > 16
       || !Number.isInteger(frameDurationMs) || frameDurationMs < 20 || frameDurationMs > 2000)) {
       throw new AgentImageProviderError("request");
     }
+    if (referenceImages.length > 0 && endpoint.apiStyle === "IMAGES_GENERATIONS") {
+      return this.edit(endpoint, {
+        image: referenceImages[0]!,
+        ...(referenceImages.length > 1 ? { referenceImages: referenceImages.slice(1) } : {}),
+        prompt,
+        ...(options?.size ? { size: options.size } : {}),
+      });
+    }
+    if (referenceImages.length > 0 && endpoint.apiStyle !== "CHAT_COMPLETIONS") {
+      throw new AgentImageProviderError("request");
+    }
     const path = endpoint.apiStyle === "IMAGES_GENERATIONS" ? "/images/generations" : "/chat/completions";
+    const chatUserContent = referenceImages.length > 0
+      ? [
+          ...referenceImages.map((ref) => ({
+            type: "image_url",
+            image_url: { url: `data:${ref.contentType};base64,${encodeBase64(ref.bytes)}` },
+          })),
+          { type: "text", text: prompt },
+        ]
+      : prompt;
     const payload = endpoint.apiStyle === "IMAGES_GENERATIONS"
       ? { model: endpoint.model, prompt, size: options?.size ?? (gif ? "auto" : "1024x1024"), n: 1,
         ...(gif ? { output_format: "gif", frame_count: frameCount, frame_duration_ms: frameDurationMs }
           : /^gpt-image-/i.test(endpoint.model) ? {} : { response_format: "b64_json" }) }
       : endpoint.apiStyle === "CHAT_COMPLETIONS"
-        ? { model: endpoint.model, messages: [{ role: "user", content: prompt }], modalities: ["image"], size: options?.size ?? "1024x1024", n: 1 }
+        ? { model: endpoint.model, messages: [{ role: "user", content: chatUserContent }], modalities: ["image"], size: options?.size ?? "1024x1024", n: 1 }
         : { model: endpoint.model, prompt, size: options?.size ?? "1024x1024", n: 1 };
     let response: Response;
     try {
@@ -272,7 +301,16 @@ export class OpenAiAgentImageMapper implements AgentImageGenerationPort {
     if (endpoint.apiStyle !== "IMAGES_GENERATIONS" || !input.prompt.trim()) throw new AgentImageProviderError("request");
     const form = new FormData();
     form.append("model", endpoint.model);
-    form.append("image", imageBlob(input.image), `source.${extension(input.image.contentType)}`);
+    const extraRefs = input.referenceImages ?? [];
+    if (extraRefs.length === 0) {
+      form.append("image", imageBlob(input.image), `source.${extension(input.image.contentType)}`);
+    } else {
+      const allImages = [input.image, ...extraRefs];
+      for (const [idx, item] of allImages.entries()) {
+        const label = idx === 0 ? "source" : `reference-${idx}`;
+        form.append("image[]", imageBlob(item), `${label}.${extension(item.contentType)}`);
+      }
+    }
     if (input.mask) form.append("mask", imageBlob(input.mask), `mask.${extension(input.mask.contentType)}`);
     form.append("prompt", input.prompt);
     form.append("n", "1");

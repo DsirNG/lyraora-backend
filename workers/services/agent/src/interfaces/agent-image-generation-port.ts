@@ -1,10 +1,16 @@
 import type { AgentImageModelEndpoint } from "./agent-image-model-gateway.js";
 
+export interface AgentReferenceImageInput {
+  bytes: Uint8Array;
+  contentType: string;
+}
+
 export interface AgentImageGenerationOptions {
   outputFormat: "png" | "gif";
   size?: string;
   frameCount?: number;
   frameDurationMs?: number;
+  referenceImages?: AgentReferenceImageInput[];
 }
 
 export interface AgentGeneratedImage {
@@ -24,9 +30,11 @@ export interface AgentImageGenerationPort {
 }
 
 export interface AgentImageEditInput {
-  image: { bytes: Uint8Array; contentType: string };
+  image: AgentReferenceImageInput;
+  /** Optional extra reference images (character/prop/style anchors) composited alongside the primary image. */
+  referenceImages?: AgentReferenceImageInput[];
   /** Transparent pixels mark the region to repaint. Omit to let the model decide from the prompt. */
-  mask?: { bytes: Uint8Array; contentType: string };
+  mask?: AgentReferenceImageInput;
   prompt: string;
   size?: string;
 }

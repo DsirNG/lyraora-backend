@@ -398,6 +398,13 @@ MCP 服务器重定向已拒绝|The MCP server redirect was rejected
 图片已经保存到素材库，但积分扣费记录失败|The image was saved, but its points charge could not be recorded
 图片素材 ID 无效|Invalid image asset ID
 找不到属于当前用户的图片素材|No image asset belonging to you was found
+参考图参数无效，请提供 1 到 4 个有效的素材编号|Invalid reference images. Provide 1 to 4 valid media asset IDs
+编辑参考图最多提供 3 个额外素材编号|Image editing accepts at most 3 additional reference asset IDs
+GIF 输出暂不支持参考图垫图|GIF generation does not support reference images
+读取参考图失败|The reference image could not be read
+找不到属于当前用户的参考图素材|No reference image asset belonging to you was found
+参考图总大小超过 24MB，请减少参考图数量|Total reference image size exceeds 24MB. Reduce the number of reference images
+当前图片模型不支持参考图生成|The configured image model does not support reference images
 编辑请求无效|Invalid edit request
 沙箱输出过大，请分批导出，每个文件不超过20 MiB。|Export in batches of files up to 20 MiB each.
 沙箱传输长时间无进度或达到总时限，尚未上传文件。请拆成每批1至3张处理。|Sandbox transfer stalled or exceeded its time limit. No files uploaded. Try batches of 1–3 images.

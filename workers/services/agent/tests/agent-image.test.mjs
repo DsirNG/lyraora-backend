@@ -436,3 +436,94 @@ test("Image edit surfaces allowlisted upstream error reasons and full upstream s
   assert.equal(succeeded.upstreamResponse.outputBytes, 4);
   assert.equal(typeof succeeded.upstreamResponse.durationMs, "number");
 });
+
+test("Multi-reference image generation supports both CHAT_COMPLETIONS and IMAGES_GENERATIONS fallback while enforcing ownership", async () => {
+  const seenRequests = [];
+  const mapper = new OpenAiAgentImageMapper(async (url, init) => {
+    seenRequests.push({ url: String(url), init });
+    if (String(url).endsWith("/chat/completions")) {
+      return new Response("upstream busy", { status: 503 });
+    }
+    return Response.json({
+      data: [{ b64_json: Buffer.from(png).toString("base64"), size: "768x1024" }],
+      usage: { input_tokens: 180, output_tokens: 420 },
+    });
+  });
+
+  const chatEndpoint = {
+    providerId: 1, baseUrl: "https://chat.example/v1", apiKey: "secret-1",
+    model: "gpt-image-2.5-flare", apiStyle: "CHAT_COMPLETIONS",
+  };
+  const imagesEndpoint = {
+    providerId: 2, baseUrl: "https://images.example/v1", apiKey: "secret-2",
+    model: "gpt-image-2.5-flare", apiStyle: "IMAGES_GENERATIONS",
+  };
+
+  const ownedAssets = new Map([
+    [360, { bytes: png, contentType: "image/png" }],
+    [372, { bytes: png, contentType: "image/png" }],
+    [480, { bytes: png, contentType: "image/png" }],
+  ]);
+  const readCalls = [];
+  let recordedMeta = null;
+
+  const service = new AgentImageService(
+    { async candidates() { return { managed: true, endpoints: [chatEndpoint, imagesEndpoint] }; } },
+    mapper,
+    {
+      async recordGenerated(_u, _name, _ct, _bytes, meta) {
+        recordedMeta = JSON.parse(meta);
+        return { id: 512, url: "https://cdn.example/512.png", width: 768, height: 1024, contentType: "image/png" };
+      },
+      async findOwned() { return null; },
+      async readOwned(userId, id) {
+        readCalls.push([userId, id]);
+        return userId === 42 ? (ownedAssets.get(id) ?? null) : null;
+      },
+    },
+    { async ensureAvailable() { return true; }, async chargeTokens() {} },
+  );
+
+  // Reject unowned/missing reference asset
+  await assert.rejects(
+    service.generate(42, 321, 9, { prompt: "新镜头", reference_asset_ids: [360, 9999] }),
+    /找不到属于当前用户的参考图素材/,
+  );
+
+  // Reject GIF with reference images
+  await assert.rejects(
+    service.generate(42, 321, 9, { prompt: "动图", output_format: "gif", reference_asset_ids: [360] }),
+    /GIF 输出暂不支持参考图垫图/,
+  );
+
+  readCalls.length = 0;
+  const result = await service.generate(42, 321, 9, {
+    title: "第四集 01｜灵堂回望",
+    aspect_ratio: "3:4",
+    prompt: "参考图1为舅舅面貌服装，参考图2为西屋门窗结构，参考图3为缺口蓝边碗，拍摄全新俯视镜头",
+    reference_asset_ids: [360, 372, 360, 480],
+  });
+
+  // Deduplicated [360, 372, 480] read once under verified owner 42
+  assert.deepEqual(readCalls, [[42, 360], [42, 372], [42, 480]]);
+  assert.deepEqual(result.referenceAssetIds, [360, 372, 480]);
+  assert.deepEqual(recordedMeta.referenceAssetIds, [360, 372, 480]);
+
+  // First attempt hit CHAT_COMPLETIONS with 3 inline data URLs + 1 text prompt
+  assert.equal(seenRequests.length, 2);
+  assert.equal(seenRequests[0].url, "https://chat.example/v1/chat/completions");
+  const chatBody = JSON.parse(seenRequests[0].init.body);
+  assert.equal(chatBody.messages[0].content.length, 4);
+  assert.equal(chatBody.messages[0].content[0].type, "image_url");
+  assert.match(chatBody.messages[0].content[0].image_url.url, /^data:image\/png;base64,/);
+  assert.equal(chatBody.messages[0].content[3].type, "text");
+  assert.match(chatBody.messages[0].content[3].text, /已附带 3 张参考图/);
+
+  // Fallback attempt hit IMAGES_GENERATIONS /v1/images/edits with multipart image[]
+  assert.equal(seenRequests[1].url, "https://images.example/v1/images/edits");
+  assert.ok(seenRequests[1].init.body instanceof FormData);
+  const multipartImages = seenRequests[1].init.body.getAll("image[]");
+  assert.equal(multipartImages.length, 3);
+  assert.equal(result.upstreamRequest.route, "/images/edits");
+  assert.deepEqual(result.upstreamRequest.referenceAssetIds, [360, 372, 480]);
+});

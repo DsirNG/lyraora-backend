@@ -231,17 +231,24 @@ export const PLAN_TASKS_TOOLS: AgentFunctionTool[] = [{
 
 export const IMAGE_GENERATION_TOOLS: AgentFunctionTool[] = [{
   name: "image_generate",
-  description: "根据当前对话描述生成普通图片或原生 GIF 动图，包括人物形象照、虚构角色自拍、插画、封面和循环动画，保存到用户素材库。用户明确要求多张时将数量填入 count（默认 1，最多 10），每张需是独立方案而不是拼图；明确指定画幅时将其填入 aspect_ratio。用户要求动图时设置 output_format=gif；未指定模型时由后端按能力选择已配置主备模型。只有用户明确要求生成、画或重新制作新图时调用。‘发一张你的形象照’和讨论你的外貌后‘给我看看’是查看已保存形象照，必须使用 image_resend 的 assistant_portrait，不能自动生成。生成新图不要求用户先上传图片。不得将生成的角色形象宣称为真实拍摄的照片。生成微信公众号封面时使用 aspect_ratio=16:9，并在 prompt 中要求标题文字和主体集中在画面中央安全区（左右各留约 20%、上下各留约 12% 的空白背景），因为微信会把封面裁成 2.35:1 的列表图和 1:1 的分享图。",
+  description: "根据当前对话描述生成普通图片或原生 GIF 动图，包括人物形象照、虚构角色自拍、插画、封面和循环动画，保存到用户素材库。需要跨分镜或跨集锁定人物面貌服装、场景空间结构或核心道具样式时，可在 reference_asset_ids 中传入 1 至 4 个真实已知的素材库 assetId（禁止把附件号 attachmentId 当素材号），并在 prompt 中按顺序说明参考图 1、参考图 2 等各自锁定的视觉特征以创作全新机位画面。用户明确要求多张时将数量填入 count（默认 1，最多 10），每张需是独立方案而不是拼图；明确指定画幅时将其填入 aspect_ratio。用户要求动图时设置 output_format=gif；未指定模型时由后端按能力选择已配置主备模型。只有用户明确要求生成、画或重新制作新图时调用。‘发一张你的形象照’和讨论你的外貌后‘给我看看’是查看已保存形象照，必须使用 image_resend 的 assistant_portrait，不能自动生成。生成新图不要求用户先上传图片。不得将生成的角色形象宣称为真实拍摄的照片。生成微信公众号封面时使用 aspect_ratio=16:9，并在 prompt 中要求标题文字和主体集中在画面中央安全区（左右各留约 20%、上下各留约 12% 的空白背景），因为微信会把封面裁成 2.35:1 的列表图和 1:1 的分享图。",
   parameters: {
     type: "object",
     properties: {
-      prompt: { type: "string", minLength: 1, maxLength: 2_000, description: "图片内容的详细描述，包含主题、风格和构图" },
+      prompt: { type: "string", minLength: 1, maxLength: 2_000, description: "图片内容的详细描述，包含主题、风格和构图；传入 reference_asset_ids 时按顺序说明各参考图的对应角色、场景或道具" },
       title: { type: "string", maxLength: 120, description: "素材库中显示的图片标题，可选" },
       count: { type: "integer", minimum: 1, maximum: 10, description: "独立图片数量，默认 1，单批最多 10 张；每张单独生成、保存和计费" },
       aspect_ratio: { type: "string", enum: ["1:1", "9:16", "16:9", "4:5", "3:4", "3:2", "2:3"], description: "图片画幅比例；仅用户明确指定时填写。平台会请求对应尺寸，供应商须支持该尺寸" },
       output_format: { type: "string", enum: ["png", "gif"], description: "普通图片用 png；用户要求 GIF、动图、循环动画或让画面动起来时必须选 gif。按完整对话判断需求，不要用静态图片代替动画。后端按能力自动选主备模型。" },
       frame_count: { type: "integer", minimum: 2, maximum: 16, description: "仅用于 GIF，默认 9 帧" },
       frame_duration_ms: { type: "integer", minimum: 20, maximum: 2000, description: "仅用于 GIF，每帧停留毫秒数，默认 200；结合帧数满足用户要求的时长" },
+      reference_asset_ids: {
+        type: "array",
+        minItems: 1,
+        maxItems: 4,
+        items: { type: "integer", minimum: 1 },
+        description: "可选，1 至 4 个当前用户素材库中的参考图 assetId（如人物参考图、场景设定图、核心道具图），仅用于静态图（png），须为真实已知素材号，不得猜测或混用附件号",
+      },
       model: { type: "string", maxLength: 100, description: "仅当用户明确指定模型时填写模型 ID 或版本号（如 2.6）；否则省略，由平台按输出能力及优先级选择。不能编造供应商或切换到未配置模型。" },
     },
     required: ["prompt"],
@@ -249,13 +256,20 @@ export const IMAGE_GENERATION_TOOLS: AgentFunctionTool[] = [{
   },
 }, {
   name: "image_edit",
-  description: "基于已有图片进行 AI 视觉重绘与局部编辑并保存结果到素材库：适合需要自然纹理补全、光影融合、替换复杂背景、照片中移除物体/路人、或处理带复杂阴影/褶皱/彩色插画遮挡的实拍图片。仅在用户明确要求改动一张已有图片时调用；凭空生成新画面请用 image_generate。注意：若原图是白底/纯色底的清晰印刷试卷、表格、电子文档或截图，且要求密集小字、算式和线条 100% 零失真（如清空答题框、去红笔标注、裁黑边并导出打印 PDF），请优先自行评估使用 run_python 做像素级精确处理并结合视觉预览核验，而非直接整图 AI 重绘。调用本工具时，prompt 必须同时写清两件事：改什么（要移除或替换的对象），以及必须原样保留什么（其余主体、文字、排版、比例），否则模型容易把整张图重画。image_source 默认 latest_uploaded 表示用户最近上传的那张图；要改之前生成过的图用 latest_generated；用户给出明确素材编号时用 asset_id 并填写 asset_id。",
+  description: "基于已有图片进行 AI 视觉重绘与局部编辑并保存结果到素材库：适合需要自然纹理补全、光影融合、替换复杂背景、照片中移除物体/路人、或处理带复杂阴影/褶皱/彩色插画遮挡的实拍图片；还可通过 reference_asset_ids 附带 1 至 3 张额外参考图（如保持特定人物外貌或将指定道具样式融入底图）。仅在用户明确要求改动一张已有图片时调用；凭空生成新机位画面请用 image_generate（可带 reference_asset_ids）。注意：若原图是白底/纯色底的清晰印刷试卷、表格、电子文档或截图，且要求密集小字、算式和线条 100% 零失真（如清空答题框、去红笔标注、裁黑边并导出打印 PDF），请优先自行评估使用 run_python 做像素级精确处理并结合视觉预览核验，而非直接整图 AI 重绘。调用本工具时，prompt 必须同时写清两件事：改什么（要移除或替换的对象），以及必须原样保留什么（其余主体、文字、排版、比例），否则模型容易把整张图重画。image_source 默认 latest_uploaded 表示用户最近上传的那张图；要改之前生成过的图用 latest_generated；用户给出明确素材编号时用 asset_id 并填写 asset_id。",
   parameters: {
     type: "object",
     properties: {
-      prompt: { type: "string", minLength: 1, maxLength: 2_000, description: "修改指令：明确要移除或替换什么，并列出必须原样保留的内容" },
+      prompt: { type: "string", minLength: 1, maxLength: 2_000, description: "修改指令：明确要移除或替换什么，并列出必须原样保留的内容；若有 reference_asset_ids 则说明各参考图用途" },
       image_source: { type: "string", enum: ["latest_uploaded", "latest_generated", "asset_id"], description: "要修改哪张图，默认 latest_uploaded" },
       asset_id: { type: "integer", minimum: 1, description: "仅当 image_source=asset_id 时填写用户素材库中的图片编号" },
+      reference_asset_ids: {
+        type: "array",
+        minItems: 1,
+        maxItems: 3,
+        items: { type: "integer", minimum: 1 },
+        description: "可选，1 至 3 个额外参考图 assetId（不含主底图），须为真实已知素材号",
+      },
       model: { type: "string", maxLength: 100, description: "仅当用户明确指定模型时填写；否则省略，由平台按能力选择支持图片编辑的已配置模型" },
     },
     required: ["prompt"],

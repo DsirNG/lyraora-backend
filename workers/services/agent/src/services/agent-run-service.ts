@@ -2356,6 +2356,7 @@ export class AgentRunService {
                 imageAssetId,
                 prompt: typeof editInput.prompt === "string" ? editInput.prompt : "",
                 ...(typeof editInput.model === "string" ? { model: editInput.model } : {}),
+                ...(editInput.reference_asset_ids !== undefined ? { referenceAssetIds: editInput.reference_asset_ids } : {}),
               }, async (preview) => {
                 clearInterval(editProgressTimer);
                 // Preview bytes stay on the live connection; only durable URLs enter D1.
@@ -2692,7 +2693,16 @@ export class AgentRunService {
           return 0;
         }
         if (toolName === "image_generate" || toolName === "image_edit") {
-          return this.imageTasks ? 1 : 4;
+          if (this.imageTasks) return 1;
+          try {
+            const parsed = JSON.parse(call.arguments);
+            const refs = isRecord(parsed) && Array.isArray(parsed.reference_asset_ids)
+              ? Math.min(4, parsed.reference_asset_ids.length)
+              : 0;
+            return 4 + refs;
+          } catch {
+            return 4;
+          }
         }
         return 1;
       };

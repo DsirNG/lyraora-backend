@@ -15,7 +15,14 @@ export function tracedImageFetch(
     const fields: Record<string, unknown> = {};
     if (body instanceof FormData) {
       body.forEach((v, k) => {
-        if (["image", "mask", "model", "prompt", "size", "n"].includes(k))
+        if (k === "image[]") {
+          const entry = typeof v === "string"
+            ? v
+            : { file: v.name, type: v.type, bytes: v.size, transfer: "binary" };
+          const list = Array.isArray(fields["image[]"]) ? (fields["image[]"] as unknown[]) : [];
+          list.push(entry);
+          fields["image[]"] = list;
+        } else if (["image", "mask", "model", "prompt", "size", "n"].includes(k))
           fields[k] =
             typeof v === "string"
               ? v
@@ -39,8 +46,39 @@ export function tracedImageFetch(
         "frame_count",
         "frame_duration_ms",
         "response_format",
-      ])
-        if (k in json) fields[k] = json[k];
+      ]) {
+        if (!(k in json)) continue;
+        if (k === "messages" && Array.isArray(json.messages)) {
+          fields.messages = json.messages.map((msg: unknown) => {
+            if (!msg || typeof msg !== "object" || Array.isArray(msg)) return msg;
+            const record = msg as Record<string, unknown>;
+            if (!Array.isArray(record.content)) return record;
+            return {
+              ...record,
+              content: record.content.map((part: unknown) => {
+                if (!part || typeof part !== "object" || Array.isArray(part)) return part;
+                const item = part as Record<string, unknown>;
+                const imageObj = item.image_url && typeof item.image_url === "object" && !Array.isArray(item.image_url)
+                  ? (item.image_url as Record<string, unknown>)
+                  : null;
+                const rawUrl = typeof imageObj?.url === "string" ? imageObj.url : "";
+                const dataMatch = /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(rawUrl);
+                if (dataMatch) {
+                  return {
+                    type: item.type ?? "image_url",
+                    contentType: dataMatch[1]!.toLowerCase(),
+                    base64Length: dataMatch[2]!.length,
+                    transfer: "inline-base64",
+                  };
+                }
+                return part;
+              }),
+            };
+          });
+        } else {
+          fields[k] = json[k];
+        }
+      }
     }
     const request = {
       method: init?.method,

@@ -10,6 +10,29 @@ import { inspectAnimatedGif } from "@dinqor/worker-runtime/gif";
 const IMAGE_STYLE = "生成一张完整、清晰、符合用户指定主题与用途的图片，遵循指定风格、构图和画幅，不添加水印；如包含文字，按提示词准确呈现。用户要求：";
 export const MAX_IMAGE_BATCH_COUNT = 10;
 const MAX_EDIT_SOURCE_BYTES = 20 * 1024 * 1024;
+const MAX_REFERENCE_TOTAL_BYTES = 24 * 1024 * 1024;
+
+function parseReferenceAssetIds(raw: unknown, maxItems: number, tooManyError: string): number[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new AgentImageError(400, "参考图参数无效，请提供 1 到 4 个有效的素材编号");
+  }
+  if (raw.length > maxItems) {
+    throw new AgentImageError(400, tooManyError);
+  }
+  const deduped: number[] = [];
+  const seen = new Set<number>();
+  for (const item of raw) {
+    if (typeof item !== "number" || !Number.isSafeInteger(item) || item < 1) {
+      throw new AgentImageError(400, "参考图参数无效，请提供 1 到 4 个有效的素材编号");
+    }
+    if (!seen.has(item)) {
+      seen.add(item);
+      deduped.push(item);
+    }
+  }
+  return deduped;
+}
 
 const ASPECT_RATIO_SIZES: Record<string, string> = {
   "1:1": "1024x1024",
@@ -116,14 +139,38 @@ export class AgentImageService {
     if (value.model !== undefined && (typeof value.model !== "string" || !value.model.trim() || value.model.length > 100)) {
       throw new AgentImageError(400, "指定的图片模型无效");
     }
-    const options: AgentImageGenerationOptions = { outputFormat, size: ASPECT_RATIO_SIZES[aspectRatio],
-      ...(gif ? { frameCount: frameCount as number, frameDurationMs: frameDurationMs as number } : {}) };
+    const referenceAssetIds = parseReferenceAssetIds(
+      value.reference_asset_ids,
+      4,
+      "参考图参数无效，请提供 1 到 4 个有效的素材编号",
+    );
+    if (gif && referenceAssetIds.length > 0) {
+      throw new AgentImageError(400, "GIF 输出暂不支持参考图垫图");
+    }
+    const referenceImages = await this.loadOwnedReferences(userId, referenceAssetIds, 0, ensureActive);
+    const options: AgentImageGenerationOptions = {
+      outputFormat,
+      size: ASPECT_RATIO_SIZES[aspectRatio],
+      ...(gif ? { frameCount: frameCount as number, frameDurationMs: frameDurationMs as number } : {}),
+      ...(referenceImages.length > 0 ? { referenceImages } : {}),
+    };
 
     let configured: Awaited<ReturnType<AgentImageModelGateway["candidates"]>>;
     try { configured = await this.gateway.candidates(outputFormat); }
     catch { throw new AgentImageError(503, "图片生成模型配置暂不可用"); }
-    let endpoints = configured.endpoints.filter(endpoint => !gif || endpoint.apiStyle === "IMAGES_GENERATIONS");
-    if (!endpoints.length) throw new AgentImageError(503, gif ? "GIF 生成模型尚未配置，请在功能模型配置中启用 GIF 生成" : "图片生成模型尚未配置");
+    let endpoints = configured.endpoints.filter(endpoint =>
+      (!gif || endpoint.apiStyle === "IMAGES_GENERATIONS")
+      && (!referenceImages.length || endpoint.apiStyle === "CHAT_COMPLETIONS" || endpoint.apiStyle === "IMAGES_GENERATIONS"));
+    if (!endpoints.length) {
+      throw new AgentImageError(
+        503,
+        gif
+          ? "GIF 生成模型尚未配置，请在功能模型配置中启用 GIF 生成"
+          : referenceImages.length > 0
+            ? "当前图片模型不支持参考图生成"
+            : "图片生成模型尚未配置",
+      );
+    }
     if (typeof value.model === "string") {
       const requested = value.model.trim().toLowerCase();
       endpoints = endpoints.filter(endpoint => endpoint.model.toLowerCase() === requested
@@ -142,9 +189,12 @@ export class AgentImageService {
       const attemptStarted = Date.now();
       try {
         const ratioPrompt = `请严格使用 ${aspectRatio} 画幅（${ASPECT_RATIO_SIZES[aspectRatio]} 像素），不要在方形画布中留白模拟。`;
+        const referencePrompt = referenceImages.length > 0
+          ? `已附带 ${referenceImages.length} 张参考图（按传入顺序为参考图 1 至参考图 ${referenceImages.length}），请严格锁定并保持参考图中对应人物的面貌特征与服装、场景空间结构或核心道具外观细节一致，按本次描述创作全新镜头画面，不要拼贴或机械照搬参考图构图。`
+          : "";
         const candidatePrompt = gif
           ? "生成一段动作连贯、首尾自然衔接的循环 GIF 动画，不要生成分镜拼图。用户要求：" + ratioPrompt + prompt
-          : IMAGE_STYLE + ratioPrompt + prompt;
+          : IMAGE_STYLE + ratioPrompt + referencePrompt + prompt;
         const candidate = await this.generator.generate(endpoint, candidatePrompt, options);
         if (gif) {
           try {
@@ -189,6 +239,7 @@ export class AgentImageService {
           models: endpoints.map(endpoint => endpoint.model),
           size: options.size,
           outputFormat,
+          ...(referenceAssetIds.length ? { referenceAssetIds } : {}),
           ...(gif ? { frameCount, frameDurationMs } : {}),
         },
         upstreamResponse: {
@@ -212,6 +263,7 @@ export class AgentImageService {
     const originalName = `agent-image-${Date.now()}.${generated.extension}`;
     const generationMeta = JSON.stringify({
       title: resolvedTitle, prompt, style: "tool", model: generated.model, size: generated.size, aspectRatio,
+      ...(referenceAssetIds.length ? { referenceAssetIds } : {}),
       ...(gif ? { outputFormat, animation: generated.animation } : {}),
     });
     const asset = await this.storeAndCharge({ userId, generated, originalName, generationMeta, ensureActive });
@@ -221,15 +273,19 @@ export class AgentImageService {
       title: resolvedTitle,
       width: asset.width ?? -1, height: asset.height ?? -1, contentType: asset.contentType,
       model: generated.model, ...(gif ? { animation: generated.animation } : {}),
+      ...(referenceAssetIds.length ? { referenceAssetIds } : {}),
       upstreamRequest: {
         providerId: selectedEndpoint.providerId,
         apiStyle: selectedEndpoint.apiStyle,
-        route: selectedEndpoint.apiStyle === "IMAGES_GENERATIONS" ? "/images/generations" : "/chat/completions",
+        route: selectedEndpoint.apiStyle === "IMAGES_GENERATIONS"
+          ? (referenceImages.length > 0 ? "/images/edits" : "/images/generations")
+          : "/chat/completions",
         model: generated.model,
         aspectRatio,
         size: options.size,
         outputFormat,
         prompt: finalPrompt,
+        ...(referenceAssetIds.length ? { referenceAssetIds } : {}),
         ...(gif ? { frameCount, frameDurationMs } : {}),
       },
       upstreamResponse: {
@@ -258,7 +314,7 @@ export class AgentImageService {
    * page, photo or artwork it started from instead of being drawn again from text.
    */
   async edit(userId: number, conversationId: number, runVersion: number,
-    input: { imageAssetId: number; prompt: string; model?: string; singleProviderAttempt?: boolean },
+    input: { imageAssetId: number; prompt: string; model?: string; singleProviderAttempt?: boolean; referenceAssetIds?: unknown },
     onPreview?: (preview: AgentImagePreview) => Promise<void>,
     ensureActive: () => Promise<void> = async () => {}) {
     if (!Number.isSafeInteger(userId) || userId < 1
@@ -270,11 +326,17 @@ export class AgentImageService {
     if (input.model !== undefined && (typeof input.model !== "string" || !input.model.trim() || input.model.length > 100)) {
       throw new AgentImageError(400, "指定的图片模型无效");
     }
+    const extraReferenceIds = parseReferenceAssetIds(
+      input.referenceAssetIds,
+      3,
+      "编辑参考图最多提供 3 个额外素材编号",
+    ).filter((id) => id !== input.imageAssetId);
     let source: Awaited<ReturnType<AgentImageMediaPort["readOwned"]>>;
     try { source = await this.media.readOwned(userId, input.imageAssetId); }
     catch { throw new AgentImageError(503, "读取待修改的图片失败"); }
     if (!source) throw new AgentImageError(404, "找不到要修改的图片");
     if (source.bytes.byteLength > MAX_EDIT_SOURCE_BYTES) throw new AgentImageError(413, "待修改的图片超过 20MB");
+    const extraReferences = await this.loadOwnedReferences(userId, extraReferenceIds, source.bytes.byteLength, ensureActive);
 
     let configured: Awaited<ReturnType<AgentImageModelGateway["candidates"]>>;
     try { configured = await this.gateway.candidates("edit"); }
@@ -299,7 +361,11 @@ export class AgentImageService {
       await ensureActive();
       const attemptStarted = Date.now();
       try {
-        edited = await this.generator.edit(endpoint, { image: source, prompt });
+        edited = await this.generator.edit(endpoint, {
+          image: source,
+          ...(extraReferences.length > 0 ? { referenceImages: extraReferences } : {}),
+          prompt,
+        });
         selectedEndpoint = endpoint;
         providerDurationMs = Math.max(0, Date.now() - attemptStarted);
         break;
@@ -350,6 +416,7 @@ export class AgentImageService {
       generationMeta: JSON.stringify({
         title: resolvedTitle, prompt, style: "edit", model: edited.model,
         sourceAssetId: input.imageAssetId, size: edited.size,
+        ...(extraReferenceIds.length ? { referenceAssetIds: extraReferenceIds } : {}),
       }),
     });
     return {
@@ -358,6 +425,7 @@ export class AgentImageService {
       title: resolvedTitle,
       width: asset.width ?? -1, height: asset.height ?? -1, contentType: asset.contentType,
       model: edited.model,
+      ...(extraReferenceIds.length ? { referenceAssetIds: extraReferenceIds } : {}),
       upstreamRequest: {
         providerId: selectedEndpoint.providerId,
         apiStyle: selectedEndpoint.apiStyle,
@@ -366,6 +434,7 @@ export class AgentImageService {
         sourceAssetId: input.imageAssetId,
         sourceContentType: source.contentType,
         sourceBytes: source.bytes.byteLength,
+        ...(extraReferenceIds.length ? { referenceAssetIds: extraReferenceIds } : {}),
         prompt,
         ...(input.model ? { requestedModel: input.model } : {}),
       },
@@ -385,6 +454,41 @@ export class AgentImageService {
       hint: "图片已按你的要求修改并保存到素材库。",
       conversationId, runVersion,
     };
+  }
+
+  private async loadOwnedReferences(
+    userId: number,
+    assetIds: number[],
+    initialBytes: number,
+    ensureActive: () => Promise<void>,
+  ): Promise<Array<{ bytes: Uint8Array; contentType: string }>> {
+    if (assetIds.length === 0) return [];
+    if (typeof this.media.readOwned !== "function") {
+      throw new AgentImageError(503, "读取参考图失败");
+    }
+    const loaded: Array<{ bytes: Uint8Array; contentType: string }> = [];
+    let totalBytes = initialBytes;
+    for (const refId of assetIds) {
+      await ensureActive();
+      let ref: Awaited<ReturnType<AgentImageMediaPort["readOwned"]>>;
+      try {
+        ref = await this.media.readOwned(userId, refId);
+      } catch {
+        throw new AgentImageError(503, "读取参考图失败");
+      }
+      if (!ref) {
+        throw new AgentImageError(404, "找不到属于当前用户的参考图素材");
+      }
+      if (ref.bytes.byteLength > MAX_EDIT_SOURCE_BYTES) {
+        throw new AgentImageError(413, "参考图总大小超过 24MB，请减少参考图数量");
+      }
+      totalBytes += ref.bytes.byteLength;
+      if (totalBytes > MAX_REFERENCE_TOTAL_BYTES) {
+        throw new AgentImageError(413, "参考图总大小超过 24MB，请减少参考图数量");
+      }
+      loaded.push(ref);
+    }
+    return loaded;
   }
 
   /** Persists generated bytes then records the charge; both steps must not be silently skipped. */

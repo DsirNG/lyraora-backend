@@ -128,6 +128,7 @@ export class AgentImageTaskService {
             ...(task.singleProviderAttempt ? { singleProviderAttempt:true } : {}),
             prompt: typeof editArgs.prompt === "string" ? editArgs.prompt : "",
             ...(typeof editArgs.model === "string" ? { model: editArgs.model } : {}),
+            ...(editArgs.reference_asset_ids !== undefined ? { referenceAssetIds: editArgs.reference_asset_ids } : {}),
           }, undefined, ensureActive);
         } else {
           result = await this.images.generateOne(userId, conversationId, runVersion,
