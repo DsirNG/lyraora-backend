@@ -165,3 +165,20 @@ test('search report combines legacy events with journal once and keeps totals be
   assert.equal((await mapper.report(q)).total,2);
   assert.equal((await mapper.generationTasks({...q,userId:null})).total,1);
 });
+
+test('tool total includes groups outside top 40 on an empty page', async t => {
+  const db = testD1(new URL('../migrations/', import.meta.url));
+  t.after(() => db.close());
+  db.sqlite.exec(`INSERT INTO agent_conversation(id,user_id,title) VALUES(1,2,'demo');
+    WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<45)
+    INSERT INTO agent_tool_invocation(conversation_id,run_version,invocation_id,tool_name,arguments_json,status)
+      SELECT 1,1,'call-'||i,'tool-'||i,'{}','SUCCEEDED' FROM seq`);
+  const mapper = new D1AdminReportMapper(db.binding);
+  const q = { ...adminReportQuery(new URL('https://test?days=30')), offset: 50 };
+  const report = await mapper.report(q);
+  assert.equal(report.total, 45);
+  assert.equal(report.breakdown.length, 40);
+  assert.equal('matchedTotal' in report.breakdown[0], false);
+  assert.deepEqual(report.records, []);
+  assert.equal((await mapper.report({ ...q, userId: 3 })).total, 0);
+});

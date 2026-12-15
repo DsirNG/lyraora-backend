@@ -1,3 +1,4 @@
+import { toolEventsSql } from "../mappers/tool-event-sql.js";
 import type { D1Binding } from "@dinqor/worker-runtime";
 import type { AgentTool } from "./agent-tool-runtime.js";
 import type { AgentImageService } from "./agent-image-service.js";
@@ -138,7 +139,7 @@ export class GalleryStore {
       .prepare(
         `SELECT e.id, e.run_version AS turn, json_extract(e.data_content,'$.result') AS result
       FROM agent_event e JOIN agent_conversation c ON c.id=e.conversation_id WHERE c.user_id=? AND c.id=? AND e.id<?
-      AND e.event_type='tool_result' AND json_valid(e.data_content) AND json_extract(e.data_content,'$.tool') IN ('image_generate','image_edit','image_resend','run_python')
+      AND e.event_type IN (${toolEventsSql}) AND e.event_type='tool_result' AND json_valid(e.data_content) AND json_extract(e.data_content,'$.tool') IN ('image_generate','image_edit','image_resend','run_python')
       AND instr(lower(e.data_content),lower(?))>0 ORDER BY e.id DESC LIMIT 60`,
       )
       .bind(owner, conversation, before, query)

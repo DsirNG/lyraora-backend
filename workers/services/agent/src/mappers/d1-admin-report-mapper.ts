@@ -86,7 +86,6 @@ export class D1AdminReportMapper implements AdminReportRepository {
         supplierBalance: null,
       };
     }
-    const tools = "";
     const args = baseArgs;
     const results = await this.db.batch([
       this.db
@@ -96,19 +95,14 @@ export class D1AdminReportMapper implements AdminReportRepository {
         .bind(...args),
       this.db
         .prepare(
-          `SELECT t.tool_name AS feature,COUNT(*) AS calls,SUM(t.status='FAILED') AS failed,SUM(t.status='SUCCEEDED') AS succeeded FROM agent_tool_invocation t JOIN agent_conversation c ON c.id=t.conversation_id WHERE t.created_at>=? AND t.created_at<?${filter}${tools} GROUP BY t.tool_name ORDER BY calls DESC LIMIT 40`,
+          `SELECT t.tool_name AS feature,COUNT(*) AS calls,SUM(COUNT(*)) OVER () AS matchedTotal,SUM(t.status='FAILED') AS failed,SUM(t.status='SUCCEEDED') AS succeeded FROM agent_tool_invocation t JOIN agent_conversation c ON c.id=t.conversation_id WHERE t.created_at>=? AND t.created_at<?${filter} GROUP BY t.tool_name ORDER BY calls DESC LIMIT 40`,
         )
         .bind(...args),
       this.db
         .prepare(
-          `SELECT t.id,c.user_id AS userId,t.tool_name AS kind,t.status,t.created_at AS createdAt,t.completed_at AS completedAt FROM agent_tool_invocation t JOIN agent_conversation c ON c.id=t.conversation_id WHERE t.created_at>=? AND t.created_at<?${filter}${tools} ORDER BY t.id DESC LIMIT ? OFFSET ?`,
+          `SELECT t.id,c.user_id AS userId,t.tool_name AS kind,t.status,t.created_at AS createdAt,t.completed_at AS completedAt FROM agent_tool_invocation t JOIN agent_conversation c ON c.id=t.conversation_id WHERE t.created_at>=? AND t.created_at<?${filter} ORDER BY t.id DESC LIMIT ? OFFSET ?`,
         )
         .bind(...args, q.size, q.offset),
-      this.db
-        .prepare(
-          `SELECT COUNT(*) AS total FROM agent_tool_invocation t JOIN agent_conversation c ON c.id=t.conversation_id WHERE t.created_at>=? AND t.created_at<?${filter}${tools}`,
-        )
-        .bind(...args),
       this.db
         .prepare(
           `SELECT substr(m.created_at,1,10) AS day,COUNT(DISTINCT c.user_id) AS activeUsers,COUNT(*) AS messages FROM agent_message m JOIN agent_conversation c ON c.id=m.conversation_id WHERE m.role='user' AND m.created_at>=? AND m.created_at<?${filter} GROUP BY day ORDER BY day`,
@@ -123,10 +117,11 @@ export class D1AdminReportMapper implements AdminReportRepository {
           Number(value ?? 0),
         ]),
       ),
-      breakdown: results[1].results ?? [],
+      breakdown: (results[1].results ?? []).map(({ matchedTotal, ...group }) => group),
       records: results[2].results ?? [],
-      total: Number(results[3].results?.[0]?.total ?? 0),
-      trend: results[4].results ?? [],
+      // Window total includes groups beyond the top 40, even for an empty page.
+      total: Number(results[1].results?.[0]?.matchedTotal ?? 0),
+      trend: results[3].results ?? [],
       supplierBalance: null,
     };
   }

@@ -1,3 +1,4 @@
+import { toolEventsSql } from "./tool-event-sql.js";
 import type { D1Binding } from "@dinqor/worker-runtime";
 import type { AdminConversationRepository, DiagnosticQuery } from "../interfaces/admin-conversation-repository.js";
 
@@ -22,40 +23,56 @@ const sections = {
 
 // Combines persisted agent_tool_invocation rows with pre-journal historical tool_result/tool_error
 // events that have no matching invocation row so older conversations also show full tool executions.
+const legacyEvents = `  FROM agent_event e
+  WHERE e.conversation_id = ?
+    AND e.event_type IN (${toolEventsSql})
+    AND e.event_type IN ('tool_result', 'tool_error')
+    AND json_valid(e.data_content)
+    AND json_extract(e.data_content, '$.tool') IS NOT NULL
+    AND (
+      json_extract(e.data_content, '$.invocationId') IS NULL
+      OR NOT EXISTS (
+        SELECT 1 FROM agent_tool_invocation t2
+        WHERE t2.conversation_id = e.conversation_id
+          AND t2.invocation_id = json_extract(e.data_content, '$.invocationId')
+      )
+    )`;
+
+// The synthetic IDs are contiguous, so the total is also the last ID. Never
+// decode tool bodies or look up starts just to count diagnostic records.
+const invocationCount = `SELECT
+  (SELECT COUNT(*) FROM agent_tool_invocation WHERE conversation_id=?) +
+  (SELECT COUNT(*) ${legacyEvents}) AS total`;
+
+// Rank only keys. Resolve payloads and the earliest matching start once per
+// visible historical record, not twice per invocation in the entire thread.
 const INVOCATIONS_CTE = `
-WITH raw_invocations AS (
-  SELECT 1 AS sourceOrder, t.id AS rawId, t.run_version AS runVersion,
-    t.invocation_id AS invocationId, t.tool_name AS toolName, t.status AS status,
-    t.started_at AS startedAt, t.completed_at AS completedAt, t.created_at AS createdAt,
-    t.arguments_json AS arguments_json, t.result_json AS result_json, t.error_message AS error_message
-  FROM agent_tool_invocation t
-  WHERE t.conversation_id = ?
+WITH raw_keys AS (
+  SELECT 1 AS journal, id AS rawId, created_at AS createdAt
+  FROM agent_tool_invocation WHERE conversation_id=?
   UNION ALL
-  SELECT 0 AS sourceOrder, e.id AS rawId, e.run_version AS runVersion,
-    COALESCE(CAST(json_extract(e.data_content, '$.invocationId') AS TEXT), 'legacy-event-' || e.id) AS invocationId,
-    CAST(json_extract(e.data_content, '$.tool') AS TEXT) AS toolName,
+  SELECT 0, e.id, e.created_at ${legacyEvents}
+), ranked AS (
+  SELECT ROW_NUMBER() OVER (ORDER BY createdAt, journal, rawId) AS id, journal, rawId FROM raw_keys
+), page AS MATERIALIZED (
+  SELECT * FROM ranked WHERE id>? AND id<=? ORDER BY id LIMIT ?
+), numbered_invocations AS (
+  SELECT p.id, t.run_version AS runVersion, t.invocation_id AS invocationId,
+    t.tool_name AS toolName, t.status, t.started_at AS startedAt,
+    t.completed_at AS completedAt, t.created_at AS createdAt,
+    t.arguments_json, t.result_json, t.error_message
+  FROM page p JOIN agent_tool_invocation t ON p.journal=1 AND t.id=p.rawId
+  UNION ALL
+  SELECT p.id, e.run_version,
+    COALESCE(CAST(json_extract(e.data_content, '$.invocationId') AS TEXT), 'legacy-event-' || e.id),
+    CAST(json_extract(e.data_content, '$.tool') AS TEXT),
     CASE
       WHEN e.event_type = 'tool_error' OR json_extract(e.data_content, '$.result.ok') = 0 THEN 'FAILED'
       ELSE 'SUCCEEDED'
     END AS status,
-    COALESCE((
-      SELECT COALESCE(CAST(json_extract(s.data_content, '$.startedAt') AS TEXT), s.created_at)
-      FROM agent_event s
-      WHERE s.conversation_id = e.conversation_id AND s.run_version = e.run_version
-        AND s.event_type = 'tool_start' AND json_valid(s.data_content)
-        AND json_extract(s.data_content, '$.invocationId') = json_extract(e.data_content, '$.invocationId')
-      ORDER BY s.id ASC LIMIT 1
-    ), e.created_at) AS startedAt,
-    e.created_at AS completedAt,
-    e.created_at AS createdAt,
-    COALESCE((
-      SELECT COALESCE(json_extract(s.data_content, '$.args'), json_extract(s.data_content, '$.request'))
-      FROM agent_event s
-      WHERE s.conversation_id = e.conversation_id AND s.run_version = e.run_version
-        AND s.event_type = 'tool_start' AND json_valid(s.data_content)
-        AND json_extract(s.data_content, '$.invocationId') = json_extract(e.data_content, '$.invocationId')
-      ORDER BY s.id ASC LIMIT 1
-    ), '{}') AS arguments_json,
+    COALESCE(CAST(json_extract(s.data_content, '$.startedAt') AS TEXT), s.created_at, e.created_at),
+    e.created_at, e.created_at,
+    COALESCE(json_extract(s.data_content, '$.args'), json_extract(s.data_content, '$.request'), '{}'),
     CASE
       WHEN e.event_type = 'tool_result' AND json_type(e.data_content, '$.result') IN ('object', 'array')
         THEN json_extract(e.data_content, '$.result')
@@ -68,25 +85,15 @@ WITH raw_invocations AS (
       WHEN json_extract(e.data_content, '$.result.ok') = 0 THEN CAST(json_extract(e.data_content, '$.result.error') AS TEXT)
       ELSE NULL
     END AS error_message
-  FROM agent_event e
-  WHERE e.conversation_id = ?
-    AND e.event_type IN ('tool_result', 'tool_error')
-    AND json_valid(e.data_content)
-    AND json_extract(e.data_content, '$.tool') IS NOT NULL
-    AND (
-      json_extract(e.data_content, '$.invocationId') IS NULL
-      OR NOT EXISTS (
-        SELECT 1 FROM agent_tool_invocation t2
-        WHERE t2.conversation_id = e.conversation_id
-          AND t2.invocation_id = json_extract(e.data_content, '$.invocationId')
-      )
-    )
-),
-numbered_invocations AS (
-  SELECT ROW_NUMBER() OVER (ORDER BY createdAt ASC, sourceOrder ASC, rawId ASC) AS id,
-    runVersion, invocationId, toolName, status, startedAt, completedAt, createdAt,
-    arguments_json, result_json, error_message
-  FROM raw_invocations
+  FROM page p JOIN agent_event e ON p.journal=0 AND e.id=p.rawId
+  LEFT JOIN agent_event s ON s.id=(
+    SELECT a.id FROM agent_event a
+    WHERE json_extract(e.data_content, '$.invocationId') IS NOT NULL
+      AND a.conversation_id=e.conversation_id AND a.run_version=e.run_version
+      AND a.event_type='tool_start' AND json_valid(a.data_content)
+      AND json_extract(a.data_content, '$.invocationId')=json_extract(e.data_content, '$.invocationId')
+    ORDER BY a.id LIMIT 1
+  )
 )`;
 
 /** Read-only support view; never selects share tokens, credentials or attachment download URLs separately. */
@@ -101,19 +108,19 @@ export class D1AdminConversationMapper implements AdminConversationRepository {
     if (!conversation) return null;
     const totals = await this.db.batch([
       this.db.prepare(`SELECT COUNT(*) AS total,COALESCE(MAX(id),0) AS upperId FROM agent_message WHERE conversation_id=?`).bind(id),
-      this.db.prepare(`${INVOCATIONS_CTE} SELECT COUNT(*) AS total,COALESCE(MAX(id),0) AS upperId FROM numbered_invocations`).bind(id, id),
+      this.db.prepare(invocationCount).bind(id, id),
       this.db.prepare(`SELECT COUNT(*) AS total,COALESCE(MAX(id),0) AS upperId FROM agent_event WHERE conversation_id=?`).bind(id),
     ]);
     const keys = Object.keys(sections);
     const counts = Object.fromEntries(keys.map((key, index) => [key, Number(totals[index].results?.[0]?.total ?? 0)]));
-    const upperIds = Object.fromEntries(keys.map((key, index) => [key, Number(totals[index].results?.[0]?.upperId ?? 0)]));
+    const upperIds = Object.fromEntries(keys.map((key, index) => [key, key === "invocations" ? counts.invocations : Number(totals[index].results?.[0]?.upperId ?? 0)]));
     const untilId = Math.min(query.untilId ?? upperIds[query.section], upperIds[query.section]);
     const section = sections[query.section];
     const textColumns = section.text.map(column => `substr(${column},1,65536) AS ${column}`).join(",");
     const truncated = section.text.map(column => `COALESCE(length(${column}),0)>65536`).join(" OR ");
     const result = query.section === "invocations"
       ? await this.db.prepare(`${INVOCATIONS_CTE} SELECT ${section.columns},${textColumns},(${truncated}) AS truncated
-          FROM numbered_invocations WHERE id>? AND id<=? ORDER BY id LIMIT ?`)
+          FROM numbered_invocations ORDER BY id`)
           .bind(id, id, query.afterId, untilId, query.limit + 1).all()
       : await this.db.prepare(`SELECT ${section.columns},${textColumns},(${truncated}) AS truncated
           FROM ${section.table} WHERE conversation_id=? AND id>? AND id<=? ORDER BY id LIMIT ?`)

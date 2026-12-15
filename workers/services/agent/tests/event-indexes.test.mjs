@@ -1,3 +1,5 @@
+import { GalleryStore } from '../.test-build/services/agent-gallery.js';
+import { D1AdminConversationMapper } from '../.test-build/mappers/d1-admin-conversation-mapper.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { adminReportQuery } from '@dinqor/worker-runtime';
@@ -41,6 +43,25 @@ for (const analyze of [false, true]) {
     assert.equal(JSON.parse(rows[0].dataContent).trace.purpose, 'demo');
     assert.equal((await workspace.listWorkspaceResults(1)).length, 1);
     await new D1AgentRunMapper(binding).recentToolResults(1);
+    db.sqlite.exec(`INSERT INTO agent_event(conversation_id,run_version,event_type,data_content) VALUES
+      (1,1,'tool_result','{"tool":"image_generate","result":{"assetId":42}}'),
+      (1,1,'tool_end','{"tool":"image_generate","result":{"assetId":43}}'),
+      (1,1,'tool_error','invalid')`);
+    const gallery = new GalleryStore(binding);
+    assert.deepEqual((await gallery.list(2, 1, '', 20000)).items.map(i => i.assetId), [42]);
+    assert.deepEqual((await gallery.list(3, 1, '', 20000)).items, []);
+    const diagnostics = await new D1AdminConversationMapper(binding).inspect(1, {
+      section: 'invocations', afterId: 0, untilId: null, limit: 1,
+    });
+    assert.equal(diagnostics.counts.invocations, 2);
+    assert.equal(diagnostics.nextAfterId, 1);
+    assert.equal(JSON.parse(diagnostics.records[0].arguments_json).purpose, 'demo');
+    const [galleryPlan, otherPlan, countPlan, eventCount, pagePlan] = plans.splice(6);
+    for (const plan of [galleryPlan, otherPlan, countPlan, pagePlan]) {
+      assert.match(plan, /idx_event_workspace_results/, plan);
+    }
+    assert.doesNotMatch(countPlan, /CO-ROUTINE|TEMP B-TREE|SEARCH a USING/);
+    assert.match(eventCount, /idx_agent_event_conversation_run_id/);
     assert.match(plans[0], /idx_event_report_outcomes/);
     assert.equal(plans[1].match(/idx_event_report_outcomes/g)?.length, 2, plans[1]);
     const expected = ['report_starts', 'report_starts', 'workspace_results', 'stage_lookup', 'workspace_results', 'workspace_results'];
