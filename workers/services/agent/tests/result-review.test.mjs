@@ -229,3 +229,19 @@ test('verified progress is capped by target and cannot be renewed by extra deliv
   assert.equal(new DeliveryLedger(ledger.snapshot()).verifiedUnits,1);
   assert.equal(ledger.pending,true);
 });
+
+test("load_tools throws recoverable AgentToolExecutionError with available tools instead of raw Error", async () => {
+  const allowed = [
+    { name: "image_generate", description: "gen", parameters: { type: "object", properties: {} } },
+    { name: "create_gallery", description: "gallery", parameters: { type: "object", properties: {} } },
+  ];
+  const router = new AgentToolRouter(allowed, "画一张图");
+  await assert.rejects(
+    router.loader.execute({}, { group: "image", tool: "image_caption" }),
+    (err) => err.name === "AgentToolExecutionError" && err.code === "INVALID_ARGUMENTS" && /image_generate/.test(err.message),
+  );
+  await assert.rejects(
+    router.loader.execute({}, { group: "nonexistent" }),
+    (err) => err.name === "AgentToolExecutionError" && err.code === "INVALID_ARGUMENTS",
+  );
+});

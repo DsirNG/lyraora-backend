@@ -1,7 +1,7 @@
 import { DEFAULT_CONTEXT, estimateText } from "./agent-context-engine.js";
 import type { AgentModelContext } from "../interfaces/agent-model-gateway.js";
 import type { AgentToolDefinition } from "./agent-tool-registry.js";
-import type { AgentTool } from "./agent-tool-runtime.js";
+import { AgentToolExecutionError, type AgentTool } from "./agent-tool-runtime.js";
 
 // This is a projection of the already policy-filtered registry, never a source of permissions.
 const routes = {
@@ -114,10 +114,18 @@ export class AgentToolRouter {
       }),
       execute: async (_ctx, args) => {
         const group = args.group as Group;
-        if (!this.available.includes(group)) throw new Error("当前没有该工具组");
+        if (!this.available.includes(group)) {
+          throw new AgentToolExecutionError(
+            "INVALID_ARGUMENTS",
+            `当前没有工具组 ${String(group)}，可用工具组：${this.available.join(", ")}`,
+          );
+        }
         const names = allowed.filter((t) => groupOf(t.name) === group).map((t) => t.name);
         if (args.tool !== undefined && (typeof args.tool !== "string" || !names.includes(args.tool))) {
-          throw new Error("当前工具组中没有该工具");
+          throw new AgentToolExecutionError(
+            "INVALID_ARGUMENTS",
+            `当前工具组 ${group} 中没有工具 ${String(args.tool)}，该组可用工具：${names.join(", ")}`,
+          );
         }
         this.active.add(group);
         this.focus = group;
