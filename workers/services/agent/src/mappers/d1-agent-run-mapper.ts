@@ -19,6 +19,15 @@ import type {
 
 const leaseCutoff = () => new Date(Date.now() - 90_000).toISOString();
 
+// Active chats usually have a message among the newest rowids. Limit the primary-key
+// probe to 32 ids; older chats fall back to their own covering index. Both paths
+// include all message kinds and share the statement snapshot for the compaction guard.
+const latestMessageIdSql = `COALESCE(
+  (SELECT id FROM agent_message NOT INDEXED
+    WHERE id > (SELECT MAX(id) FROM agent_message) - 32 AND conversation_id=c.id
+    ORDER BY id DESC LIMIT 1),
+  (SELECT MAX(id) FROM agent_message WHERE conversation_id=c.id))`;
+
 const CONVERSATION_COLUMNS = `
   id, user_id AS userId, title, status, error_message AS errorMessage,
   run_version AS runVersion, cancel_requested AS cancelRequested,
@@ -130,7 +139,7 @@ export class D1AgentRunMapper implements AgentTurnRepository {
   }
 
   async contextSnapshot(userId: number, conversationId: number) {
-    return this.db.prepare(`SELECT COALESCE((SELECT MAX(id) FROM agent_message WHERE conversation_id=c.id), 0) AS lastId,
+    return this.db.prepare(`SELECT COALESCE(${latestMessageIdSql}, 0) AS lastId,
       (SELECT context_json FROM agent_model_charge WHERE context_conversation_id=c.id
         ORDER BY created_at DESC, rowid DESC LIMIT 1) AS usage
       FROM agent_conversation c WHERE id=? AND user_id=?`).bind(conversationId, userId)
@@ -141,7 +150,7 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     const row = await this.db.prepare(`INSERT INTO agent_message (conversation_id, run_version, role, kind, content)
       SELECT c.id, c.run_version, 'assistant', 'compaction', ? FROM agent_conversation c
       WHERE c.id=? AND c.user_id=? AND c.run_version=? AND c.status NOT IN ('running','awaiting_approval')
-        AND (SELECT MAX(id) FROM agent_message WHERE conversation_id=c.id)=? RETURNING id`)
+        AND ${latestMessageIdSql}=? RETURNING id`)
       .bind(summary, conversationId, userId, version, lastId).first();
     return Boolean(row);
   }

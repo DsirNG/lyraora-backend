@@ -53,6 +53,22 @@ test('context API is owner scoped, idle only, idempotent, free, preserves origin
   assert.deepEqual(bills, []);
 });
 
+test('cold context falls back to its own last message and rejects stale compaction', async t => {
+  const { repo, db } = setup(t);
+  const before = await repo.contextSnapshot(42, 7);
+  db.raw.exec(`INSERT INTO agent_conversation(id,user_id,title,status) VALUES(8,99,'other','ready');`);
+  assert.equal((await repo.contextSnapshot(99, 8))!.lastId, 0);
+  const bury = () => db.raw.exec(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<40)
+    INSERT INTO agent_message(conversation_id,role,kind,content) SELECT 8,'user','message','other' FROM seq`);
+  bury();
+  assert.deepEqual(await repo.contextSnapshot(42, 7), before);
+  assert.equal(await repo.contextSnapshot(99, 7), null);
+  db.raw.exec(`INSERT INTO agent_message(conversation_id,role,kind,content) VALUES(7,'assistant','thought','new')`);
+  bury();
+  assert.ok((await repo.contextSnapshot(42, 7))!.lastId > before!.lastId);
+  assert.equal(await repo.compactIdle(42, 7, 2, before!.lastId, 'stale'), false);
+});
+
 test('history recall selects owned earlier raw excerpts only and never crosses a fork', async t => {
   const { chat, repo, request } = setup(t);
   await request('POST');

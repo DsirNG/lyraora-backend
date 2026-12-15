@@ -25,7 +25,7 @@ function metered(db, t) {
     prepare(sql) {
       return { all: async () => record(await db.prepare(sql).all()), bind(...args) {
         const statement = db.prepare(sql).bind(...args);
-        return { statement, all: async () => record(await statement.all()),
+        return { statement, run: async () => record(await statement.run()), all: async () => record(await statement.all()),
           first: async () => record(await statement.all()).results[0] ?? null };
       } };
     },
@@ -159,6 +159,8 @@ test('D1 row budgets: long conversation, 60 streamed deltas and reconnect', asyn
     assert.equal(context[0].content, 'old-1');
     assert.equal(context.at(-1).content, 'new');
     binding.check('message context', 350, 0);
+    assert.equal((await runs.contextSnapshot(2, 1)).lastId, context.at(-1).id);
+    binding.check('active conversation snapshot', 30, 0);
     await runs.previousDelivery(2, 1, version);
     binding.check('previous delivery', 20, 0);
     let cursor = 0;
@@ -175,5 +177,58 @@ test('D1 row budgets: long conversation, 60 streamed deltas and reconnect', asyn
     assert.equal(reconnect.events.length, 61);
     assert.equal(reconnect.events.at(-1).id, end.completeEventId);
     binding.check('stream and reconnect', 1000, 300);
+  });
+});
+
+// Opt in after pnpm check: $env:D1_ACCEPTANCE='1'; node --test scripts/agent-d1-budget.test.mjs
+// Only local Agent D1. No network, model calls, or real charges. Fixture setup is excluded.
+if (process.env.D1_ACCEPTANCE === '1') test('five concurrent Agent users, 20 turns each', async t => {
+  await localBudget(t, 'agent', async (db, binding) => {
+    const users = [1, 2, 3, 4, 5];
+    for (const user of users) {
+      await db.prepare(`INSERT INTO agent_conversation(id,user_id,title,status,run_version)
+        VALUES(?,?,'demo','ready',1000)`).bind(user, user).run();
+      await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<1000)
+        INSERT INTO agent_message(conversation_id,run_version,role,kind,content)
+        SELECT ?,i,'user','message','old-'||i FROM seq`).bind(user).run();
+      await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<10000)
+        INSERT INTO agent_event(conversation_id,run_version,event_type,data_content)
+        SELECT ?,1000,'answer_delta','"old"' FROM seq`).bind(user).run();
+    }
+    await Promise.all(users.map(async user => {
+      const owner = `worker-${user}`;
+      const runs = new D1AgentRunMapper(binding, owner);
+      for (let i = 1; i <= 20; i++) {
+        const key = `${user}-${i}`;
+        const version = await runs.claimTurn(user, user, key, [], { clientTurnId: key });
+        assert.equal(version, 1000 + i);
+        assert.equal(await runs.claimRunLease(user, user, version, owner), true);
+        assert.equal((await runs.recentMessages(user)).at(-1).content, key);
+        assert.ok((await runs.contextSnapshot(user, user)).lastId > 0);
+        await runs.previousDelivery(user, user, version);
+        await runs.recentToolResults(user);
+        let cursor = await runs.appendEvent(user, version, 'started', {});
+        for (let j = 1; j <= 60; j++) {
+          if (j % 10 === 0) {
+            assert.equal(await runs.isCancellationRequested(user, user, version), false);
+            await runs.touchTurnLease(user, user, version);
+          }
+          const id = await runs.appendEvent(user, version, 'answer_delta', key);
+          const page = await runs.ownedEventPage(user, user, version, cursor);
+          assert.equal(page.running, true);
+          assert.deepEqual(page.events.map(e => e.id), [id]);
+          cursor = id;
+        }
+        assert.equal(await runs.recordModelCharge({ bizKey: key }, { conversationId: user, json: '{}' }), true);
+        await runs.ackModelCharge(key);
+        const end = await runs.finishTurn(user, user, version, key.repeat(60));
+        const replay = await runs.ownedEventPage(user, user, version, 0);
+        assert.equal(replay.running, false);
+        assert.equal(replay.events.length, 62);
+        assert.equal(replay.events.at(-1).id, end.completeEventId);
+        assert.equal(replay.events.filter(e => e.eventType === 'answer_delta' && JSON.parse(e.dataContent) === key).length, 60);
+      }
+    }));
+    binding.check('5 x 20 streamed turns including full reconnect', 125000, 30000);
   });
 });
