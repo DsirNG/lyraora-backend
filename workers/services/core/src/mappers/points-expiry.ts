@@ -19,7 +19,7 @@ export function pointsExpiryStatements(db: D1Binding, userId: number) {
     db
       .prepare(
         `UPDATE subscription_points_lot SET remaining=0
-    WHERE user_id=? AND julianday(expires_at)<=julianday('now')`,
+    WHERE user_id=? AND remaining>0 AND julianday(expires_at)<=julianday('now')`,
       )
       .bind(userId),
   ];

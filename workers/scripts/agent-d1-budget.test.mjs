@@ -232,3 +232,40 @@ if (process.env.D1_ACCEPTANCE === '1') test('five concurrent Agent users, 20 tur
     binding.check('5 x 20 streamed turns including full reconnect', 125000, 30000);
   });
 });
+
+test('Core D1: five users precheck and settle 100 Agent calls with retries and expired lots', async t => {
+  const { D1BillingMapper } = await import('../services/core/.test-build/mappers/d1-billing-mapper.js');
+  const { BillingService } = await import('../services/core/.test-build/services/billing-service.js');
+  const { handleBillingRequest } = await import('../services/core/.test-build/billing.js');
+  await localBudget(t, 'core', async (db, binding) => {
+    const service = new BillingService(new D1BillingMapper(binding));
+    const users = [1, 2, 3, 4, 5];
+    await db.prepare(`INSERT INTO billing_model_price(model,input_milli_per_1k_token,output_milli_per_1k_token)
+      VALUES('test-chat',50,200)`).run();
+    for (const id of users) {
+      await db.prepare(`INSERT INTO sys_user(id,username) VALUES(?,?)`).bind(id, `local-${id}`).run();
+      await db.prepare(`INSERT INTO sys_user_points(user_id,balance) VALUES(?,100000)`).bind(id).run();
+      await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<24)
+        INSERT INTO subscription_points_lot(event_key,user_id,remaining,expires_at)
+        SELECT ?||':'||i,?,CASE WHEN i=1 THEN 100 ELSE 0 END,'2020-01-01' FROM seq`).bind(id,id).run();
+    }
+    async function call(action, body) {
+      const response = await handleBillingRequest(new Request(`https://local.invalid/internal/agent/billing/${action}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }), {}, service, async () => assert.fail('unexpected interactive login'));
+      assert.equal(response.status, 200);
+    }
+    await Promise.all(users.map(async userId => {
+      for (let i = 0; i < 20; i++) {
+        await call('ensure-available', { userId });
+        const charge = { userId, bizType: 'agent-turn', bizKey: `test-${userId}-${i}`, model: 'test-chat',
+          inputTokens: 1000, outputTokens: 1000, cachedTokens: 0 };
+        await call('charge-tokens', charge);
+        await call('charge-tokens', charge);
+      }
+      assert.equal(await service.balance(userId), 100000 - 100 - 20 * 250);
+    }));
+    assert.equal((await db.prepare('SELECT COUNT(*) n FROM points_ledger').first()).n, 105);
+    binding.check('100 Core prechecks, charges and duplicate deliveries', 25000, 1100);
+  });
+});
