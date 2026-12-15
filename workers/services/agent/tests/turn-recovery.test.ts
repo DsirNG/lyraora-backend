@@ -625,4 +625,16 @@ test('multi-batch Python visual inspection across distinct attachments advances 
   const answer = String(db.raw.prepare("SELECT content FROM agent_message WHERE kind='answer' ORDER BY id DESC LIMIT 1").get()!.content);
   assert.doesNotMatch(answer, /多次尝试仍未取得新的交付结果/);
   assert.match(answer, /全量审核完成/);
+  const { readToolBatch } = await import('../src/services/agent-tool-batch.js');
+  const parsed = readToolBatch(JSON.stringify({
+    schema: 1,
+    actions: [],
+    signatures: [],
+    callsExecuted: 2,
+    mutationRevision: 0,
+    segment: 1,
+    projectPages: ['s:1:251', 's:2:491', 't:0:12345'],
+    ...message(),
+  }));
+  assert.deepEqual(parsed.projectPages, ['s:1:251', 's:2:491', 't:0:12345']);
 });

@@ -60,7 +60,7 @@ export function readToolBatch(raw: string): ToolBatchCheckpoint {
   const value = JSON.parse(raw) as ToolBatchCheckpoint;
   if (value?.schema !== 1 || !Array.isArray(value.actions) || !Array.isArray(value.signatures)
     || (value.projectPages !== undefined && (!Array.isArray(value.projectPages) || value.projectPages.length > 512
-      || !value.projectPages.every(key => typeof key === "string" && /^[hmfiad]:\d+:\d+$/.test(key))))
+      || !value.projectPages.every(key => typeof key === "string" && /^[hmfiadst]:\d+:\d+$/.test(key))))
     || [value.segment,value.idleCalls,value.idleSegments,value.subtaskOffset,value.subtaskBatchTotal].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 0))
     || (value.decisionOnly !== undefined && (value.decisionOnly !== true || value.actions.length !== 0 || !value.segment))
     || (value.acknowledgedFailures !== undefined && (!Array.isArray(value.acknowledgedFailures) || !value.acknowledgedFailures.every(id => typeof id === "string")))

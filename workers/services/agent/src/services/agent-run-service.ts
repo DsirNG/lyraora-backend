@@ -3335,18 +3335,24 @@ export class AgentRunService {
                 const astIds = Array.isArray(parsedArgs.assetIds) ? parsedArgs.assetIds : [];
                 for (const id of attIds) {
                   if (projectPages.size >= 512) break;
-                  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) projectPages.add(`sa:${id}`);
+                  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) projectPages.add(`s:1:${id}`);
                 }
                 for (const id of astIds) {
                   if (projectPages.size >= 512) break;
-                  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) projectPages.add(`si:${id}`);
+                  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) projectPages.add(`s:2:${id}`);
                 }
               }
             }
           } else if (entry.call.name === "delegate_subtask" && isRecord(entry.output) && isRecord(entry.output.result)) {
             const data = entry.output.result;
             if (data.completed === true && typeof data.objective === "string" && data.objective.trim() && projectPages.size < 512) {
-              projectPages.add(`st:${data.objective.trim().slice(0, 80)}`);
+              const text = data.objective.trim().slice(0, 120);
+              let hash = 2166136261;
+              for (let idx = 0; idx < text.length; idx++) {
+                hash ^= text.charCodeAt(idx);
+                hash = Math.imul(hash, 16777619) >>> 0;
+              }
+              projectPages.add(`t:0:${hash}`);
             }
           }
           deliveries.observe(entry.call, entry.output);
