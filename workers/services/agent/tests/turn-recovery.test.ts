@@ -638,3 +638,51 @@ test('multi-batch Python visual inspection across distinct attachments advances 
   }));
   assert.deepEqual(parsed.projectPages, ['s:1:251', 's:2:491', 't:0:12345']);
 });
+
+test('queue redelivery after plan_tasks only resumes execution instead of aborting at 0/N pending delivery', async t => {
+  const { repo, runs, db } = turnFixture(t);
+  const service = runs([
+    [call('image_generate', { prompt: '第1幅 重新生成' })],
+    '已重新生成第1幅并完成。',
+  ]);
+  const internal = service as any;
+  let generated = 0;
+  internal.images = {
+    async generate() {
+      generated++;
+      return { ok: true, assetId: 901, url: 'https://cdn.example/901.png' };
+    },
+  };
+  const work = message();
+  await repo.claimTurn(42, 7, '重做1张图片发给我', [], { dispatch: work });
+  // Simulate prior worker completing only plan_tasks + delivery_checkpoint(0/1) before dying
+  await repo.startToolInvocation({
+    conversationId: 7,
+    runVersion: 1,
+    invocationId: 'plan-only-1',
+    toolName: 'plan_tasks',
+    argumentsJson: '{"items":[{"title":"step1","status":"IN_PROGRESS"}]}',
+  });
+  await repo.finishToolInvocation({
+    conversationId: 7,
+    runVersion: 1,
+    invocationId: 'plan-only-1',
+    toolName: 'plan_tasks',
+    argumentsJson: '{"items":[{"title":"step1","status":"IN_PROGRESS"}]}',
+    status: 'SUCCEEDED',
+    resultJson: '{"ok":true,"total":1,"unfinished":1}',
+  });
+  await repo.appendEvent(7, 1, 'delivery_checkpoint', {
+    pending: true,
+    delivery: { goals: { sandboxFiles: 0, savedImages: 1, galleryPages: 0 }, savedAssets: [], completeGalleryPages: 0, target: 0, attachments: [], galleries: [] },
+  });
+  await runAgentRunBatch(
+    { queue: 'test', messages: [{ body: work, ack() {}, retry() { assert.fail(); } }] },
+    { runs: service, approvals: {} as any },
+    { waitUntil() {} },
+  );
+  assert.equal(generated, 1);
+  const answer = String(db.raw.prepare("SELECT content FROM agent_message WHERE kind='answer' ORDER BY id DESC LIMIT 1").get()!.content);
+  assert.doesNotMatch(answer, /交付尚未完成/);
+  assert.match(answer, /已重新生成/);
+});
