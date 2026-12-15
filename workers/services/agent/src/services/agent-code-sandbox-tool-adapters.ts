@@ -75,7 +75,16 @@ export const CODE_SANDBOX_INSTRUCTION =
   + "(2) Edit & self-verify: in the next `run_python` call, pass the original `attachmentIds` again, sample local surrounding paper pixels (preserve natural scan paper tint rather than harsh `#FFFFFF` when non-white), cover only the exact target glyphs without touching table borders/stamps/signatures, draw the replacement text with matching font size/color/alignment, save BOTH a close-up `clip` crop + bounded full-page thumbnail to `SANDBOX_INSPECT_DIR` AND write the final PDF to `SANDBOX_OUTPUT_DIR`. If your visual check reveals misalignment or border clipping, run `run_python` once more to refine before giving your concise final summary. "
   + "(3) Multi-image delivery & batch audit: when outputting multiple captioned/edited images, write individual final image files (up to 8 per batch) to `SANDBOX_OUTPUT_DIR` and assemble them into an interactive gallery card via `create_gallery` / `update_gallery` (which already provides on-demand ZIP download in the UI). Do NOT pack images into a `.zip` archive or duplicate existing unlettered source images into a ZIP unless the user explicitly asks for a ZIP file. When visually auditing an existing multi-image series (e.g. 20 pages), batch 4–6 frames per `run_python` call into clear inspection boards/crops in `SANDBOX_INSPECT_DIR` rather than running 15+ single-image sandbox calls.";
 
-type SandboxEventSink = (event: string, data: Record<string, unknown>) => Promise<void>;
+type SandboxEventSink = (event: string, data: Record<string, unknown>, options?: { ephemeral?: boolean }) => Promise<void>;
+
+const THROTTLED_SANDBOX_STAGES = new Set([
+  "input_progress",
+  "sandbox_upload",
+  "sandbox_response",
+  "sandbox_download",
+  "output_progress",
+]);
+export const SANDBOX_STAGE_PERSIST_INTERVAL_MS = 1_500;
 
 /** Adapts run_python with durable tool lifecycle events, artifact promotion, and ephemeral visual feedback hooks. */
 export function createCodeSandboxTools(
@@ -92,14 +101,16 @@ export function createCodeSandboxTools(
     async execute(context: AgentToolContext, args: Record<string, unknown>) {
       const identity = { tool: definition.name, invocationId: context.invocationId };
       const started = Date.now();
-      let since = started, previous = "validate";
+      let since = started, previous = "validate", lastPersistedAt = -SANDBOX_STAGE_PERSIST_INTERVAL_MS;
       const stage = async (name: string, metrics: Record<string, number | boolean> = {}) => {
         if (name !== "aborted" && name !== "failed") context.reportProgress?.();
         const now = Date.now();
         const data = { ...identity, stage: name, previous, previousMs: now - since, elapsedMs: now - started, metrics };
         previous = name;
         since = now;
-        try { await emit("tool_stage", data); }
+        const ephemeral = THROTTLED_SANDBOX_STAGES.has(name) && now - lastPersistedAt < SANDBOX_STAGE_PERSIST_INTERVAL_MS;
+        if (!ephemeral) lastPersistedAt = now;
+        try { await emit("tool_stage", data, ephemeral ? { ephemeral: true } : undefined); }
         catch { console.warn("agent.stage_unavailable", { ...identity, stage: name }); }
       };
       const startedAt = new Date().toISOString();
@@ -148,7 +159,7 @@ export function createCodeSandboxTools(
             : `${outcome.hint} 本次未交付文件。如需处理生成图片，用 assetIds 挂载素材，不要在沙箱联网下载；大批图片请分批处理。`,
         };
         savingDelivery = outcome.deliveredFiles.length > 0;
-        await stage("save_delivery");
+        if (savingDelivery || Boolean(outcome.artifact)) await stage("save_delivery");
         await onOutcome(outcome);
         await stage("record_result");
         await emit("tool_result", { ...identity, result: durableResult });

@@ -5,7 +5,7 @@ import { handleAdminReportRequest } from "./controllers/admin-report-controller.
 import { handleAdminConversationRequest } from "./controllers/admin-conversation-controller.js";
 import { AdminConversationService } from "./services/admin-conversation-service.js";
 import { D1AdminConversationMapper } from "./mappers/d1-admin-conversation-mapper.js";
-import { AdminReportService } from "./services/admin-report-service.js";
+import { AdminReportCache, AdminReportService } from "./services/admin-report-service.js";
 import { D1AdminReportMapper } from "./mappers/d1-admin-report-mapper.js";
 import { OssAgentImageUrlMapper } from "./mappers/oss-agent-image-url-mapper.js";
 export { AgentImageTaskObject } from "./controllers/agent-image-task-object.js";
@@ -43,6 +43,8 @@ import { createAgentRunGraph, sweepAgentOutboxes } from "./agent-run-graph.js";
 import { consumeAgentRuns, type AgentRunQueueBatchLike } from "./agent-run-queue.js";
 import { createAgentRunDispatcher } from "./agent-run-dispatcher.js";
 
+const adminReportCache = new AdminReportCache();
+
 const agentService = createBusinessService<AgentEnvironment>("agent", async (request, env, context) => {
 
   const historyOnly = cutoverMode(env.AGENT_CUTOVER_MODE) !== "live";
@@ -51,7 +53,7 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   try { env = await resolveRuntimeSettings(env, "agent"); } catch (error) { console.error("agent runtime settings resolution failed", error instanceof Error ? error.message : "unknown error"); return apiError(503, "Runtime settings are unavailable"); }
   const graph = createAgentRunGraph(env);
   const adminReport = await handleAdminReportRequest(request,
-    new AdminReportService(new D1AdminReportMapper(env.DB)));
+    new AdminReportService(new D1AdminReportMapper(env.DB), adminReportCache));
   if (adminReport) return adminReport;
   const diagnostic = await handleAdminConversationRequest(request,
     new AdminConversationService(new D1AdminConversationMapper(env.DB)));

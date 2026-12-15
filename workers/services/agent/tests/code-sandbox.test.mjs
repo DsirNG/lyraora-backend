@@ -587,3 +587,48 @@ test('ZIP import reconciles a lost response with the identical scoped manifest; 
     else {await assert.rejects(job);assert.equal(sent.length,1);}
   }
 });
+
+test('throttles rapid sub-second sandbox progress writes while preserving milestones and skipping empty save_delivery', async () => {
+  const persisted = [], ephemeral = [];
+  const service = new AgentCodeSandboxService({
+    async readOwnedBytes(_u, id) {
+      return { name: `in-${id}.txt`, bytes: new Uint8Array([id]) };
+    },
+    async upload(_u, file) {
+      return { id: 100 + file.name.charCodeAt(0), name: file.name, contentType: file.type, size: file.size, url: `/f/${file.name}` };
+    },
+  }, {
+    configured: true,
+    async execute(input) {
+      await input.progress?.('sandbox_upload', 4 * 1024 * 1024);
+      await input.progress?.('sandbox_upload', 8 * 1024 * 1024);
+      await input.progress?.('sandbox_response', 0);
+      await input.progress?.('sandbox_download', 4 * 1024 * 1024);
+      await input.progress?.('sandbox_download', 8 * 1024 * 1024);
+      const deliver = input.code.includes('deliver');
+      return {
+        exitCode: 0, timedOut: false, durationMs: 12, mountedInputs: [], stdout: 'ok', stderr: '', inspectImages: [],
+        outputFiles: deliver ? [1, 2, 3, 4].map(i => ({ name: `${i}.png`, contentType: 'image/png', bytes: new Uint8Array([i]) })) : [],
+      };
+    },
+  });
+  const tool = createCodeSandboxTools(service, 42, 7, 1, async (event, data, options) => {
+    if (options?.ephemeral) ephemeral.push({ event, stage: data.stage, metrics: data.metrics });
+    else persisted.push({ event, stage: data.stage });
+  }, async () => {}).get('run_python');
+
+  // 1) Multi-input + multi-output burst within <1.5s: sub-stages become ephemeral, milestones stay durable
+  await tool.execute({ invocationId: 'burst-1', signal: new AbortController().signal }, { code: 'deliver', attachmentIds: [1, 2, 3, 4] });
+  assert.deepEqual(
+    persisted.filter(e => e.event === 'tool_stage').map(e => e.stage),
+    ['read_inputs', 'sandbox_request', 'prepare_outputs', 'upload_outputs', 'assemble_result', 'save_delivery', 'record_result', 'adapter_complete'],
+  );
+  assert.ok(ephemeral.some(e => e.stage === 'input_progress'));
+  assert.ok(ephemeral.some(e => e.stage === 'sandbox_download' && e.metrics.bytes === 8 * 1024 * 1024));
+  assert.ok(ephemeral.some(e => e.stage === 'output_progress'));
+
+  // 2) Inspection-only run (0 delivered files): omits redundant save_delivery write
+  persisted.length = 0;
+  await tool.execute({ invocationId: 'inspect-only', signal: new AbortController().signal }, { code: 'inspect' });
+  assert.equal(persisted.some(e => e.stage === 'save_delivery'), false);
+});

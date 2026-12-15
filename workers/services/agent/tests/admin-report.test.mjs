@@ -3,7 +3,7 @@ import test from "node:test";
 import { adminReportQuery } from "@dinqor/worker-runtime";
 import { testD1 } from "../../../scripts/test-d1.mjs";
 import { D1AdminReportMapper } from "../.test-build/mappers/d1-admin-report-mapper.js";
-import { AdminReportService } from "../.test-build/services/admin-report-service.js";
+import { AdminReportCache, AdminReportService } from "../.test-build/services/admin-report-service.js";
 import { handleAdminReportRequest } from "../.test-build/controllers/admin-report-controller.js";
 test("operational metadata is paginated and filtered without disclosing private content", async () => {
   const db = testD1(new URL("../migrations/", import.meta.url));
@@ -181,4 +181,44 @@ test('tool total includes groups outside top 40 on an empty page', async t => {
   assert.equal('matchedTotal' in report.breakdown[0], false);
   assert.deepEqual(report.records, []);
   assert.equal((await mapper.report({ ...q, userId: 3 })).total, 0);
+});
+
+test("AdminReportService caches identical queries within TTL, isolates distinct filters, and expires cleanly", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  let reportCalls = 0, genCalls = 0;
+  const repo = {
+    async report(q) {
+      reportCalls++;
+      return { total: reportCalls, scope: q.scope, userId: q.userId };
+    },
+    async generationTasks(q) {
+      genCalls++;
+      return { total: genCalls, records: [], offset: q.offset };
+    },
+  };
+  const cache = new AdminReportCache(60_000);
+  const service = new AdminReportService(repo, cache);
+  const q1 = adminReportQuery(new URL("https://test?days=30"));
+
+  // Repeated calls within 60s coalesce to 1 repository execution
+  const [a, b] = await Promise.all([service.report(q1), service.report({ ...q1 })]);
+  assert.equal(a.total, 1);
+  assert.equal(b.total, 1);
+  assert.equal(reportCalls, 1);
+
+  // Distinct filter (scope / userId) does not collide
+  const searchRes = await service.report({ ...q1, scope: "search" });
+  assert.equal(searchRes.scope, "search");
+  assert.equal(reportCalls, 2);
+
+  // Generation view cached independently
+  await service.generationTasks(q1);
+  await service.generationTasks(q1);
+  assert.equal(genCalls, 1);
+
+  // Advance past 60s TTL -> reloads from repository
+  t.mock.timers.tick(61_000);
+  const refreshed = await service.report(q1);
+  assert.equal(refreshed.total, 3);
+  assert.equal(reportCalls, 3);
 });

@@ -47,19 +47,26 @@ export class D1ProjectKnowledgeMapper implements ProjectKnowledgeRepository {
           `WITH raw AS MATERIALIZED (
             SELECT c.id AS conversationId, coalesce(c.title, '') AS conversationTitle, c.user_id AS userId,
               m.id AS messageId, m.role,
-              CAST(json_extract(j.value, CASE WHEN m.role = 'user' THEN '$.id' ELSE '$.attachmentId' END) AS INTEGER) AS attId
+              CAST(json_extract(j.value, '$.id') AS INTEGER) AS attId
             FROM agent_project_binding b
             JOIN agent_conversation c ON c.id = b.conversation_id
             JOIN agent_message m ON m.conversation_id = c.id
-            JOIN json_each(CASE
-              WHEN m.role = 'user' AND m.kind = 'message' AND json_valid(m.attachments_json) THEN m.attachments_json
-              WHEN m.role = 'assistant' AND m.kind = 'artifact' AND json_valid(m.content) THEN
-                CASE WHEN json_type(m.content, '$.files') = 'array' THEN json_extract(m.content, '$.files') ELSE '[]' END
-              ELSE '[]'
-            END) j
+            JOIN json_each(CASE WHEN json_valid(m.attachments_json) THEN m.attachments_json ELSE '[]' END) j
             WHERE b.project_id = ? AND c.user_id = ?
-              AND ((m.role = 'user' AND m.kind = 'message' AND m.attachments_json IS NOT NULL AND m.attachments_json <> '[]')
-                OR (m.role = 'assistant' AND m.kind = 'artifact'))
+              AND m.role = 'user' AND m.kind = 'message'
+              AND m.attachments_json IS NOT NULL AND m.attachments_json <> '[]'
+              AND j.type = 'object'
+            UNION ALL
+            SELECT c.id AS conversationId, coalesce(c.title, '') AS conversationTitle, c.user_id AS userId,
+              m.id AS messageId, m.role,
+              CAST(json_extract(j.value, '$.attachmentId') AS INTEGER) AS attId
+            FROM agent_project_binding b
+            JOIN agent_conversation c ON c.id = b.conversation_id
+            JOIN agent_message m ON m.conversation_id = c.id
+            JOIN json_each(CASE WHEN json_valid(m.content) AND json_type(m.content, '$.files') = 'array'
+              THEN json_extract(m.content, '$.files') ELSE '[]' END) j
+            WHERE b.project_id = ? AND c.user_id = ?
+              AND m.role = 'assistant' AND m.kind = 'artifact'
               AND j.type = 'object'
           )
           SELECT raw.conversationId, raw.conversationTitle, raw.messageId, raw.role,
@@ -70,7 +77,7 @@ export class D1ProjectKnowledgeMapper implements ProjectKnowledgeRepository {
           ORDER BY raw.messageId DESC, a.id DESC
           LIMIT 40`,
         )
-        .bind(projectId, userId)
+        .bind(projectId, userId, projectId, userId)
         .all<ProjectKnowledgeFile>()
     ).results;
   }

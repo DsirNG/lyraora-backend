@@ -274,4 +274,42 @@ test("project file, targeted media, and attachment queries use agent_attachment 
   const attMapper = new D1AgentAttachmentMapper(db.binding);
   const ownedMany = await attMapper.findOwnedMany(42, [191, 192]);
   assert.equal(ownedMany.length, 2);
+
+  // Verify partial indexes idx_agent_message_artifacts and idx_agent_message_user_attachments
+  // prevent scanning plain-text chat messages across project file/gallery/media lookups.
+  const plans = [];
+  const instrumented = {
+    ...db.binding,
+    prepare(sql) {
+      return {
+        bind(...args) {
+          if (sql.includes("agent_message")) {
+            const plan = db.sqlite
+              .prepare("EXPLAIN QUERY PLAN " + sql)
+              .all(...args)
+              .map((r) => r.detail)
+              .join("\n");
+            plans.push({ sql, plan });
+          }
+          return db.binding.prepare(sql).bind(...args);
+        },
+      };
+    },
+  };
+  const kbIndexed = new D1ProjectKnowledgeMapper(instrumented);
+  const projIndexed = new D1ProjectMapper(instrumented);
+  assert.equal((await kbIndexed.listProjectFiles(42, 10)).length, 1);
+  assert.equal((await kbIndexed.listProjectGalleries(42, 10)).length, 1);
+  assert.equal((await projIndexed.files(scope, "", 0)).length, 1);
+  assert.equal((await projIndexed.galleries(scope)).length, 1);
+  assert.equal((await projIndexed.media(scope, "", 0, 0)).length, 1);
+  assert.equal(plans.length, 5);
+  for (const { sql, plan } of plans) {
+    assert.doesNotMatch(
+      plan,
+      /idx_agent_message_conversation_created|idx_project_history|SCAN m\b/,
+      `expected partial asset/artifact index instead of full message scan:\n${plan}\nSQL:\n${sql}`,
+    );
+    assert.match(plan, /idx_agent_message_artifacts|idx_agent_message_user_attachments/);
+  }
 });

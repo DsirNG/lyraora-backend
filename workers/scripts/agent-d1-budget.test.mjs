@@ -199,6 +199,42 @@ test('D1 row budgets: long conversation, 60 streamed deltas and reconnect', asyn
   });
 });
 
+test('D1 row budgets: 2k-message project skips plain chat rows for files, galleries, and media lookups', async t => {
+  const { D1ProjectMapper } = await import('../services/agent/.test-build/mappers/d1-project-mapper.js');
+  const { D1ProjectKnowledgeMapper } = await import('../services/agent/.test-build/mappers/d1-project-knowledge-mapper.js');
+  const { GalleryStore } = await import('../services/agent/.test-build/services/agent-gallery.js');
+  await localBudget(t, 'agent', async (db, binding) => {
+    await db.prepare(`INSERT INTO agent_project(id,user_id,name) VALUES(10,2,'长篇项目')`).run();
+    await db.prepare(`INSERT INTO agent_conversation(id,user_id,title,status,run_version)
+      VALUES(1,2,'第一集','ready',50),(2,2,'第二集','ready',1)`).run();
+    await db.prepare(`INSERT INTO agent_project_binding(conversation_id,project_id) VALUES(1,10),(2,10)`).run();
+    await db.prepare(`INSERT INTO agent_attachment(id,user_id,object_key,name,content_type,size_bytes,media_asset_id)
+      VALUES(1,2,'k/doc','母稿.docx','application/msword',2048,NULL),
+            (2,2,'k/img','角色设定.png','image/png',4096,88)`).run();
+    await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<2000)
+      INSERT INTO agent_message(conversation_id,run_version,role,kind,content)
+      SELECT 1,1,CASE WHEN i%2=1 THEN 'user' ELSE 'assistant' END,
+        CASE WHEN i%2=1 THEN 'message' ELSE 'answer' END,'普通对话正文-'||i FROM seq`).run();
+    await db.prepare(`INSERT INTO agent_message(conversation_id,run_version,role,kind,content,attachments_json) VALUES
+      (1,2,'user','message','上传母稿和设定','[{"id":1},{"id":2}]'),
+      (1,3,'assistant','artifact','{"kind":"gallery","id":"g-1","title":"第一集分镜","items":[{"position":1,"assetId":77}]}',NULL)`).run();
+
+    const kb = new D1ProjectKnowledgeMapper(binding);
+    const proj = new D1ProjectMapper(binding);
+    const gallery = new GalleryStore(binding);
+    const scope = { userId: 2, conversationId: 2, runVersion: 1 };
+
+    assert.equal((await kb.listProjectFiles(2, 10)).length, 1);
+    assert.equal((await kb.listProjectGalleries(2, 10)).length, 1);
+    assert.equal((await proj.files(scope, '', 0)).length, 1);
+    assert.equal((await proj.galleries(scope)).length, 1);
+    assert.equal((await proj.media(scope, '', 0, 0)).length, 2);
+    assert.equal((await gallery.get(2, 1, 'g-1')).items[0].assetId, 77);
+    // All 6 queries combined must stay far under scanning even once through the 2,000 text messages.
+    binding.check('project files, galleries, media, and gallery lookup across 2k text messages', 120, 0);
+  });
+});
+
 // Opt in after pnpm check: $env:D1_ACCEPTANCE='1'; node --test scripts/agent-d1-budget.test.mjs
 // Only local Agent D1. No network, model calls, or real charges. Fixture setup is excluded.
 if (process.env.D1_ACCEPTANCE === '1') test('five concurrent Agent users, 20 turns each', async t => {

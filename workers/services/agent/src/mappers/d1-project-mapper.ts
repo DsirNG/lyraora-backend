@@ -102,18 +102,29 @@ export class D1ProjectMapper implements ProjectRepository {
   async files(s: ProjectScope, query: string, offset: number, messageId = 0, attachmentId = 0) {
     const msgFilter = messageId > 0 ? "AND m.id=?" : "";
     const msgArgs = messageId > 0 ? [messageId] : [];
-    return (await this.db.prepare(`WITH raw AS MATERIALIZED (
+    const branchArgs = [s.userId, s.conversationId, s.userId, s.conversationId, ...msgArgs];
+    return (await this.db.prepare(`WITH project_target AS (
+      SELECT (${bound}) AS id
+    ), raw AS MATERIALIZED (
       SELECT c.id AS conversationId, c.user_id AS userId, m.id AS messageId, m.role,
-        CAST(json_extract(j.value, CASE WHEN m.role='user' THEN '$.id' ELSE '$.attachmentId' END) AS INTEGER) AS attId
-      FROM agent_project_binding b JOIN agent_conversation c ON c.id=b.conversation_id
+        CAST(json_extract(j.value, '$.id') AS INTEGER) AS attId
+      FROM project_target pt JOIN agent_project_binding b ON b.project_id=pt.id
+      JOIN agent_conversation c ON c.id=b.conversation_id
       JOIN agent_message m ON m.conversation_id=c.id
-      JOIN json_each(CASE WHEN m.role='user' AND m.kind='message' AND json_valid(m.attachments_json) THEN m.attachments_json
-        WHEN m.role='assistant' AND m.kind='artifact' AND json_valid(m.content) THEN
-          CASE WHEN json_type(m.content,'$.files')='array' THEN json_extract(m.content,'$.files') ELSE '[]' END
-        ELSE '[]' END) j
-      WHERE b.project_id=(${bound}) AND c.user_id=? AND c.id<>? ${msgFilter}
-        AND ((m.role='user' AND m.kind='message' AND m.attachments_json IS NOT NULL AND m.attachments_json<>'[]')
-          OR (m.role='assistant' AND m.kind='artifact'))
+      JOIN json_each(CASE WHEN json_valid(m.attachments_json) THEN m.attachments_json ELSE '[]' END) j
+      WHERE c.user_id=? AND c.id<>? ${msgFilter}
+        AND m.role='user' AND m.kind='message' AND m.attachments_json IS NOT NULL AND m.attachments_json<>'[]'
+        AND j.type='object'
+      UNION ALL
+      SELECT c.id AS conversationId, c.user_id AS userId, m.id AS messageId, m.role,
+        CAST(json_extract(j.value, '$.attachmentId') AS INTEGER) AS attId
+      FROM project_target pt JOIN agent_project_binding b ON b.project_id=pt.id
+      JOIN agent_conversation c ON c.id=b.conversation_id
+      JOIN agent_message m ON m.conversation_id=c.id
+      JOIN json_each(CASE WHEN json_valid(m.content) AND json_type(m.content,'$.files')='array'
+        THEN json_extract(m.content,'$.files') ELSE '[]' END) j
+      WHERE c.user_id=? AND c.id<>? ${msgFilter}
+        AND m.role='assistant' AND m.kind='artifact'
         AND j.type='object'
     )
     SELECT raw.conversationId, raw.messageId, raw.role, a.id AS attachmentId, a.name
@@ -121,7 +132,7 @@ export class D1ProjectMapper implements ProjectRepository {
     WHERE raw.attId>0 AND (?=0 OR a.id=?)
       AND a.content_type NOT LIKE 'image/%' AND instr(lower(a.name),lower(?))>0
     ORDER BY raw.messageId DESC, a.id LIMIT 12 OFFSET ?`)
-      .bind(s.userId,s.conversationId,s.userId,s.conversationId,...msgArgs,attachmentId,attachmentId,query,offset)
+      .bind(...branchArgs, s.userId, s.conversationId, ...msgArgs, attachmentId, attachmentId, query, offset)
       .all<ProjectFile>()).results;
   }
 
@@ -162,16 +173,24 @@ export class D1ProjectMapper implements ProjectRepository {
         .all<Record<string, unknown>>();
       return single.results;
     }
-    const rows = await this.db.prepare(`WITH sources AS MATERIALIZED (
-      SELECT c.id AS conversationId,c.title AS sourceTitle,m.id AS messageId,m.kind,m.content,m.attachments_json
-      FROM agent_project_binding b JOIN agent_conversation c ON c.id=b.conversation_id
-      JOIN agent_message m ON m.conversation_id=c.id
-      WHERE b.project_id=(${bound}) AND c.user_id=? AND c.id<>? AND
-        ((m.role='assistant' AND m.kind='artifact' AND json_valid(m.content)) OR
-         (m.role='user' AND m.attachments_json IS NOT NULL AND m.attachments_json<>'[]'))
+    const rows = await this.db.prepare(`WITH project_target AS (
+      SELECT (${bound}) AS id
     ), snapshots AS (
-      SELECT *,row_number() OVER(PARTITION BY conversationId,json_extract(content,'$.id') ORDER BY messageId DESC) AS revisionRank
-      FROM sources WHERE CASE WHEN kind='artifact' AND json_valid(content) THEN json_extract(content,'$.kind')='gallery' ELSE 0 END
+      SELECT c.id AS conversationId, c.title AS sourceTitle, m.id AS messageId, m.content,
+        row_number() OVER(PARTITION BY c.id, json_extract(m.content,'$.id') ORDER BY m.id DESC) AS revisionRank
+      FROM project_target pt JOIN agent_project_binding b ON b.project_id=pt.id
+      JOIN agent_conversation c ON c.id=b.conversation_id
+      JOIN agent_message m ON m.conversation_id=c.id
+      WHERE c.user_id=? AND c.id<>?
+        AND m.role='assistant' AND m.kind='artifact'
+        AND CASE WHEN json_valid(m.content) THEN json_extract(m.content,'$.kind')='gallery' ELSE 0 END
+    ), uploads AS (
+      SELECT c.id AS conversationId, c.title AS sourceTitle, m.id AS messageId, m.attachments_json
+      FROM project_target pt JOIN agent_project_binding b ON b.project_id=pt.id
+      JOIN agent_conversation c ON c.id=b.conversation_id
+      JOIN agent_message m ON m.conversation_id=c.id
+      WHERE c.user_id=? AND c.id<>?
+        AND m.role='user' AND m.attachments_json IS NOT NULL AND m.attachments_json<>'[]'
     ), media AS (
       SELECT conversationId,sourceTitle,messageId,json_extract(content,'$.title') AS title,
         json_extract(content,'$.id') AS galleryId,json_extract(j.value,'$.position') AS position,
@@ -179,14 +198,14 @@ export class D1ProjectMapper implements ProjectRepository {
       FROM snapshots JOIN json_each(snapshots.content,'$.items') j WHERE revisionRank=1 AND j.type='object'
       UNION ALL
       SELECT conversationId,sourceTitle,messageId,a.name,NULL,NULL,a.media_asset_id,a.id
-      FROM sources JOIN json_each(CASE WHEN json_valid(attachments_json) THEN attachments_json ELSE '[]' END) j
+      FROM uploads JOIN json_each(CASE WHEN json_valid(attachments_json) THEN attachments_json ELSE '[]' END) j
       JOIN agent_attachment a ON a.id=CAST(json_extract(j.value,'$.id') AS INTEGER) AND +a.user_id=?
-      WHERE sources.kind='message' AND a.content_type LIKE 'image/%'
+      WHERE a.content_type LIKE 'image/%'
     ) SELECT * FROM media WHERE (assetId IS NOT NULL OR attachmentId IS NOT NULL)
       AND instr(lower(coalesce(title,'')||' '||sourceTitle),lower(?))>0 AND (?=0 OR position=?)
       AND (?=0 OR attachmentId=?)
       ORDER BY messageId DESC,position,attachmentId LIMIT 12 OFFSET ?`)
-      .bind(s.userId,s.conversationId,s.userId,s.conversationId,s.userId,query,position,position,attachmentId,attachmentId,offset)
+      .bind(s.userId,s.conversationId,s.userId,s.conversationId,s.userId,s.conversationId,s.userId,query,position,position,attachmentId,attachmentId,offset)
       .all<Record<string, unknown>>();
     return rows.results;
   }

@@ -1222,10 +1222,14 @@ export class AgentRunService {
         userId,
         conversationId,
         runVersion,
-        async (event, data) => {
+        async (event, data, options) => {
           if (event === "tool_stage" && isRecord(data) && isRecord(data.metrics)) {
             if (data.stage === "sandbox_request") sandboxBytes += Number(data.metrics.inputBytes) || 0;
             if (data.stage === "sandbox_download") sandboxBytes = Math.max(sandboxBytes, Number(data.metrics.bytes) || 0);
+          }
+          if (options?.ephemeral) {
+            onEvent(0, event, data);
+            return;
           }
           const id = await appendEvent(conversationId, runVersion, event, data);
           onEvent(id, event, data);
