@@ -44,21 +44,30 @@ export class D1ProjectKnowledgeMapper implements ProjectKnowledgeRepository {
     return (
       await this.db
         .prepare(
-          `SELECT c.id AS conversationId, coalesce(c.title, '') AS conversationTitle, m.id AS messageId, m.role,
+          `WITH raw AS MATERIALIZED (
+            SELECT c.id AS conversationId, coalesce(c.title, '') AS conversationTitle, c.user_id AS userId,
+              m.id AS messageId, m.role,
+              CAST(json_extract(j.value, CASE WHEN m.role = 'user' THEN '$.id' ELSE '$.attachmentId' END) AS INTEGER) AS attId
+            FROM agent_project_binding b
+            JOIN agent_conversation c ON c.id = b.conversation_id
+            JOIN agent_message m ON m.conversation_id = c.id
+            JOIN json_each(CASE
+              WHEN m.role = 'user' AND m.kind = 'message' AND json_valid(m.attachments_json) THEN m.attachments_json
+              WHEN m.role = 'assistant' AND m.kind = 'artifact' AND json_valid(m.content) THEN
+                CASE WHEN json_type(m.content, '$.files') = 'array' THEN json_extract(m.content, '$.files') ELSE '[]' END
+              ELSE '[]'
+            END) j
+            WHERE b.project_id = ? AND c.user_id = ?
+              AND ((m.role = 'user' AND m.kind = 'message' AND m.attachments_json IS NOT NULL AND m.attachments_json <> '[]')
+                OR (m.role = 'assistant' AND m.kind = 'artifact'))
+              AND j.type = 'object'
+          )
+          SELECT raw.conversationId, raw.conversationTitle, raw.messageId, raw.role,
             a.id AS attachmentId, a.name, a.content_type AS contentType, a.size_bytes AS sizeBytes, a.created_at AS createdAt
-          FROM agent_project_binding b
-          JOIN agent_conversation c ON c.id = b.conversation_id
-          JOIN agent_message m ON m.conversation_id = c.id
-          JOIN json_each(CASE
-            WHEN m.role = 'user' AND m.kind = 'message' AND json_valid(m.attachments_json) THEN m.attachments_json
-            WHEN m.role = 'assistant' AND m.kind = 'artifact' AND json_valid(m.content) THEN
-              CASE WHEN json_type(m.content, '$.files') = 'array' THEN json_extract(m.content, '$.files') END
-            ELSE '[]'
-          END) j
-          JOIN agent_attachment a ON a.user_id = c.user_id AND a.id = CASE WHEN j.type = 'object' THEN
-            json_extract(j.value, CASE WHEN m.role = 'user' THEN '$.id' ELSE '$.attachmentId' END) END
-          WHERE b.project_id = ? AND c.user_id = ? AND a.content_type NOT LIKE 'image/%'
-          ORDER BY m.id DESC, a.id DESC
+          FROM raw
+          JOIN agent_attachment a ON a.id = raw.attId AND +a.user_id = raw.userId
+          WHERE raw.attId > 0 AND a.content_type NOT LIKE 'image/%'
+          ORDER BY raw.messageId DESC, a.id DESC
           LIMIT 40`,
         )
         .bind(projectId, userId)

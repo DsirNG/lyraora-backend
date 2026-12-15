@@ -170,10 +170,17 @@ export class GalleryStore {
     }
     const uploads = await this.db
       .prepare(
-        `SELECT DISTINCT a.id AS attachmentId,a.name AS title FROM agent_message m JOIN agent_conversation c ON c.id=m.conversation_id
-      JOIN json_each(CASE WHEN json_valid(m.attachments_json) THEN m.attachments_json ELSE '[]' END) j
-      JOIN agent_attachment a ON a.user_id=c.user_id AND a.id=json_extract(j.value,'$.id')
-      WHERE c.id=? AND c.user_id=? AND m.role='user' AND a.content_type LIKE 'image/%' AND instr(lower(a.name),lower(?))>0 ORDER BY a.id DESC LIMIT 40`,
+        `WITH raw AS MATERIALIZED (
+          SELECT c.user_id AS userId, CAST(json_extract(j.value,'$.id') AS INTEGER) AS attId
+          FROM agent_message m JOIN agent_conversation c ON c.id=m.conversation_id
+          JOIN json_each(CASE WHEN json_valid(m.attachments_json) THEN m.attachments_json ELSE '[]' END) j
+          WHERE c.id=? AND c.user_id=? AND m.role='user' AND m.attachments_json IS NOT NULL AND m.attachments_json<>'[]'
+            AND j.type='object'
+        )
+        SELECT DISTINCT a.id AS attachmentId, a.name AS title
+        FROM raw JOIN agent_attachment a ON a.id=raw.attId AND +a.user_id=raw.userId
+        WHERE raw.attId>0 AND a.content_type LIKE 'image/%' AND instr(lower(a.name),lower(?))>0
+        ORDER BY a.id DESC LIMIT 40`,
       )
       .bind(conversation, owner, query)
       .all();

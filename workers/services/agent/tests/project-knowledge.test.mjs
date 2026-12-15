@@ -3,6 +3,7 @@ import test from "node:test";
 import { testD1 } from "../../../scripts/test-d1.mjs";
 import { D1ProjectKnowledgeMapper } from "../.test-build/mappers/d1-project-knowledge-mapper.js";
 import { D1ProjectMapper } from "../.test-build/mappers/d1-project-mapper.js";
+import { D1AgentAttachmentMapper } from "../.test-build/mappers/d1-agent-attachment-mapper.js";
 import { AgentProjectService } from "../.test-build/services/agent-project-service.js";
 import {
   extractReferencedAssetMentions,
@@ -206,4 +207,71 @@ test("project knowledge controller supports tree overview, asset resolution, ver
   assert.equal(historyView.status, 200);
   assert.equal(historyView.json.data.document.version, 1);
   assert.equal(historyView.json.data.versions.length, 5);
+});
+
+test("project file, targeted media, and attachment queries use agent_attachment PRIMARY KEY instead of nested user_id scans", async (t) => {
+  const db = testD1(new URL("../migrations/", import.meta.url));
+  t.after(() => db.close());
+
+  db.sqlite.exec(`
+    INSERT INTO agent_project(id, user_id, name) VALUES (10, 42, '吊脚楼');
+    INSERT INTO agent_conversation(id, user_id, title, run_version) VALUES (300, 42, '历史会话', 1), (321, 42, '当前会话', 1);
+    INSERT INTO agent_project_binding(conversation_id, project_id) VALUES (300, 10), (321, 10);
+  `);
+  const insertAtt = db.sqlite.prepare(
+    `INSERT INTO agent_attachment(id, user_id, object_key, name, content_type, size_bytes) VALUES (?, 42, ?, ?, ?, 1024)`,
+  );
+  for (let i = 1; i <= 200; i++) {
+    insertAtt.run(i, `k/${i}`, i === 191 ? "母稿V1.docx" : `img_${i}.png`, i === 191 ? "application/msword" : "image/png");
+  }
+  const insertMsg = db.sqlite.prepare(
+    `INSERT INTO agent_message(id, conversation_id, run_version, role, kind, content, attachments_json) VALUES (?, 300, 1, ?, ?, ?, ?)`,
+  );
+  for (let i = 1; i <= 300; i++) {
+    insertMsg.run(i, i % 2 ? "user" : "assistant", i % 2 ? "message" : "answer", `msg-${i}`, i === 51 ? '[{"id":191}]' : null);
+  }
+  // Superseded gallery at 301 and latest gallery at 302
+  insertMsg.run(
+    301,
+    "assistant",
+    "artifact",
+    JSON.stringify({ kind: "gallery", id: "gal-e01", title: "第一集旧版", items: [{ position: 1, assetId: 100 }] }),
+    null,
+  );
+  insertMsg.run(
+    302,
+    "assistant",
+    "artifact",
+    JSON.stringify({ kind: "gallery", id: "gal-e01", title: "第一集新版", items: [{ position: 1, assetId: 360 }] }),
+    null,
+  );
+
+  const attPlan = db.sqlite
+    .prepare(
+      `EXPLAIN QUERY PLAN SELECT id FROM agent_attachment WHERE +user_id = 42 AND id IN (SELECT CAST(value AS INTEGER) FROM json_each('[191,192]'))`,
+    )
+    .all()
+    .map((r) => r.detail)
+    .join(" | ");
+  assert.match(attPlan, /INTEGER PRIMARY KEY/);
+  assert.doesNotMatch(attPlan, /idx_agent_attachment_user_created/);
+
+  const kbMapper = new D1ProjectKnowledgeMapper(db.binding);
+  const files = await kbMapper.listProjectFiles(42, 10);
+  assert.equal(files.length, 1);
+  assert.equal(files[0].attachmentId, 191);
+
+  const projectMapper = new D1ProjectMapper(db.binding);
+  const scope = { userId: 42, conversationId: 321, runVersion: 1 };
+  // Superseded gallery message 301 must still return empty
+  const superseded = await projectMapper.media(scope, "", 1, 0, 301, 0);
+  assert.equal(superseded.length, 0);
+  // Latest gallery message 302 returns assetId 360 via direct PK lookup on m.id
+  const latestPage = await projectMapper.media(scope, "", 1, 0, 302, 0);
+  assert.equal(latestPage.length, 1);
+  assert.equal(latestPage[0].assetId, 360);
+
+  const attMapper = new D1AgentAttachmentMapper(db.binding);
+  const ownedMany = await attMapper.findOwnedMany(42, [191, 192]);
+  assert.equal(ownedMany.length, 2);
 });

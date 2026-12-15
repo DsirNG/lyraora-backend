@@ -17,15 +17,15 @@ export class D1AgentAttachmentMapper implements AgentAttachmentRepository {
   }
 
   findOwned(userId: number, id: number): Promise<AgentAttachmentRecord | null> {
-    return this.db.prepare(`SELECT ${COLUMNS} FROM agent_attachment WHERE id = ? AND user_id = ?`)
+    return this.db.prepare(`SELECT ${COLUMNS} FROM agent_attachment WHERE id = ? AND +user_id = ?`)
       .bind(id, userId).first<AgentAttachmentRecord>();
   }
 
   async findOwnedMany(userId: number, ids: number[]): Promise<AgentAttachmentRecord[]> {
     if (ids.length === 0) return [];
-    // History can contain hundreds of IDs; bind the list as one JSON parameter.
+    // History can contain hundreds of IDs; bind the list as one JSON parameter and force PRIMARY KEY lookup.
     const result = await this.db.prepare(`
-      SELECT ${COLUMNS} FROM agent_attachment WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))
+      SELECT ${COLUMNS} FROM agent_attachment WHERE +user_id = ? AND id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))
     `).bind(userId, JSON.stringify(ids)).all<AgentAttachmentRecord>();
     return result.results;
   }
