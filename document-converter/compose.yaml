@@ -1,0 +1,23 @@
+services:
+  document-converter:
+    build: .
+    restart: unless-stopped
+    environment:
+      DOCUMENT_CONVERTER_TOKEN: ${DOCUMENT_CONVERTER_TOKEN:?Set a random service credential}
+      DOCUMENT_CACHE_VERSION: ${DOCUMENT_CACHE_VERSION:-libreoffice-pdf-v1}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m,mode=1777
+    volumes:
+      - document-cache:/cache
+    mem_limit: 1g
+    cpus: 1.5
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [converter]
+networks:
+  converter:
+    internal: true
+volumes:
+  document-cache:

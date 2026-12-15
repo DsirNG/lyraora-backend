@@ -1,0 +1,89 @@
+import type { AgentActionReceipt, AgentTurnRepository } from "../interfaces/agent-run-repository.js";
+import { DeliveryLedger, type DeliverySnapshot } from "./agent-delivery-review.js";
+import { boundedToolResults } from "./agent-tool-projection.js";
+import { journalIdentity, readToolBatch, type ToolBatchCheckpoint } from "./agent-tool-batch.js";
+
+function projectedReceipt(receipt: AgentActionReceipt) {
+  const { invocationId, attemptId, status, tool, resultJson } = receipt;
+  let result: unknown = null;
+  try { if (resultJson) result = JSON.parse(resultJson); }
+  catch { result = { truncated: true }; } // Legacy journals could cut through a JSON field.
+  return { invocationId: attemptId ?? invocationId, status, tool, result };
+}
+
+export type RecoveredTurn = { started: boolean; deliveries?: DeliverySnapshot; generation?: number; batch?: ToolBatchCheckpoint; receipts?: unknown[]; uncertain?: boolean; uncertainMessage?: string };
+
+/** Only an action with no durable intent is safe to start after a crash. Never infer
+ * a negative result from a missing HTTP response or from absence of a UI event. */
+export async function recoverQueuedTurn(repository: AgentTurnRepository, conversationId: number, runVersion: number,
+    restore?: (invocationId:string,args:Record<string,unknown>)=>Promise<Record<string,unknown>|undefined>): Promise<RecoveredTurn> {
+  const state = await repository.recoveryState?.(conversationId, runVersion);
+  if (!state) return { started: false };
+  const { started, receipts } = state;
+  const batch = state.batch ? readToolBatch(state.batch) : undefined;
+  const completed = new Set<string>();
+  let uncertain = false;
+  const unsettled = receipts.filter(r => r.status !== "FAILED" && r.status !== "SUCCEEDED");
+  // Read the supervisor spool only for the original, still-owned action, before an
+  // upload intent. No fallback to execute(), including when a read misses or expires.
+  const candidate = unsettled.length === 1 ? unsettled[0] : undefined;
+  if (candidate && restore && candidate.tool === "run_python" && candidate.status === "RUNNING"
+      && !candidate.attemptId && candidate.resultJson === null) {
+    const action = batch?.actions.find(a => a.invocationId === candidate.invocationId && a.call.name === candidate.tool);
+    if (action) {
+      const args = JSON.parse(action.call.arguments);
+      const restored = await restore(candidate.invocationId,args).catch(()=>undefined);
+      if (restored) {
+        const status = restored.ok === true ? "SUCCEEDED" : "FAILED";
+        const resultJson = JSON.stringify(restored);
+        await repository.finishToolInvocation({conversationId,runVersion,invocationId:candidate.invocationId,status,resultJson});
+        candidate.status = status;
+        candidate.resultJson = resultJson;
+      }
+    }
+  }
+  const uncertainMessage = unsettled.length && unsettled.every(r => r.tool === "run_python")
+    ? "Python 处理被中断，未能确认文件是否交付。请先检查本轮文件卡片；如无文件，可分批处理，每批 1 至 3 张。"
+    : undefined;
+  const acknowledged = new Set(batch?.acknowledgedFailures);
+  let failed = false;
+  for (const receipt of receipts) {
+    if (receipt.status === "RUNNING") {
+      await repository.finishToolInvocation({ conversationId, runVersion, invocationId: receipt.attemptId ?? receipt.invocationId,
+        status: "UNKNOWN", errorMessage: uncertainMessage ?? "工具执行结果暂时无法确认，请先核对操作记录，避免重复操作。" });
+    }
+    if (receipt.status === "FAILED") {
+      // Only a later model decision can supersede a known failure, never a sibling in the same batch.
+      if (!acknowledged.has(receipt.invocationId)) failed = true;
+    }
+    else if (receipt.status !== "SUCCEEDED") uncertain = true;
+    completed.add(receipt.invocationId);
+  }
+  if (uncertain) return { started, uncertain: true, ...(uncertainMessage && { uncertainMessage }) };
+  // The saved ledger precedes its batch. Replay receipts, never actions, before
+  // filtering completed members or compacting their payloads for the model.
+  const ledger = new DeliveryLedger(batch?.deliveries);
+  const settled = new Map(receipts.map(r => [r.invocationId, r]));
+  for (const action of batch?.actions ?? []) {
+    const row = settled.get(journalIdentity(conversationId, runVersion, action));
+    if (!row || row.tool !== action.call.name) continue;
+    if (row.tool === "plan_tasks" && row.status === "SUCCEEDED") {
+      try { ledger.require(JSON.parse(action.call.arguments)?.deliveryGoals); }
+      catch { /* Legacy invalid arguments cannot establish a new target. */ }
+    } else if (row.tool === "run_python" || row.tool === "image_generate" || row.tool === "image_edit"
+        || row.tool === "create_gallery" || row.tool === "update_gallery") {
+      ledger.observe(action.call, projectedReceipt(row).result);
+    }
+  }
+  const deliveries = ledger.snapshot();
+  // Unstarted actions may depend on the failed step. Return the receipts for
+  // read-only synthesis instead of replaying the batch or claiming an unknown write.
+  if (batch && !failed) {
+    const actions = batch.actions.filter(a => !completed.has(journalIdentity(conversationId, runVersion, a)));
+    if (actions.length || (batch.decisionOnly && receipts.length)) return { started, generation: state.generation, batch: { ...batch, actions, deliveries },
+      receipts: receipts.length ? boundedToolResults(receipts.map(projectedReceipt), 64_000) : undefined };
+  }
+  // A continuation model response may have been lost. Summarize durable receipts with
+  // tools disabled instead of asking a fresh model to recreate the old plan.
+  return { started, generation: state.generation, deliveries, receipts: receipts.length ? boundedToolResults(receipts.map(projectedReceipt), 64_000) : undefined };
+}

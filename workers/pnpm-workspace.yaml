@@ -1,0 +1,15 @@
+packages:
+  - "services/gateway"
+  - "services/admin-logs"
+  - "services/config-center"
+  - "services/core"
+  - "services/agent"
+  - "services/payment"
+  - "services/platform-integration"
+  - "services/content-automation"
+  - "services/bloghtml-preview"
+  - "packages/*"
+
+allowBuilds:
+  esbuild: true
+  workerd: true

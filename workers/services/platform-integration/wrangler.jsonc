@@ -1,0 +1,46 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "dinqor-platform-integration",
+  "main": "src/index.ts",
+  // Keep per-account OSS and integration settings managed in the Cloudflare dashboard.
+  "keep_vars": true,
+  "compatibility_date": "2026-10-10",
+  // Business settings (CSDN signing, mail, OSS) are edited in the admin runtime settings page.
+  // Deployment secrets here would be discarded by resolveRuntimeSettings, so only trust roots belong.
+  "secrets": { "required": ["INTERNAL_SERVICE_TOKEN", "CONTENT_AUTOMATION_SERVICE_TOKEN", "CORE_SERVICE_TOKEN", "PLATFORM_CREDENTIAL_ENCRYPTION_KEY"] },
+  "dev": { "port": 8790 },
+  "triggers": { "crons": ["* * * * *"] },
+  "observability": { "enabled": true },
+  "vars": {
+    "MAIL_FROM": "noreply@mail.dinqor.cn",
+    "JUEJIN_CATALOG_FRESHNESS_HOURS": "24",
+    "MCP_BLOG_ENABLED": "false",
+    "MCP_CSDN_ENABLED": "false",
+    "MCP_DUAL_ENABLED": "false",
+    "MCP_JUEJIN_ENABLED": "false",
+    "MCP_WECHAT_MP_ENABLED": "false",
+    "MCP_OAUTH_ENABLED": "false",
+    "PLATFORM_CSDN_PUBLISHING_ENABLED": "true",
+    "PLATFORM_JUEJIN_PUBLISHING_ENABLED": "true",
+    "PLATFORM_WECHAT_MP_PUBLISHING_ENABLED": "true",
+    "MCP_OAUTH_PUBLIC_BASE_URL": "https://api.xiaodongding.dpdns.org",
+    "ALIYUN_OSS_BUCKET": "dinqor",
+    "ALIYUN_OSS_ENDPOINT": "oss-cn-beijing.aliyuncs.com",
+    "ALIYUN_OSS_REGION": "cn-beijing",
+    "ALIYUN_OSS_LEGACY_BUCKET": "",
+    "PLATFORM_OSS_PREFIX": "platform-files",
+    "PLATFORM_FILE_ACCESS_URL": "/api/download",
+    "PLATFORM_PUBLIC_BASE_URL": "https://api.xiaodongding.dpdns.org",
+    // Hosted on dinqor-web (profile: aural-target); core lives on the dinqor account.
+    "CORE_SERVICE_URL": "https://dinqor-core.dinqor.workers.dev"
+  },
+  "services": [
+    { "binding": "CONTENT_AUTOMATION_SERVICE", "service": "dinqor-content-automation" }
+  ],
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "dinqor-platform-integration-local",
+    "database_id": "00000000-0000-0000-0000-000000000103",
+    "migrations_dir": "migrations"
+  }]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@dinqor/agent-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "test": "tsc --noEmit false --declaration false --outDir .test-build -p tsconfig.json && node --test tests/*.test.mjs && node --experimental-transform-types --no-warnings --import ./tests/support/register.mjs --test \"tests/*.test.ts\"",
+    "eval:offline": "node --experimental-transform-types --no-warnings --import ./tests/support/register.mjs --test tests/business-evals.test.ts tests/article-edit.test.ts tests/context-engine.test.ts tests/context-storage.test.ts tests/compaction.test.ts tests/tool-intent.test.ts tests/approval-continuation.test.ts tests/turn-recovery.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@dinqor/worker-runtime": "workspace:*",
+    "@pdf-lib/fontkit": "^1.1.1",
+    "buffer": "^6.0.3",
+    "docx": "^9.15.3",
+    "marked": "18.0.14",
+    "pdf-lib": "^1.17.1"
+  }
+}

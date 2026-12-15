@@ -1,0 +1,27 @@
+services:
+  storage:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      STORAGE_DB_PATH: /data/storage.db
+      DOCUMENT_CONVERTER_URL: http://document-converter:8080
+    volumes:
+      - storage-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "127.0.0.1:8090:8080"
+    networks: [default, converter]
+networks:
+  converter:
+    external: true
+    name: ${DOCUMENT_CONVERTER_NETWORK:-dinqor-document_converter}
+volumes:
+  storage-data:

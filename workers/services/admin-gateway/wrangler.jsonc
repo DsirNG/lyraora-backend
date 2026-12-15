@@ -1,0 +1,32 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "dinqor-admin-gateway",
+  "workers_dev": true,
+  "preview_urls": false,
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-10",
+  "ratelimits": [
+    { "name": "ADMIN_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } }
+  ],
+  "services": [
+    {
+      "binding": "ADMIN_AUTH_SERVICE",
+      "service": "dinqor-core",
+      "entrypoint": "AdminAuthV1"
+    },
+    {
+      "binding": "ADMIN_INGRESS",
+      "service": "dinqor-gateway",
+      "entrypoint": "AdminIngress"
+    }
+  ],
+  "dev": {
+    "port": 8798
+  },
+  "observability": {
+    "enabled": true
+  },
+  "placement": {
+    "region": "aws:ap-southeast-1"
+  }
+}

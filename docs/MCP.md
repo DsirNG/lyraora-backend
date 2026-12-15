@@ -1,7 +1,7 @@
 # Remote MCP Authorization
 
 DinQorAI exposes standard Streamable HTTP MCP resources at `/api/mcp`,
-`/api/mcp/csdn`, `/api/mcp/dual`, and `/api/mcp/juejin`. An external MCP host
+`/api/mcp/csdn`, `/api/mcp/dual`, `/api/mcp/juejin`, and `/api/mcp/wechat_mp`. An external MCP host
 needs only an endpoint URL. It discovers OAuth requirements from the HTTP 401
 challenge and the `/.well-known/oauth-protected-resource` metadata endpoint.
 

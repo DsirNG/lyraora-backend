@@ -25,11 +25,33 @@ target/
 *.temp
 *.tmp
 .DS_Store
+# scripts/migration/*.py 被门禁与扫描器导入时会在原地生成字节码缓存；
+# 它不进构建产物，但会让 `git add -A` 把 .pyc 提交进仓库。
+__pycache__/
+*.pyc
+# Working copy of the V9 refactoring plan. It is a reference document kept in the tree for the
+# agent to read, not a repo artifact -- and `git add -A docs` kept trying to commit it.
+docs/DinQorAI_*.md
 ### Local Config ###
 .env
-src/main/resources/application-local.yml
+# application-local.yml is auto-loaded and holds local secrets -- it must stay ignored.
+# Path follows the V9 §18 move of the application to apps/core-host/.
+apps/core-host/src/main/resources/application-local.yml
 .env.local
 .env.production
 .env.development
+.env.wave1
 
-
+# Local Wrangler email deployment snapshot (dependencies, cache, and logs).
+/.wrangler-email-deploy/
+/.wrangler/
+workers/.temp-*
+workers/.tmp-*
+workers/services/*/.admin-release.jsonc
+workers/services/*/.ppt-*.json
+workers/services/*/.ppt-*.jsonc
+workers/services/*/.release-current-*
+workers/services/*/.wrangler.security.deploy.jsonc
+workers/dinqorai-platform-connector_*.zip
+workers/.deploy.env
+workers/services/agent/.wrangler-stage-*/

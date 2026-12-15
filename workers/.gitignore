@@ -1,0 +1,17 @@
+node_modules/
+.wrangler/
+.dev.vars
+.deploy.env
+.alipay-sandbox.json
+**/.alipay-sandbox.json
+wrangler.local.jsonc
+services/*/.wrangler.local-*.jsonc
+services/*/.wrangler.deploy-*.jsonc
+.test-build/
+worker-configuration.d.ts
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+# Knowledge is explicitly outside the Cloudflare migration target.
+services/knowledge/
+/.alipay-sandbox.json

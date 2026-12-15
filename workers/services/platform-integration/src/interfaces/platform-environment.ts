@@ -1,0 +1,44 @@
+import type { D1Binding, ServiceEnvironment, WorkerServiceBinding } from "@dinqor/worker-runtime";
+import type { McpOAuthEnvironment } from "./mcp-oauth-environment.js";
+
+export interface PlatformEnvironment extends ServiceEnvironment, McpOAuthEnvironment {
+  DB: D1Binding;
+  PLATFORM_CREDENTIAL_ENCRYPTION_KEY?: string;
+  CONTENT_AUTOMATION_SERVICE_URL?: string;
+  CONTENT_AUTOMATION_SERVICE_TOKEN?: string;
+  CONTENT_AUTOMATION_SERVICE?: WorkerServiceBinding;
+  CORE_SERVICE_URL?: string;
+  CORE_SERVICE_TOKEN?: string;
+  CORE_SERVICE?: WorkerServiceBinding;
+  MCP_BLOG_ENABLED?: string;
+  MCP_CSDN_ENABLED?: string;
+  MCP_DUAL_ENABLED?: string;
+  MCP_JUEJIN_ENABLED?: string;
+  MCP_WECHAT_MP_ENABLED?: string;
+  PLATFORM_CSDN_API_KEY?: string;
+  PLATFORM_CSDN_WEB_CONSOLE_SECRET?: string;
+  PLATFORM_CSDN_ACCOUNT_API_KEY?: string;
+  PLATFORM_CSDN_ACCOUNT_API_SECRET?: string;
+  PLATFORM_CSDN_PUBLISHING_ENABLED?: string;
+  PLATFORM_JUEJIN_PUBLISHING_ENABLED?: string;
+  PLATFORM_WECHAT_MP_PUBLISHING_ENABLED?: string;
+  PLATFORM_OSS_PREFIX?: string;
+  PLATFORM_FILE_ACCESS_URL?: string;
+  PLATFORM_PUBLIC_BASE_URL?: string;
+  ALIYUN_OSS_ACCESS_KEY_ID?: string;
+  ALIYUN_OSS_ACCESS_KEY_SECRET?: string;
+  ALIYUN_OSS_ENDPOINT?: string;
+  ALIYUN_OSS_REGION?: string;
+  ALIYUN_OSS_BUCKET?: string;
+  ALIYUN_OSS_LEGACY_BUCKET?: string;
+  JUEJIN_API_BASE_URL?: string;
+  JUEJIN_DEFAULT_AID?: string;
+  JUEJIN_CATALOG_FRESHNESS_HOURS?: string;
+  WECHAT_MP_API_BASE_URL?: string;
+  WECHAT_MP_PROXY_TOKEN?: string;
+  WECHAT_MP_EGRESS_IP?: string;
+  WECHAT_MP_PUBLIC_WEBHOOK_BASE_URL?: string;
+  MAIL_CREDENTIAL_ENCRYPTION_KEY?: string;
+  RESEND_API_KEY?: string;
+  MAIL_FROM?: string;
+}

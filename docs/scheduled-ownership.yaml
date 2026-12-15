@@ -1,0 +1,400 @@
+# DinQorAI 微服务迁移 — 定时任务归属清单（人工填写语义）
+#
+# 机器键集合来源：docs/scheduled-inventory.yaml（scripts/migration/scan.py 扫描 @Scheduled）
+# CI 门禁 `scheduled-ownership-coverage` 校验：
+#   1. scheduled-inventory.yaml 中每个 id 都必须在本文件出现（覆盖率 100%）
+#   2. execution_mode / execution_scope 非空且取值合法
+#   3. execution_scope = global_once  → singleton_strategy 必须存在（不得为 none）
+#   4. execution_scope = per_instance → singleton_strategy 必须为 none / local_only
+#      （V9 §69：给 per_instance 加全局锁会让 N-1 个实例的本地状态永不刷新，
+#       而"不重复执行"的验收指标仍然通过 —— 这是一个不会失败的失败）
+#
+# execution_scope 双语义是 V9 的硬性字段（§67）：只写 singleton_strategy 不足以表达语义。
+
+generated_from: docs/scheduled-inventory.yaml
+
+# Wave 0A 扫描结果（14 项）+ Wave 1 Gateway denylist reconciler +
+# content-automation 安全状态对账 + legacy Redis 盘点 + Refresh 表行数观测 +
+# content-automation 计划调度 drain + Agent 安全状态对账 + Core 旧流 deadline drain +
+# Agent/content 长连接 deadline drain + MySQL 可靠性证据刷新 + Content 邮件提醒调度器 +
+# Platform CSDN/Juejin 授权清理，共 29 项。
+# 注意 `scanned` 必须等于 docs/scheduled-inventory.yaml 的 counts.total，
+# 由门禁 `inventory-integrity` 校验。
+# 两个 auth 清理任务在上一轮以 status: planned 登记；本轮实现后改为 active（不是新增条目）。
+counts:
+  scanned: 29
+  planned: 3
+  total: 29
+
+scheduled:
+  # ===================== Wave 0A 实际扫描到的 9 项 =====================
+
+  - id: agent-tool-invocation-reconciler
+    logical_owner: agent
+    current_deployment_owner: dinqor-agent
+    execution_mode: scheduled
+    execution_scope: global_once
+    singleton_strategy: mysql_shedlock
+    status: active
+    scan_ref: apps/agent/src/main/java/com/xander/lab/agent/application/AgentToolInvocationReconciler.java:50
+    notes: "工具轨迹按身份配对键的未知调用回收。现网已有 DB 原子领取 + 陈旧领取回收，换 ShedLock 时必须保留原语义。"
+
+  - id: agent-security-state-reconciler-reconcile
+    logical_owner: identity
+    current_deployment_owner: dinqor-agent
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentSecurityStateReconciler.java:68
+    notes: "Agent 每实例通过 core-host 内部同步 API 维护 deny cache 与 cursor；禁止全局锁，否则其他 Agent 实例不会刷新本地安全状态。"
+
+  - id: agent-security-state-reconciler-full-reconcile
+    logical_owner: identity
+    current_deployment_owner: dinqor-agent
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentSecurityStateReconciler.java:88
+    notes: "Agent 安全状态低频全量快照兜底，修复实例离线后增量游标落后导致的永久漏同步。"
+
+  - id: agent-stream-drainer
+    logical_owner: agent
+    current_deployment_owner: dinqor-agent
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentStreamDrainer.java:33
+    notes: "Wave 2 长连接 deadline drain；每个 Agent 实例独立关闭本机 SSE/WS，禁止用跨实例聚合值替代逐实例判据。"
+
+  - id: blog-content-plan-scheduler
+    logical_owner: publishing
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: global_once
+    singleton_strategy: mysql_shedlock
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/automation/infrastructure/BlogContentPlanScheduler.java:41
+    notes: "旧 core-host 调度器保留为 drain 回退；切换前必须先验证 content 调度器，再关闭本入口并收窄表权限。"
+
+  - id: content-blog-plan-scheduler
+    logical_owner: publishing
+    current_deployment_owner: dinqor-content-automation
+    execution_mode: scheduled
+    execution_scope: global_once
+    singleton_strategy: mysql_atomic_claim
+    status: active
+    scan_ref: apps/content-automation/src/main/java/com/xander/lab/automation/infrastructure/ContentBlogPlanScheduler.java:22
+    notes: "Wave 2 drain 调度器。多实例由 blog_content_plan 原子认领、blog_plan_run 唯一键和租约恢复保证每个触发只执行一次；默认关闭，旧 core-host 仍是回退入口。"
+
+  - id: content-email-reminder-scheduler
+    logical_owner: automation
+    current_deployment_owner: dinqor-content-automation
+    execution_mode: scheduled
+    execution_scope: global_once
+    singleton_strategy: mysql_shedlock
+    status: planned
+    scan_ref: apps/content-automation/src/main/java/com/xander/lab/automation/infrastructure/ContentEmailReminderScheduler.java:68
+    notes: "Wave 2 邮件提醒调度器。默认关闭；启用时必须同时开启 content-automation.shedlock，先通过 Core 内网邮件/计费窄契约做空库启动与重复认领验证，再按 drain 顺序关闭 Core 旧调度器。"
+
+  - id: content-automation-stream-drainer
+    logical_owner: automation
+    current_deployment_owner: dinqor-content-automation
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationStreamDrainer.java:33
+    notes: "Wave 2 长连接 deadline drain；每个 content-automation 实例独立关闭本机 SSE，SSE 先发送 stream-migrate 再结束。"
+
+  - id: email-reminder-scheduler
+    logical_owner: automation
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: global_once
+    singleton_strategy: mysql_shedlock
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/automation/infrastructure/EmailReminderScheduler.java:63
+
+  - id: core-legacy-stream-drainer
+    logical_owner: core
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/core/stream/CoreLegacyStreamDrainer.java:32
+    notes: "V9 §54 Phase 3。每个 Core 实例只排空本机旧 Agent/content SSE；不使用全局锁，也不影响仍由 Core 承载的 Studio SSE。"
+
+  - id: my-sql-reliability-state
+    logical_owner: operations
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/operations/mysqlreliability/MySqlReliabilityState.java:36
+    notes: "每个 Core 实例独立刷新部署侧 MySQL backup/restore 证据文件；不使用全局锁，证据缺失时指标保持 unknown。"
+
+  - id: csdn-authorization-service
+    logical_owner: integration
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/integration/mcp/csdn/application/CsdnAuthorizationService.java:388
+    notes: >-
+      V9 §71 要求「必须由 Wave 0A 的实际代码审查确认，不得默认填 global_once」。
+      代码审查结论：cleanupExpiredSessions() 在 synchronized(this) 内遍历**本实例内存**
+      的会话/队列（closeExpired()），随后 dispose 本实例持有的 RemoteWebDriver（Selenium sidecar）。
+      实例间不共享任何授权会话状态 → 必须 per_instance。若误填 global_once，
+      N-1 个实例上的 headless Chrome 永远不会被回收（泄漏），而验收指标仍显示"不重复执行"。
+
+  - id: platform-csdn-authorization-service
+    logical_owner: integration
+    current_deployment_owner: dinqor-platform-integration
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: planned
+    scan_ref: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformCsdnAuthorizationService.java:194
+    notes: >-
+      Platform 本地 CSDN 授权 Owner 的浏览器会话清理。授权槽、队列和 RemoteWebDriver
+      都是本实例状态，不能使用 ShedLock；启用前必须先完成 Selenium sidecar、凭据表写权限、
+      CSDN_CREDENTIAL_ENCRYPTION_KEY Secret 和 Gateway 切流验证。
+
+  - id: platform-juejin-authorization-service
+    logical_owner: integration
+    current_deployment_owner: dinqor-platform-integration
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: planned
+    scan_ref: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformJuejinAuthorizationService.java:193
+    notes: >-
+      Platform 本地 Juejin 授权 Owner 的浏览器会话清理。授权槽、队列和 RemoteWebDriver
+      都是本实例状态，不能使用 ShedLock；启用前必须先完成 Selenium sidecar、凭据表写权限、
+      JUEJIN_CREDENTIAL_ENCRYPTION_KEY Secret 和 Gateway 切流验证。
+
+  - id: juejin-authorization-service
+    logical_owner: integration
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/application/JuejinAuthorizationService.java:431
+    notes: "同 csdn-authorization-service，代码审查确认 per_instance（本实例内存队列 + 本实例 WebDriver）。"
+
+  - id: knowledge-upload-session-reaper
+    logical_owner: knowledgebase
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: global_once
+    singleton_strategy: mysql_shedlock
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeUploadSessionReaper.java:39
+
+  - id: recitation-worker
+    logical_owner: recitation
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: global_once
+    singleton_strategy: mysql_shedlock
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/recitation/application/RecitationWorker.java:39
+
+  - id: img2three-service
+    logical_owner: studio
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: global_once
+    singleton_strategy: mysql_shedlock
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/studio/application/Img2ThreeService.java:107
+    notes: "failAbandonedRunningTasks：回收超时未结束的 Img2Three 任务，操作的是 DB 行。"
+
+  - id: redis-health-monitor
+    logical_owner: observability
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: global_once
+    singleton_strategy: mysql_shedlock
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/operations/redishealth/RedisHealthMonitor.java:46
+    notes: >-
+      V9 §73：监控已移出 common，放在 operations.redishealth。当前用 synchronized +
+      实例字段（consecutiveFailures / outageNotified / lastAlertAttemptAt）做"每次故障只发一封邮件"
+      的去重。它不碰业务表，所以"DB 原子领取"那套救不了它，必须 ShedLock。
+      邮件依赖收窄为 integration-api 的 MailPort，具体 MailService implementation 仍留在 integration。
+
+  # ===================== V9 新增项（Wave 0A 设计，Wave 2 上线） =====================
+
+  - id: auth-refresh-history-cleanup
+    logical_owner: identity
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: global_once
+    singleton_strategy: mysql_shedlock
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/identity/application/AuthRefreshHistoryCleanup.java:85
+    notes: >-
+      V9 §41 / §42。DELETE FROM auth_refresh_token_history WHERE retained_until < now
+      ORDER BY retained_until LIMIT ?。删的是**共享**表行 → global_once（多实例同时删同一段
+      范围只会互相锁等待，换不来任何吞吐）。必须慢、必须小批：DELETE 持有索引范围锁，
+      而该表同时被轮换写入，一次 10,000 行的集中 DELETE 会让正常的 refresh 请求排队等锁。
+      依赖 idx_refresh_history_retained_until；缺了它这个 DELETE 会全表扫描。
+      每批独立事务由 AuthRefreshRetentionService 提供 —— 循环里刻意不加 @Transactional，
+      否则 20 批会合成一个长事务、且批间 sleep 期间一直持锁（4~8 秒），
+      而这一点没有任何功能性症状，只在生产高峰暴露。
+      §42 要求 DELETE 必须走 Primary：将来读写分离时本任务必须显式绑定主库数据源，
+      不得跟随只读路由。MySQL-backed ShedLock，避免清理任务本身依赖 Redis。
+      lockAtMostFor 暂定 PT5M（启发式，未按实测校准）。
+
+  - id: legacy-redis-metrics
+    logical_owner: identity
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/identity/application/LegacyRedisMetrics.java:65
+    notes: "V9 §58/§59。每个 core-host 实例低频 SCAN 自己连接的 Redis，盘点 login:token:* 与 login:user_tokens:* 的存量；属于观测本地连接视图的 per_instance 任务，禁止全局 ShedLock。"
+
+  - id: refresh-storage-metrics
+    logical_owner: identity
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshStorageMetrics.java:42
+    notes: "V9 §87。每个 core-host 实例低频只读统计 Refresh Session / History 行数并保留最近一次成功值；SQL 不放在 Micrometer scrape 回调中，禁止全局 ShedLock。"
+
+  - id: auth-refresh-ciphertext-cleanup
+    logical_owner: identity
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: global_once
+    singleton_strategy: mysql_shedlock
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/identity/application/AuthRefreshCiphertextCleanup.java:70
+    notes: >-
+      V9 §41 / §43。UPDATE auth_refresh_token_history SET successor_token_ciphertext = NULL
+      WHERE successor_ciphertext_expires_at < now AND successor_token_ciphertext IS NOT NULL。
+      只清空字节、不删行 —— 密文窗口（秒级）远短于 Reuse 判定窗口（retained_until，24h），
+      删行会让这段时间里的真实盗用无法被识别（§39 分支 3 依赖行还在）。
+      **本任务不承担任何安全语义**：§43 明确「即使物理字段晚几十秒清空，业务代码也必须在
+      grace 到期后拒绝返回」。代码侧已按此实现（重放路径解密前先问 isCiphertextReadable），
+      所以本任务停摆、甚至被误删，都不会让过期密文重新可用。
+      这条区分必须保留：一旦有人把它"优化"成安全边界（改成"密文为空即当作已过期"），
+      任务停摆就变成了一个可利用的窗口。依赖 idx_refresh_history_ciphertext_expires。
+      lockAtMostFor 暂定 PT2M（启发式，未按实测校准）。
+
+  - id: security-denylist-reconciler-gateway
+    logical_owner: identity
+    current_deployment_owner: dinqor-gateway
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/gateway/src/main/java/com/xander/lab/gateway/SecurityDenylistReconcilerGateway.java:64
+    notes: "V9 §69 / §70。每个 Gateway 实例通过 core-host 内部同步 API 维护自己的 deny cache 与 cursor；启动快照 + watermark 后重放，运行期 1.5 秒增量对账并低频全量校准。禁止全局 ShedLock。"
+
+  - id: content-security-state-reconciler-reconcile
+    logical_owner: identity
+    current_deployment_owner: dinqor-content-automation
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/content-automation/src/main/java/com/xander/lab/automation/infrastructure/ContentSecurityStateReconciler.java:68
+    notes: "V9 §69 / §70。content-automation 每实例通过 core-host 内部同步 API 维护自己的 deny cache 与 cursor；不使用全局 ShedLock。"
+
+  - id: content-security-state-reconciler-full-reconcile
+    logical_owner: identity
+    current_deployment_owner: dinqor-content-automation
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/content-automation/src/main/java/com/xander/lab/automation/infrastructure/ContentSecurityStateReconciler.java:88
+    notes: "content-automation 安全状态低频全量快照兜底，与增量对账同属 per_instance。"
+
+  - id: security-state-reconciler-reconcile
+    logical_owner: identity
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/identity/application/SecurityStateReconciler.java:95
+    deployment_hosts:
+      - host: dinqor-core-host
+        effective_from: wave0a
+        reason: "承载 agent SSE/WS、automation SSE、blogagent SSE；Wave 2 之后、Wave 3 之前仍承载 studio 的 Img2Three SSE。"
+      - host: dinqor-agent
+        effective_from: wave2
+      - host: dinqor-content-automation
+        effective_from: wave2
+      - host: dinqor-studio
+        effective_from: wave3
+    notes: >-
+      V9 §69 / §70：增量拉取（change_seq > 本实例自己的游标），1.5 秒一次。
+      interval 由 §28.3 的 5 秒预算倒推 ——「事件产生 → 到达宿主」预算 <= 2 秒。
+      禁止全局 ShedLock，理由见本文件头部第 4 条（会让 N-1 个实例永不刷新）。
+      封禁的两条手段都挂在它身上：手段 A（closeAll 主动断开）在本方法内，
+      手段 B（每帧出站前 O(1) 校验）在 8 个流宿主的发送边界。
+
+  - id: security-state-reconciler-full-reconcile
+    logical_owner: identity
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: per_instance
+    singleton_strategy: none
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/identity/application/SecurityStateReconciler.java:147
+    notes: >-
+      低频全量对账兜底（5 分钟）。实例长时间离线后，本地游标可能落后于已被清理的历史区间，
+      此时增量拉取会永久漏掉那一段 —— 全量刷新（listDisabled + replaceAll）保证最终收敛。
+      与增量同为一个类，因此同为 per_instance。
+
+  - id: security-event-outbox-publisher
+    logical_owner: identity
+    current_deployment_owner: dinqor-core-host
+    execution_mode: scheduled
+    execution_scope: global_once
+    singleton_strategy: mysql_shedlock
+    status: active
+    scan_ref: apps/core-host/src/main/java/com/xander/lab/identity/application/SecurityEventOutboxPublisher.java:123
+    notes: >-
+      V9 §27 的快路径：消费 security_event_outbox 并投递。
+      **为什么是 global_once 而不是 per_instance**：本任务领取的是共享的发件箱行，
+      投递成功后要把行标成 PUBLISHED —— 领取/标记状态是所有实例共用的，
+      执行体只能有一个，否则 N 个实例各自领取同一批行、各自标记，
+      "已投递"变成 N 份互相矛盾的判断。跨实例传播是"投递目标"的事（Wave 1 换 Redis PubSub），
+      不是调度器的事。
+      ⚠️ Wave 0A 能力边界：投递目标是本实例安全平面，所以快路径当前只对抢到锁的实例生效，
+      其余实例仍靠 security-state-reconciler-* 在 1.5 秒内收敛（仍在 §28.3 的 5 秒预算内）。
+      本任务当前还承担"让发件箱有界"的职责 —— 没有消费者时该表会无界增长。
+      lockAtMostFor 暂定 PT1M（启发式，未按实测校准）。
+      锁名必须与 @SchedulerLock(name=...) 完全一致，由门禁 `scheduler-lock-scope-consistency` 校验。
+
+# ===================== 判定规则（取代固定清单，V9 §52） =====================
+rule:
+  statement: >-
+    任一当前部署单元，凡其承载的业务域中存在 SSE/WS，都必须维护 Security Local Cache，
+    并在 Wave 2 Staging 中验证封禁生效。
+  derived_hosts:
+    - dinqor-gateway
+    - dinqor-core-host
+    - dinqor-agent
+    - dinqor-content-automation
+    - dinqor-studio
+  stream_hosts_by_wave:
+    - wave1: [dinqor-gateway, dinqor-core-host]
+    - wave2: [dinqor-gateway, dinqor-core-host, dinqor-agent, dinqor-content-automation]
+    - wave3+: [dinqor-gateway, dinqor-core-host, dinqor-agent, dinqor-content-automation, dinqor-studio]

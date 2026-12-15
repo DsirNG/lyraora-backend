@@ -1,0 +1,33 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "dinqor-payment",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-10",
+  "compatibility_flags": ["nodejs_compat"],
+  "alias": {
+    "urllib": "./src/mappers/alipay-fetch-transport.ts",
+    "node:util": "./src/mappers/alipay-node-util.js"
+  },
+  // Business settings (such as the virtual-pay message token) are edited in the admin runtime
+  // settings page; deployment secrets for them would be discarded by resolveRuntimeSettings.
+  "secrets": {
+    "required": [
+      "INTERNAL_SERVICE_TOKEN",
+      "PAYMENT_SETTINGS_ENCRYPTION_KEY",
+      "CORE_SERVICE_URL",
+      "CORE_SERVICE_TOKEN"
+    ]
+  },
+  "dev": { "port": 8794 },
+  "services": [
+    { "binding": "CORE_SERVICE", "service": "dinqor-core" }
+  ],
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": true },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "dinqor-payment-local",
+    "database_id": "00000000-0000-0000-0000-000000000107",
+    "migrations_dir": "migrations"
+  }]
+}

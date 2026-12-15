@@ -7,7 +7,7 @@ external MCP client one endpoint URL, and the client can discover tools and
 complete user authorization without knowing DinQorAI source code, receiving
 a shared server secret, or manually creating a client secret.
 
-The server keeps three independent product capabilities:
+The server keeps four independent product capabilities plus their composition:
 
 | Capability | Endpoint | Ownership |
 | --- | --- | --- |
@@ -15,6 +15,7 @@ The server keeps three independent product capabilities:
 | CSDN MCP | `/api/mcp/csdn` | CSDN account authorization and owned-post sync |
 | Dual publish MCP | `/api/mcp/dual` | Composition of the two capabilities |
 | Juejin MCP | `/api/mcp/juejin` | Juejin account status and owned-post publish |
+| WeChat MP MCP | `/api/mcp/wechat_mp` | WeChat Official Account binding status and owned-post draft sync |
 
 The dual server orchestrates the blog and CSDN application services. It never
 reads CSDN credentials. CSDN credentials remain encrypted and scoped by the
@@ -103,9 +104,12 @@ Scopes are capability-based and granted per external OAuth client:
 | `publish:dual` | Publish an article to the local blog and then CSDN |
 | `juejin:status` | Read the current user's Juejin authorization state |
 | `juejin:publish` | Publish articles or owned posts to Juejin |
+| `wechat_mp:status` | Read the current user's WeChat Official Account binding state |
+| `wechat_mp:publish` | Synchronize owned posts into the bound Official Account draft box |
 
 `/api/mcp` accepts the blog scopes, `/api/mcp/csdn` accepts CSDN scopes,
-`/api/mcp/juejin` accepts the Juejin scopes, and `/api/mcp/dual` requires
+`/api/mcp/juejin` accepts the Juejin scopes, `/api/mcp/wechat_mp` accepts the
+WeChat MP scopes, and `/api/mcp/dual` requires
 `publish:dual` plus the effective blog and CSDN write permissions. The dual
 endpoint may request these as one consent bundle but the token persists the
 individual scopes for auditability.

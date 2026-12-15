@@ -1,0 +1,1005 @@
+# DinQorAI 微服务迁移 — 鉴权策略清单（人工填写语义）
+#
+# 来源：apps/core-host/src/main/java/com/xander/lab/identity/security/AuthInterceptor.java
+#       （全局唯一鉴权点，84 条 METHOD:/api/path 显式白名单 + 4 条前缀规则 + 兜底）
+#       + agent/api/AgentWebSocketConfig.java（WS 握手，独立拦截器）
+#       + 各 McpServerConfiguration（Servlet 注册，独立鉴权体系）
+#
+# 本文件是 Gateway 鉴权与授权的**唯一真源**（V9 §10）：
+#   - v1/v2 双轨期间同时覆盖两代路由
+#   - 禁止各服务各存一份白名单
+#   - 禁止前缀级粗放放行（如 PUBLIC GET /api/v2/content/**）
+#
+# CI 门禁：
+#   `auth-policy-coverage`      — route-inventory.yaml 中每个端点都必须被某条规则匹配
+#   `auth-policy-token-location`— 每个 SSE/WS 端点必须有显式的 token_location
+#
+# token_location 取值（V9 §10 要求该维度必需）：
+#   header             仅 Authorization: Bearer 头
+#   query              仅查询参数（无 Header 通道）
+#   header_or_query    优先 Header，回退 ?token=
+#   n/a                不适用（无需身份）
+#
+# 注意：V9 §10 示例把 WS 写成 `token_location: query`。实际代码事实是
+# AgentStreamAuthHandshakeInterceptor **优先取 Authorization 头，取不到才回退 ?token=**
+# （注释原文：「Token 优先取 Authorization 头（与 HTTP 通道一致），iOS 等客户端可回退到
+# token 查询参数」）。若策略模型只写 query，会与实现不符；因此本文件写 header_or_query，
+# 既保留 §10 要表达的"必须允许 query 路径"，又不丢掉 Header 优先这一既有能力。
+
+# ===================== 评估顺序（必须与 AuthInterceptor.preHandle 一致） =====================
+evaluation_order:
+  - 1-preflight-options
+  - 2-mcp-oauth-endpoints
+  - 3-excluded-independent-auth
+  - 4-admin-prefix
+  - 5-knowledge-base-prefix
+  - 6-explicit-private-get
+  - 7-explicit-public-write
+  - 8-public-get-list
+  - 9-protected-write-list
+  - 10-default
+
+# ===================== 1. 预检请求 =====================
+preflight:
+  match:
+    method: OPTIONS
+    path: /**
+  access: public
+  identity_mode: optional
+  token_location: n/a
+  note: "OPTIONS 不携带凭据，由 CORS 配置决定放行。必须早于 /api/admin 分支提前返回，否则真实请求会被拦截。"
+
+# ===================== 2. MCP OAuth API 与用户管理接口 =====================
+# 这些精确路由必须早于 /api/mcp/** 的独立 OAuth transport 排除规则。
+mcp_oauth:
+  - id: mcp-oauth-authorize-entry
+    match: {method: GET, path: /api/mcp/oauth/authorize}
+    access: public
+    identity_mode: none
+    token_location: n/a
+    note: "外部 MCP 客户端的 OAuth 授权入口；后续 consent 页面再要求 DinQorAI 用户登录。"
+  - id: mcp-oauth-consent-request
+    match: {method: GET, path_pattern: /api/mcp/oauth/authorize/requests/*}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    note: "用户查看自己的 MCP OAuth consent 请求。"
+  - id: mcp-oauth-consent-approve
+    match: {method: POST, path_pattern: /api/mcp/oauth/authorize/requests/*/approve}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    note: "用户批准自己的 MCP OAuth consent 请求。"
+  - id: mcp-oauth-consent-deny
+    match: {method: POST, path_pattern: /api/mcp/oauth/authorize/requests/*/deny}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    note: "用户拒绝自己的 MCP OAuth consent 请求。"
+  - id: mcp-oauth-clients-list
+    match: {method: GET, path: /api/mcp/oauth/clients}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    note: "列出当前 DinQorAI 用户已授权的 MCP 客户端。"
+  - id: mcp-oauth-client-revoke
+    match: {method: DELETE, path_pattern: /api/mcp/oauth/clients/*}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    note: "用户撤销自己的 MCP 客户端授权。"
+  - id: mcp-oauth-client-register
+    match: {method: POST, path: /api/mcp/oauth/register}
+    access: public
+    identity_mode: none
+    token_location: n/a
+    note: "OAuth 动态客户端注册，不使用 DinQorAI 用户 JWT。"
+  - id: mcp-oauth-token
+    match: {method: POST, path: /api/mcp/oauth/token}
+    access: public
+    identity_mode: none
+    token_location: n/a
+    note: "OAuth code/refresh token 交换端点，不使用 DinQorAI 用户 JWT。"
+  - id: mcp-oauth-revoke
+    match: {method: POST, path: /api/mcp/oauth/revoke}
+    access: public
+    identity_mode: none
+    token_location: n/a
+    note: "OAuth token 撤销端点，不使用 DinQorAI 用户 JWT。"
+
+# ===================== 3. 完全排除的路径（独立鉴权体系） =====================
+# 语义：path.contains(pattern)，不是前缀匹配。
+excluded:
+  - id: excluded-alipay-notify
+    match: {method: POST, path: /api/alipay/notify}
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "支付宝精确通知路由，Payment 独立验签并校验应用、收款主体、金额与订单；其他支付接口要求登录。"
+  - id: excluded-auth-endpoints
+    match:
+      method: ANY
+      path_contains: /api/auth/
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "登录 / 注册 / 刷新 / 登出自身就是鉴权入口。"
+  - id: excluded-virtualpay-notify
+    match:
+      method: ANY
+      path_contains: /api/virtual-pay/notify
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "第三方支付回调，走独立签名校验，不能要求登录态。**必须按 ANY 匹配**：路径上同时存在 GET /api/virtual-pay/notify（verifyNotifyUrl 探活）与 POST /api/virtual-pay/notify（真实回调），只按 POST 排除会让 GET 落到兜底规则。"
+  - id: excluded-mcp-transport
+    match:
+      method: ANY
+      path_contains: /api/mcp
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "MCP 入站传输（Streamable HTTP），走 OAuth + PKCE + Scope，不套业务 JWT。含 /api/mcp、/api/mcp/csdn、/api/mcp/dual、/api/mcp/juejin、/api/mcp/wechat_mp。"
+  - id: excluded-mcp-root-transport
+    match:
+      method: ANY
+      path: /mcp
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "MCP 规范根端点，走 OAuth + PKCE + Scope，不套业务 JWT；/api/mcp 作为兼容路径保留。"
+  - id: excluded-platform-extension-completion
+    match:
+      method: POST
+      path_pattern: /api/publishing/*/authorization/extension/*/complete
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "浏览器扩展只持有绑定单个、短时授权任务的一次性令牌，平台 Integration Worker 独立校验；不使用 DinQor 登录 JWT。"
+  - id: excluded-miniprogram-release-claim
+    match:
+      method: POST
+      path_pattern: /api/miniprogram-release/jobs/*/claim
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "GitHub Actions 构建器持单次任务短时 Bearer 令牌向 Platform Integration Worker 一次性领取微信上传私钥，不使用 DinQor 登录 JWT。"
+  - id: excluded-miniprogram-release-complete
+    match:
+      method: POST
+      path_pattern: /api/miniprogram-release/jobs/*/complete
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "GitHub Actions 构建器持同一任务短时 Bearer 令牌回传预览二维码与发布结果，由 Platform Integration Worker 独立校验。"
+  - id: excluded-wechat-mp-webhook
+    match:
+      method: ANY
+      path_contains: /api/wechat-mp/webhook/
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "微信公众平台服务器推送回调（GET 探活验签与 POST 被动消息），由 Platform Integration 独立做 SHA-1 常量时间签名校验，不使用 DinQor 登录 JWT。"
+  - id: excluded-studio-preview
+    match:
+      method: ANY
+      path_contains: /api/studio/preview/
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "已由第 7 组 GET 公开列表覆盖 GET；此处排除 POST 等其余方法。"
+  - id: excluded-swagger
+    match:
+      method: ANY
+      path_contains: /swagger-ui
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+  - id: excluded-openapi-docs
+    match:
+      method: ANY
+      path_contains: /v3/api-docs
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+  - id: excluded-security-state-sync
+    match:
+      method: ANY
+      path_prefix: /internal/security-state/
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "Gateway 不套业务 JWT；core-host 内网 API 另用 X-DinQor-Internal-Token 且默认关闭。"
+  - id: excluded-platform-credential-status-sync
+    match:
+      method: ANY
+      path_prefix: /internal/integration/platform-credentials/
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "Core 凭证状态只读内网边界，另用 X-DinQor-Internal-Token 且默认关闭，不套业务 JWT。"
+  - id: excluded-platform-credential-status-bridge
+    match:
+      method: ANY
+      path_prefix: /internal/platform-integration/platform-credentials/
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "Platform → Core 凭证状态桥，另用 X-DinQor-Internal-Token 且默认关闭，不套业务 JWT。"
+  - id: excluded-file-read-core
+    match:
+      method: ANY
+      path_prefix: /internal/integration/files/
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "Core 文件读取执行边界只接受 X-DinQor-Internal-Token，默认关闭，不套业务 JWT。"
+  - id: excluded-file-read-platform-bridge
+    match:
+      method: ANY
+      path_prefix: /internal/platform-integration/files/
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "Platform → Core 文件读取桥只接受内部令牌，默认关闭，不套业务 JWT。"
+  - id: excluded-content-publishing-create
+    match:
+      method: ANY
+      path_prefix: /internal/content/blog-posts/
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "Content-Automation → Core 发文执行边界只接受 X-DinQor-Internal-Token，默认关闭，不套业务 JWT。"
+  - id: excluded-content-automation-mail
+    match:
+      method: ANY
+      path_prefix: /internal/automation/mail/
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "Content-Automation → Core 已渲染邮件投递边界只接受 X-DinQor-Internal-Token，默认关闭，不套业务 JWT。"
+  - id: excluded-content-automation-billing
+    match:
+      method: ANY
+      path_prefix: /internal/automation/billing/
+    access: excluded
+    identity_mode: none
+    token_location: n/a
+    note: "Content-Automation → Core 邮件提醒一口价计费边界只接受 X-DinQor-Internal-Token，默认关闭，不套业务 JWT。"
+
+# ===================== 3. 管理后台 =====================
+# 必须在公开 GET 分支之前判断。
+prefix_rules:
+  - id: alipay-private
+    match: {method: ANY, path_prefix: /api/alipay/}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+  - id: authenticator-private
+    match: {method: ANY, path_prefix: /api/authenticator/}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    note: "用户个人 2FA 令牌库整段要求登录，所有查询与变更严格按当前登录用户隔离。"
+  - id: admin-console
+    match:
+      method: ANY
+      path_prefix: /api/admin/
+    access: admin
+    identity_mode: required
+    token_location: header
+    owner: admin
+    versions: [v1]
+    note: "先走普通登录校验，再校验 JWT 内 role == ADMIN，其余角色一律 403。token 过期/签名变化按未登录（401）处理，避免 403 泄露角色信息。"
+  - id: hot-topics-private
+    match:
+      method: ANY
+      path_prefix: /api/hot-topics/
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    owner: automation
+    versions: [v1]
+    note: "今日爆款选题整段要求登录：榜单判定含账号方向，保存的选题严格按当前登录用户隔离。"
+  - id: knowledge-base-private
+    match:
+      method: ANY
+      path_prefix: /api/knowledge-base/
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    owner: knowledgebase
+    versions: [v1]
+    note: "整段要求登录，而不是逐条登记路由 —— 未匹配的 GET 默认公开，逐条登记一旦漏一条就会静默泄露某个用户的文件内容。"
+
+# ===================== 4. 显式私有 GET（优先于公开 GET 列表） =====================
+explicit_private_get:
+  - id: payment-handoff-read
+    match: {method: GET, path_pattern: /api/payment-handoffs/*}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    note: "支付扫码意图仅对创建账号可见，不承载登录凭据或支付授权。"
+  - id: blog-post-publish-status
+    match:
+      method: GET
+      path: /api/blog/posts/publish-status
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    owner: publishing
+    versions: [v1]
+    note: "会被 GET_PUBLIC_PATTERNS 的 /api/blog/posts/* 通配命中，所以必须在公开分支之前特判。"
+  - id: blog-post-mine
+    match:
+      method: GET
+      path: /api/blog/posts/mine
+      path_prefix_also: /api/blog/posts/mine/
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    owner: publishing
+    versions: [v1]
+  - id: blog-post-mine-platform-article-delete
+    match: {method: DELETE, path_pattern: /api/blog/posts/mine/*/articles}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    owner: publishing
+    versions: [v1]
+    note: "删除平台账号下的文章；平台上的文章可能从没经过本站，所以不按本站文章 id 路由。"
+
+# ===================== 5. 显式公开写操作 =====================
+explicit_public_write:
+  - id: blog-post-view
+    match:
+      method: POST
+      path_pattern: /api/blog/posts/*/view
+    access: public
+    identity_mode: optional
+    token_location: header
+    owner: publishing
+    versions: [v1]
+    note: "浏览计数，匿名可写，按 IP 去重。带 Token 时仍解析身份。"
+  - id: components-share
+    match:
+      method: POST
+      path: /api/components/share
+    access: public
+    identity_mode: optional
+    token_location: header
+    owner: components
+    versions: [v1]
+  - id: blog-html-preview-create
+    match:
+      method: POST
+      path: /api/blog-html/previews
+    access: public
+    identity_mode: optional
+    token_location: header
+    owner: bloghtml
+    versions: [v1]
+    note: "匿名 HTML 预览会话创建，由服务端按 IP 限流。"
+
+# ===================== 6. 公开 GET 列表（access=public + identity_mode=optional） =====================
+# 语义：匿名可访问，但带 Token 时仍解析身份（保留 trySetUserContext 语义）。
+public_get:
+  - id: agent-config-read
+    match: {method: GET, path: /api/agent/config}
+    owner: agent
+    access: public
+    identity_mode: optional
+    note: "读取智能体对话显示开关；未登录返回默认关闭，已登录结合管理端总开关与用户偏好计算小程序对话开关。"
+  # 插件第三方 OAuth 回调：浏览器从 GitHub/Google 重定向而来，不携带 Authorization 头，必须匿名可达。
+  # 该端点只做 302 转发到固定的前端域名，不改状态；真正的授权完成由登录用户调用受保护的 POST /api/agent/plugins/oauth/complete。
+  - id: agent-plugin-oauth-callback-github
+    match: {method: GET, path: /api/auth/github/callback}
+    owner: agent
+    access: public
+    identity_mode: none
+  - id: agent-plugin-oauth-callback-google
+    match: {method: GET, path: /api/auth/google/callback}
+    owner: agent
+    access: public
+    identity_mode: none
+  # Notion 的 connection 设置里登记的 redirect URI 就是 /api/oauth/notion/callback，语义与上面两条相同。
+  - id: agent-plugin-oauth-callback-notion
+    match: {method: GET, path: /api/oauth/notion/callback}
+    owner: agent
+    access: public
+    identity_mode: none
+  - id: blog-media-public-image
+    match: {method: GET, path_prefix: /api/public/blog/media/}
+    owner: publishing
+    access: public
+    identity_mode: none
+  - id: platform-file-public-image
+    match: {method: GET, path_prefix: /api/public/files/}
+    owner: integration
+    access: public
+    identity_mode: none
+  - id: blog-posts-list
+    match: {method: GET, path: /api/blog/posts}
+    owner: publishing
+  - id: blog-post-detail
+    match: {method: GET, path_pattern: /api/blog/posts/*}
+    owner: publishing
+  - id: blog-categories
+    match: {method: GET, path: /api/blog/categories}
+    owner: publishing
+  - id: blog-tags
+    match: {method: GET, path: /api/blog/tags}
+    owner: publishing
+  - id: blog-tags-popular
+    match: {method: GET, path: /api/blog/tags/popular}
+    owner: publishing
+  - id: blog-posts-recent
+    match: {method: GET, path: /api/blog/posts/recent}
+    owner: publishing
+  - id: components-menu
+    match: {method: GET, path: /api/components/menu}
+    owner: components
+  - id: components-detail
+    match: {method: GET, path_pattern: /api/components/*}
+    owner: components
+  - id: legacy-component-items
+    match: {method: GET, path: /api/component/items}
+    owner: components
+    stale: true
+    note: "白名单失效条目：代码中不存在对应 Controller（实际是 /api/components/**）。Wave 1 生成 v2 清单时必须删除，不要继承。"
+  - id: legacy-component-item-detail
+    match: {method: GET, path_pattern: /api/component/items/*}
+    owner: components
+    stale: true
+  - id: legacy-component-categories
+    match: {method: GET, path: /api/component/categories}
+    owner: components
+    stale: true
+  - id: legacy-component-tags
+    match: {method: GET, path: /api/component/tags}
+    owner: components
+    stale: true
+  - id: studio-preview
+    match: {method: GET, path_pattern: /api/studio/preview/*}
+    owner: studio
+    stale: true
+    note: "白名单失效条目：代码中实际为 /api/flow/**、/api/img2three/tasks/**。"
+  - id: studio-project-public
+    match: {method: GET, path_pattern: /api/studio/project/*}
+    owner: studio
+    stale: true
+  - id: agent-shared-conversation
+    match: {method: GET, path_pattern: /api/agent/conversations/shared/*}
+    owner: agent
+    note: "对话分享链接匿名可读。"
+  - id: local-storage-download
+    match: {method: GET, path_pattern: /api/download/*}
+    owner: integration
+    note: "PlatformFileReadController 提供公开兼容入口；本地存储文件以不可猜测的 UUID 文件名分享（博客配图、头像需匿名展示），读取执行经 Core 内部令牌桥。"
+  - id: export-csv
+    match: {method: GET, path: /api/export/csv}
+    owner: publishing
+    note: "PlatformFileReadController 提供公开兼容入口，CSV 读取执行经 Core 内部令牌桥；当前返回模拟数据，供前端 download() 演示。"
+  - id: export-excel
+    match: {method: GET, path: /api/export/excel}
+    owner: publishing
+    note: "PlatformFileReadController 提供公开兼容入口，Excel 读取执行经 Core 内部令牌桥。"
+
+# ===================== 6b. 非 /api 前缀的公开路由（显式登记，避免兜底误放） =====================
+public_non_api:
+  - id: oauth-authorization-server-metadata
+    match: {method: GET, path: /.well-known/oauth-authorization-server}
+    owner: integration
+    access: public
+    identity_mode: none
+    token_location: n/a
+    note: "MCP OAuth 发现端点（RFC 8414），客户端必须先无凭据读取。"
+  - id: oauth-protected-resource-metadata
+    match: {method: GET, path: /.well-known/oauth-protected-resource}
+    owner: integration
+    access: public
+    identity_mode: none
+    token_location: n/a
+    note: "MCP 受保护资源元数据（RFC 9728）。"
+  - id: virtualpay-product-catalog
+    match: {method: GET, path: /api/virtual-pay/products}
+    owner: virtualpay
+    access: public
+    identity_mode: optional
+    token_location: header
+    note: "虚拟支付商品目录公开（订单创建、对账、私有订单状态仍需登录）。"
+  - id: bloghtml-sandbox-page
+    match: {method: GET, path_pattern: /blog-html/*/raw}
+    owner: bloghtml
+    access: public
+    identity_mode: none
+    token_location: n/a
+    note: "沙箱页面路由故意放在 /api 之外，让 iframe 无需鉴权/CORS/Cookie 即可加载；CSP frame-ancestors 限制可嵌入站点。"
+  - id: health-check
+    match: {method: GET, path: /health}
+    owner: shared-kernel
+    access: public
+    identity_mode: none
+    token_location: n/a
+    note: "自定义健康检查。Wave 1 接入 Actuator 后由 /actuator/health 取代，届时本条目进入退场流程。"
+  - id: health-ready-check
+    match: {method: GET, path: /health/ready}
+    owner: shared-kernel
+    access: public
+    identity_mode: none
+    token_location: n/a
+    note: "就绪探针（V11 §27.1 第 9 步）：安全平面 READY 之前返回 503，部署侧的就绪探针指向这里。刻意用精确 path 而不是 /health/* 前缀，避免将来任何新增的 /health/... 路由被顺带公开。"
+
+# ===================== 7. 需要登录的写操作（含私有读） =====================
+protected:
+  - id: payment-handoff-create
+    match: {method: POST, path: /api/payment-handoffs}
+    owner: identity
+  - id: payment-handoff-attach
+    match: {method: POST, path_pattern: /api/payment-handoffs/*}
+    owner: identity
+  - id: juejin-connection-test
+    match: {method: POST, path: /api/publishing/juejin/connection/test}
+    owner: integration
+    note: "仅使用当前用户的已保存掘金凭据调用登录态账号接口。"
+  - id: csdn-connection-test
+    match: {method: POST, path: /api/publishing/csdn/connection/test}
+    owner: integration
+    note: "仅使用当前用户的已保存 CSDN 凭据调用登录态账号接口。"
+  - id: wechat-mp-connection-test
+    match: {method: POST, path: /api/publishing/wechat_mp/connection/test}
+    owner: integration
+    note: "仅返回当前用户已授权微信公众号账号资料。"
+  - id: platform-connections-list
+    match: {method: GET, path: /api/platform-connections}
+    owner: integration
+    note: "返回当前登录用户自己的平台绑定状态汇总。"
+  - id: platform-extension-authorization-cancel
+    match: {method: POST, path_pattern: /api/publishing/*/authorization/extension/*/cancel}
+    owner: integration
+  - id: virtualpay-order-list
+    match: {method: GET, path: /api/virtual-pay/orders}
+    owner: virtualpay
+  - id: virtualpay-refund-read
+    match: {method: GET, path_pattern: /api/virtual-pay/orders/*/*}
+    owner: virtualpay
+  - id: virtualpay-refund-write
+    match: {method: POST, path_pattern: /api/virtual-pay/orders/*/refund}
+    owner: virtualpay
+  - id: virtualpay-order-create
+    match: {method: POST, path: /api/virtual-pay/orders}
+    owner: virtualpay
+  - id: virtualpay-order-create-sub
+    match: {method: POST, path_pattern: /api/virtual-pay/orders/*}
+    owner: virtualpay
+  - id: virtualpay-order-status
+    match: {method: GET, path_pattern: /api/virtual-pay/orders/*}
+    owner: virtualpay
+  - id: blog-post-create
+    match: {method: POST, path: /api/blog/posts}
+    owner: publishing
+    note: "Content-Automation 已提供可控公开入口；开关关闭时由 Core 旧入口继续兼容。"
+  - id: blog-post-update
+    match: {method: PUT, path_pattern: /api/blog/posts/*}
+    owner: publishing
+  - id: blog-post-patch
+    match: {method: PATCH, path_pattern: /api/blog/posts/*}
+    owner: publishing
+  - id: blog-post-delete
+    match: {method: DELETE, path_pattern: /api/blog/posts/*}
+    owner: publishing
+  - id: blog-post-publish-sync
+    match: {method: POST, path_pattern: /api/blog/posts/*}
+    owner: integration
+    note: "Platform 接管 CSDN / 掘金同步入口；兼容期实际供应商写入经唯一 Core 内部桥执行。公开的浏览计数 /view 在其上方特判。"
+  - id: blog-media-upload
+    match: {method: POST, path: /api/blog/media/images}
+    owner: publishing
+  - id: blog-media-list
+    match: {method: GET, path: /api/blog/media/images}
+    owner: publishing
+  - id: blog-media-agent-gallery
+    match: {method: GET, path: /api/blog/media/images/agent}
+    owner: publishing
+    note: "智能体生成图片画廊属于用户私有素材。"
+  - id: blog-agent-task-create
+    match: {method: POST, path: /api/blog-agent/tasks}
+    owner: blogagent
+  - id: blog-agent-task-action
+    match: {method: POST, path_pattern: /api/blog-agent/tasks/*}
+    owner: blogagent
+  - id: blog-agent-task-list
+    match: {method: GET, path: /api/blog-agent/tasks}
+    owner: blogagent
+  - id: blog-agent-task-detail
+    match: {method: GET, path_pattern: /api/blog-agent/tasks/*}
+    owner: blogagent
+  - id: agent-conversation-create
+    match: {method: POST, path: /api/agent/conversations}
+    owner: agent
+  - id: agent-presentation-read
+    match: {method: GET, path_pattern: /api/agent/presentations/*}
+    owner: agent
+    note: "PPT 页面、版本和下载引用仅当前用户可见。"
+  - id: agent-presentation-write
+    match: {method: POST, path_pattern: /api/agent/presentations/**}
+    owner: agent
+    note: "单页修改、取消和重试必须校验归属、版本及请求幂等标识。"
+  - id: agent-conversation-list
+    match: {method: GET, path: /api/agent/conversations}
+    owner: agent
+  - id: agent-conversation-detail
+    match: {method: GET, path_pattern: /api/agent/conversations/*}
+    owner: agent
+  - id: agent-conversation-action
+    match: {method: POST, path_pattern: /api/agent/conversations/*}
+    owner: agent
+  - id: agent-conversation-delete
+    match: {method: DELETE, path_pattern: /api/agent/conversations/*}
+    owner: agent
+    note: "撤销分享链接属于私有写操作。"
+  # --- 2026-09-15 Wave 0A 审计新增：以下 4 组此前未登记，落到「未匹配的 GET 默认公开」兜底 ---
+  # 两个控制器都明确是「用户自己名下」的私有资料（AgentSkillController 类注释
+  # 「Authenticated API for a user's non-executable agent Skill library」；
+  # AgentMcpServerController「用户自己的远端 MCP 服务器配置，只能看到和改动自己名下的服务器」），
+  # 但白名单里没有对应条目。服务层按 UserContext.getUserId() 归属过滤，
+  # 匿名请求下该值为 null → 当前返回空集而非他人数据；一旦查询条件被改动
+  # （例如「userId 为空则返回全部」），就会立刻变成数据泄露。
+  # 已同步补进 AuthInterceptor.PROTECTED_WRITE_PATTERNS。
+  - id: agent-skills-list
+    match: {method: GET, path: /api/agent/skills}
+    owner: agent
+    note: "Wave 0A 修复：原为 fail-open 公开读。"
+  - id: agent-skills-tools
+    match: {method: GET, path: /api/agent/skills/tools}
+    owner: agent
+    note: "Wave 0A 修复：原为 fail-open 公开读。"
+  - id: agent-skills-create
+    match: {method: POST, path: /api/agent/skills}
+    owner: agent
+  - id: agent-skills-archive
+    match: {method: DELETE, path_pattern: /api/agent/skills/*}
+    owner: agent
+  # 插件目录：安装状态与能力授权均按当前用户隔离，GET 必须显式受保护，避免落入「未匹配 GET 默认公开」。
+  - id: agent-plugins-list
+    match: {method: GET, path: /api/agent/plugins}
+    owner: agent
+  - id: agent-plugins-oauth-complete
+    match: {method: POST, path: /api/agent/plugins/oauth/complete}
+    owner: agent
+  - id: agent-plugins-install
+    match: {method: POST, path_pattern: /api/agent/plugins/*/install}
+    owner: agent
+  - id: agent-plugins-update
+    match: {method: PUT, path_pattern: /api/agent/plugins/*}
+    owner: agent
+  - id: agent-plugins-uninstall
+    match: {method: DELETE, path_pattern: /api/agent/plugins/*}
+    owner: agent
+  - id: agent-memories-list
+    match: {method: GET, path: /api/agent/memories}
+    owner: agent
+    note: "长期记忆仅所属用户可查看。"
+  - id: agent-memories-create
+    match: {method: POST, path: /api/agent/memories}
+    owner: agent
+  - id: agent-memories-update
+    match: {method: PUT, path_pattern: /api/agent/memories/*}
+    owner: agent
+  - id: agent-memories-delete
+    match: {method: DELETE, path_pattern: /api/agent/memories/*}
+    owner: agent
+  - id: agent-mcp-servers-list
+    match: {method: GET, path: /api/agent/mcp-servers}
+    owner: agent
+    note: "AgentMcpServerController 已迁入 agent/tool/mcp/api，代码 Owner 为 agent（Stage B）；当前仍与 core-host 同进程。Wave 0A 修复：原为 fail-open 公开读。"
+  - id: agent-mcp-servers-create
+    match: {method: POST, path: /api/agent/mcp-servers}
+    owner: agent
+  - id: agent-mcp-servers-update
+    match: {method: PUT, path_pattern: /api/agent/mcp-servers/*}
+    owner: agent
+  - id: agent-mcp-servers-delete
+    match: {method: DELETE, path_pattern: /api/agent/mcp-servers/*}
+    owner: agent
+  - id: agent-mcp-servers-probe
+    match: {method: POST, path_pattern: /api/agent/mcp-servers/*/probe}
+    owner: agent
+  - id: juejin-catalog-sync
+    match: {method: POST, path: /api/publishing/juejin/catalog/sync}
+    owner: integration
+    note: "Platform 接管公开入口；兼容期经 token-protected Core 内部边界读取显式用户凭证并刷新共享目录。"
+  - id: recitation-all
+    match: {method: [GET, POST, PUT, DELETE], path_prefix: /api/recitations/}
+    owner: recitation
+    note: "个人知识、测验会话与录音任务全部属于当前用户。"
+  - id: img2three-task-create
+    match: {method: POST, path: /api/img2three/tasks}
+    owner: studio
+  - id: img2three-task-action
+    match: {method: POST, path_pattern: /api/img2three/tasks/*}
+    owner: studio
+  - id: img2three-task-list
+    match: {method: GET, path: /api/img2three/tasks}
+    owner: studio
+  - id: img2three-task-detail
+    match: {method: GET, path_pattern: /api/img2three/tasks/*}
+    owner: studio
+  - id: email-reminders-list
+    match: {method: GET, path: /api/email-reminders}
+    owner: automation
+  - id: email-reminders-create
+    match: {method: POST, path: /api/email-reminders}
+    owner: automation
+  - id: email-reminders-update
+    match: {method: PATCH, path_pattern: /api/email-reminders/*}
+    owner: automation
+  - id: email-reminders-delete
+    match: {method: DELETE, path_pattern: /api/email-reminders/*}
+    owner: automation
+  - id: blog-plans-create
+    match: {method: POST, path: /api/blog-plans}
+    owner: automation
+  - id: blog-plans-list
+    match: {method: GET, path: /api/blog-plans}
+    owner: automation
+  - id: blog-plans-detail
+    match: {method: GET, path_pattern: /api/blog-plans/*}
+    owner: automation
+  - id: blog-plans-update
+    match: {method: PATCH, path_pattern: /api/blog-plans/*}
+    owner: automation
+  - id: blog-plans-delete
+    match: {method: DELETE, path_pattern: /api/blog-plans/*}
+    owner: automation
+  - id: blog-plans-action
+    match: {method: POST, path_pattern: /api/blog-plans/*}
+    owner: automation
+    note: "AI 生成、主题队列、手动触发等写操作。"
+  - id: blog-plan-series-create
+    match: {method: POST, path: /api/blog-plan-series}
+    owner: automation
+  - id: blog-plan-series-list
+    match: {method: GET, path: /api/blog-plan-series}
+    owner: automation
+  - id: blog-plan-series-detail
+    match: {method: GET, path_pattern: /api/blog-plan-series/*}
+    owner: automation
+  - id: blog-plan-series-update
+    match: {method: PATCH, path_pattern: /api/blog-plan-series/*}
+    owner: automation
+  - id: blog-plan-series-activate
+    match: {method: POST, path_pattern: /api/blog-plan-series/*/activate}
+    owner: automation
+  - id: blog-plan-series-status
+    match: {method: PATCH, path_pattern: /api/blog-plan-series/*/status}
+    owner: automation
+  - id: notifications-list
+    match: {method: GET, path: /api/notifications}
+    owner: automation
+  - id: notifications-detail
+    match: {method: GET, path_pattern: /api/notifications/*}
+    owner: automation
+  - id: notifications-update
+    match: {method: PATCH, path_pattern: /api/notifications/*}
+    owner: automation
+  - id: legacy-component-items-write
+    match: {method: POST, path: /api/component/items}
+    owner: components
+    stale: true
+  - id: legacy-studio-upload
+    match: {method: POST, path: /api/studio/upload}
+    owner: studio
+    stale: true
+  - id: legacy-studio-save
+    match: {method: POST, path: /api/studio/save}
+    owner: studio
+    stale: true
+  - id: upload-write
+    match: {method: POST, path: /api/upload}
+    owner: integration
+  - id: upload-write-sub
+    match: {method: POST, path_pattern: /api/upload/*}
+    owner: integration
+  - id: flow-projects-list
+    match: {method: GET, path: /api/flow/projects}
+    owner: studio
+  - id: flow-projects-detail
+    match: {method: GET, path_pattern: /api/flow/projects/*}
+    owner: studio
+  - id: flow-projects-create
+    match: {method: POST, path: /api/flow/projects}
+    owner: studio
+  - id: flow-projects-update
+    match: {method: PATCH, path_pattern: /api/flow/projects/*}
+    owner: studio
+  - id: flow-projects-delete
+    match: {method: DELETE, path_pattern: /api/flow/projects/*}
+    owner: studio
+  - id: flow-canvas-save
+    match: {method: PUT, path_pattern: /api/flow/canvases/*}
+    owner: studio
+  - id: flow-canvas-get
+    match: {method: GET, path_pattern: /api/flow/canvases/*}
+    owner: studio
+  - id: csdn-authorization-status
+    match: {method: GET, path: /api/publishing/csdn/authorization/status}
+    owner: integration
+    note: "URL 前缀是 publishing，实际属于 integration（CsdnAuthorizationController）。路由必须按真实 Owner 切流。"
+  - id: platform-authorization-status-owner
+    match: {method: GET, path_pattern: /api/publishing/*/authorization/status}
+    owner: integration
+    note: "Platform 本地凭证状态 Owner 的兼容路由；仅在 credential-store-enabled=true 时启用，未启用时由 Core Proxy 保持原契约。"
+  - id: csdn-authorization-start
+    match: {method: POST, path: /api/publishing/csdn/authorization/start}
+    owner: integration
+    note: "Platform 接管公开入口；签发一次性授权任务，由浏览器扩展在用户本机读取平台会话后回传，服务端不驱动浏览器。"
+  - id: csdn-authorization-cancel
+    match: {method: POST, path: /api/publishing/csdn/authorization/cancel}
+    owner: integration
+    note: "Platform 接管公开入口；命令经 token-protected Core 内部授权边界执行。"
+  - id: csdn-authorization-revoke
+    match: {method: DELETE, path: /api/publishing/csdn/authorization}
+    owner: integration
+    note: "Platform 接管公开入口；命令经 token-protected Core 内部授权边界执行。"
+  - id: juejin-authorization-status
+    match: {method: GET, path: /api/publishing/juejin/authorization/status}
+    owner: integration
+  - id: juejin-authorization-start
+    match: {method: POST, path: /api/publishing/juejin/authorization/start}
+    owner: integration
+    note: "Platform 接管公开入口；签发一次性授权任务，由浏览器扩展在用户本机读取平台会话后回传，服务端不驱动浏览器。"
+  - id: juejin-authorization-cancel
+    match: {method: POST, path: /api/publishing/juejin/authorization/cancel}
+    owner: integration
+    note: "Platform 接管公开入口；命令经 token-protected Core 内部授权边界执行。"
+  - id: juejin-authorization-revoke
+    match: {method: DELETE, path: /api/publishing/juejin/authorization}
+    owner: integration
+    note: "Platform 接管公开入口；命令经 token-protected Core 内部授权边界执行。"
+  - id: points-balance
+    match: {method: GET, path: /api/points}
+    owner: billing
+  - id: points-ledger
+    match: {method: GET, path: /api/points/ledger}
+    owner: billing
+  - id: points-prices
+    match: {method: GET, path: /api/points/prices}
+    owner: billing
+  - id: profile-overview
+    match: {method: GET, path: /api/profile/overview}
+    owner: profile
+
+# ===================== 8. 兜底规则 =====================
+default:
+  read:
+    methods: [GET, HEAD, OPTIONS]
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    note: "未匹配的只读方法保持公开，与现状一致。"
+  write:
+    methods: [POST, PUT, PATCH, DELETE, ANY]
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    note: "未匹配的写方法默认要求登录，避免新增私有接口因忘记登记而静默公开。"
+
+# ===================== 9. 长连接（SSE / WS） =====================
+# V9 §10 / §15.2 / §52：这些端点必须显式声明 token_location，
+# 否则 Gateway 会在长连接入口误判为未认证。
+streams:
+  - id: agent-conversation-messages-stream
+    match: {method: POST, path_pattern: /api/agent/conversations/*/messages/stream}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    owner: agent
+    stream: sse
+    last_event_id: true
+    note: "前端不是原生 EventSource，而是带鉴权拦截器的 axios 实例 + onDownloadProgress，因此可以发 Authorization 头。服务端 response.setHeader(\"X-Accel-Buffering\", \"no\") + new SseEmitter(0L)。Gateway 必须不缓冲、不吞 Last-Event-ID。"
+  - id: agent-conversation-events
+    match: {method: GET, path_pattern: /api/agent/conversations/*/events}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    owner: agent
+    stream: sse
+    last_event_id: true
+  - id: agent-ws-handshake
+    match: {method: GET, path: /ws/agent}
+    access: authenticated
+    identity_mode: required
+    token_location: header_or_query
+    owner: agent
+    stream: ws
+    close_code_disabled: 4403
+    note: >-
+      V9 §10 示例写 token_location: query。实际 AgentStreamAuthHandshakeInterceptor 优先
+      Authorization 头、回退 ?token=，所以本文件写 header_or_query。注意 setAllowedOriginPatterns(\"*\")
+      现状是任意 Origin 都放行 —— 若将来把凭据放进 query 以支持更多客户端，必须同时加 Origin 白名单。
+      端点路径是 /ws/agent（不是 V9 §10 示例里的 /api/v2/agents/ws/**），v2 迁移时须一并改名。
+  - id: blogagent-task-messages-stream
+    match: {method: POST, path_pattern: /api/blog-agent/tasks/*/messages/stream}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    owner: blogagent
+    stream: sse
+    last_event_id: true
+  - id: blogagent-task-events
+    match: {method: GET, path_pattern: /api/blog-agent/tasks/*/events}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    owner: blogagent
+    stream: sse
+    last_event_id: true
+  - id: blogagent-task-run-stream
+    match: {method: POST, path_pattern: /api/blog-agent/tasks/*/run/stream}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    owner: blogagent
+    stream: sse
+    last_event_id: true
+  - id: blogagent-agent-internal-run-stream
+    match: {method: POST, path_pattern: /internal/agent/blogagent/*/run/stream}
+    access: excluded
+    identity_mode: none
+    token_location: header
+    owner: blogagent
+    stream: sse
+    last_event_id: false
+    note: "Agent → Content 服务间流只接受 X-DinQor-Internal-Token，不套公网 JWT；调用方在请求体显式传递已授权 userId。"
+  - id: img2three-run-stream
+    match: {method: POST, path_pattern: /api/img2three/tasks/*/run/stream}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    owner: studio
+    stream: sse
+    last_event_id: true
+    note: "Wave 2 之后、Wave 3 之前由 dinqor-core-host 承载，因此 core-host 必须实现 LocalSecurityStateCache 与连接注册表。"
+  - id: notifications-events
+    match: {method: GET, path: /api/notifications/events}
+    access: authenticated
+    identity_mode: required
+    token_location: header
+    owner: automation
+    stream: sse
+    last_event_id: true
+
+# ===================== 10. MCP 入站（独立鉴权体系） =====================
+mcp_inbound:
+  - id: mcp-blog-server
+    path: /api/mcp
+    transport: streamable-http
+    auth: oauth2-pkce
+    owner: integration
+  - id: mcp-csdn-server
+    path: /api/mcp/csdn
+    transport: streamable-http
+    auth: oauth2-pkce
+    owner: integration
+  - id: mcp-juejin-server
+    path: /api/mcp/juejin
+    transport: streamable-http
+    auth: oauth2-pkce
+    owner: integration
+  - id: mcp-wechat-mp-server
+    path: /api/mcp/wechat_mp
+    transport: streamable-http
+    auth: oauth2-pkce
+    owner: integration
+  - id: mcp-dual-publish-server
+    path: /api/mcp/dual
+    transport: streamable-http
+    auth: oauth2-pkce
+    owner: integration
+  - id: mcp-v2-endpoint
+    path: /mcp
+    transport: streamable-http
+    auth: oauth2-pkce
+    owner: integration
+    note: "V9 §7：/mcp 为 MCP 规范根端点，兼容期保留 /api/mcp；两者提供同一博客 MCP 工具集。"

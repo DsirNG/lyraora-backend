@@ -1,0 +1,3890 @@
+# DinQorAI microservice migration — 配置归属清单（V9 section 16 / section 17）.
+#
+# Bootstrapped by scripts/migration/scan.py from docs/config-inventory.yaml and
+# @ConfigurationProperties declarations. Java initializer text is never copied.
+# Nacos 规范：Namespace = dinqor-{dev,staging,prod}，Group = 稳定逻辑服务名
+# （COMMON / DINQOR-CORE / DINQOR-GATEWAY / ...），DataId = dinqor-<service>.yaml。
+#
+# 配置优先级：部署 Secret / 环境变量 > 服务私有 Nacos > 共享 Nacos > jar 内默认值。
+# 任何配置只能有一个真源；禁止 application.yml / .env / Nacos 三处同时配置同一键。
+#
+# CI 门禁 `config-ownership-drift`：inventory 中每个键都必须在本文件出现，
+# 且 secret 键不得出现在 Nacos 明文章节。
+
+generated_by: scripts/migration/scan.py
+counts:
+  total: 774
+  service_private: 671
+  secret: 91
+  shared: 12
+config:
+  - key: agent.content-client.base-url
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.content-client.base-url
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentContentClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.content-client.connect-timeout-millis
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.content-client.connect-timeout-millis
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentContentClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.content-client.enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.content-client.enabled
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentContentClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.content-client.internal-token
+    source: apps/agent/src/main/resources/application.yml
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.content-client.internal-token
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentContentClientProperties.java
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.content-client.max-response-bytes
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.content-client.max-response-bytes
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentContentClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.content-client.read-timeout-millis
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.content-client.read-timeout-millis
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentContentClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.compaction-enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.compaction-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.compaction-enabled
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentConversationProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.compaction-retain-ratio
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.compaction-retain-ratio
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.compaction-retain-ratio
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentConversationProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.compaction-threshold-ratio
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.compaction-threshold-ratio
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.compaction-threshold-ratio
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentConversationProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.context-message-limit
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.context-message-limit
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.context-message-limit
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentConversationProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.context-window-tokens
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.context-window-tokens
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.context-window-tokens
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentConversationProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.max-parallel-tools
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.max-parallel-tools
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.max-parallel-tools
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentConversationProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.max-reflections
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentConversationProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.max-steps
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.max-steps
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.max-steps
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentConversationProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.max-sub-agent-steps
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentConversationProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.max-tool-failures
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.max-tool-failures
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.max-tool-failures
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentConversationProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.stale-conversation-minutes
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.stale-conversation-minutes
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.conversation.stale-conversation-minutes
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentConversationProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.core-client.base-url
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.core-client.base-url
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentCoreClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.core-client.enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.core-client.enabled
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentCoreClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.core-client.internal-token
+    source: apps/agent/src/main/resources/application.yml
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.core-client.internal-token
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentCoreClientProperties.java
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.event-bus.pubsub-channel
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.event-bus.pubsub-channel
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.event-bus.pubsub-channel
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentEventBusProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.event-bus.pubsub-enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.event-bus.pubsub-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.event-bus.pubsub-enabled
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentEventBusProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.api-key
+    source: apps/agent/src/main/resources/application.yml
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.api-key
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.api-key
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentModelProperties.java
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.base-url
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.base-url
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.base-url
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentModelProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.connect-timeout-millis
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.connect-timeout-millis
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.connect-timeout-millis
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentModelProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.model
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.model
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.model
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentModelProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.read-timeout-millis
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.read-timeout-millis
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.read-timeout-millis
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentModelProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.reasoning-effort
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.reasoning-effort
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.reasoning-effort
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentModelProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.web-search-enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.web-search-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.model.web-search-enabled
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentModelProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.platform-client.base-url
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.platform-client.base-url
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentPlatformClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.platform-client.connect-timeout-millis
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.platform-client.connect-timeout-millis
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentPlatformClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.platform-client.enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.platform-client.enabled
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentPlatformClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.platform-client.internal-token
+    source: apps/agent/src/main/resources/application.yml
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.platform-client.internal-token
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentPlatformClientProperties.java
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.platform-client.max-response-bytes
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.platform-client.max-response-bytes
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentPlatformClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.platform-client.read-timeout-millis
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.platform-client.read-timeout-millis
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentPlatformClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.core-host-base-url
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.core-host-base-url
+    source: apps/agent/src/main/java/com/xander/lab/agent/host/AgentSecurityStateProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.full-reconcile-interval-ms
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.full-reconcile-interval-ms
+    source: apps/agent/src/main/java/com/xander/lab/agent/host/AgentSecurityStateProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.internal-token
+    source: apps/agent/src/main/resources/application.yml
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.internal-token
+    source: apps/agent/src/main/java/com/xander/lab/agent/host/AgentSecurityStateProperties.java
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.reconcile-batch-size
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.reconcile-batch-size
+    source: apps/agent/src/main/java/com/xander/lab/agent/host/AgentSecurityStateProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.reconcile-enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.reconcile-enabled
+    source: apps/agent/src/main/java/com/xander/lab/agent/host/AgentSecurityStateProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.reconcile-interval-ms
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.reconcile-interval-ms
+    source: apps/agent/src/main/java/com/xander/lab/agent/host/AgentSecurityStateProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.request-timeout-ms
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.security-state.request-timeout-ms
+    source: apps/agent/src/main/java/com/xander/lab/agent/host/AgentSecurityStateProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.stream.drain-check-interval-ms
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.stream.drain-deadline-at
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.stream.drain-deadline-at
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentStreamProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.stream.drain-enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.stream.drain-enabled
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentStreamProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.stream.instance-id
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: agent.stream.instance-id
+    source: apps/agent/src/main/java/com/xander/lab/agent/infrastructure/AgentStreamProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.connect-timeout-seconds
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.connect-timeout-seconds
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.connect-timeout-seconds
+    source: apps/agent/src/main/java/com/xander/lab/agent/tool/mcp/McpClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.credential-encryption-key
+    source: apps/agent/src/main/resources/application.yml
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.credential-encryption-key
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.credential-encryption-key
+    source: apps/agent/src/main/java/com/xander/lab/agent/tool/mcp/McpClientProperties.java
+    classification: secret
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.enabled
+    source: apps/agent/src/main/java/com/xander/lab/agent/tool/mcp/McpClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.max-description-length
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.max-description-length
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.max-description-length
+    source: apps/agent/src/main/java/com/xander/lab/agent/tool/mcp/McpClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.max-result-length
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.max-result-length
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.max-result-length
+    source: apps/agent/src/main/java/com/xander/lab/agent/tool/mcp/McpClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.max-tool-name-length
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.max-tool-name-length
+    source: apps/agent/src/main/java/com/xander/lab/agent/tool/mcp/McpClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.max-tools-per-server
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.max-tools-per-server
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.max-tools-per-server
+    source: apps/agent/src/main/java/com/xander/lab/agent/tool/mcp/McpClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.request-timeout-seconds
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.request-timeout-seconds
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: mcp.client.request-timeout-seconds
+    source: apps/agent/src/main/java/com/xander/lab/agent/tool/mcp/McpClientProperties.java
+    classification: service_private
+    owner: agent
+    nacos_group: DINQOR-AGENT
+  - key: blog-html.preview.frame-ancestors
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.frame-ancestors
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.frame-ancestors
+    source: apps/bloghtml-preview/src/main/java/com/xander/lab/bloghtml/infrastructure/BlogHtmlPreviewProperties.java
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.max-code-bytes
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.max-code-bytes
+    source: apps/bloghtml-preview/src/main/java/com/xander/lab/bloghtml/infrastructure/BlogHtmlPreviewProperties.java
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.page-url-pattern
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.page-url-pattern
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.page-url-pattern
+    source: apps/bloghtml-preview/src/main/java/com/xander/lab/bloghtml/infrastructure/BlogHtmlPreviewProperties.java
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.rate-limit-max-requests
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.rate-limit-max-requests
+    source: apps/bloghtml-preview/src/main/java/com/xander/lab/bloghtml/infrastructure/BlogHtmlPreviewProperties.java
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.rate-limit-window-seconds
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.rate-limit-window-seconds
+    source: apps/bloghtml-preview/src/main/java/com/xander/lab/bloghtml/infrastructure/BlogHtmlPreviewProperties.java
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.ttl-seconds
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-html.preview.ttl-seconds
+    source: apps/bloghtml-preview/src/main/java/com/xander/lab/bloghtml/infrastructure/BlogHtmlPreviewProperties.java
+    classification: service_private
+    owner: bloghtml-preview
+    nacos_group: DINQOR-BLOGHTML-PREVIEW
+  - key: blog-content-plan.batch-size
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog-content-plan.claim-timeout-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog-content-plan.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog-content-plan.enabled
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog-content-plan.initial-delay-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog-content-plan.max-active-per-user
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog-content-plan.max-active-per-user
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog-content-plan.max-created-per-day
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog-content-plan.max-created-per-day
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog-content-plan.poll-interval-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.api-key
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.api-key
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: secret
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.api-key
+    source: apps/core-host/src/main/java/com/xander/lab/blogagent/infrastructure/BlogAgentProperties.java
+    classification: secret
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.base-url
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.base-url
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.base-url
+    source: apps/core-host/src/main/java/com/xander/lab/blogagent/infrastructure/BlogAgentProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.connect-timeout-millis
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.connect-timeout-millis
+    source: apps/core-host/src/main/java/com/xander/lab/blogagent/infrastructure/BlogAgentProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.image-model
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.image-model
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.image-model
+    source: apps/core-host/src/main/java/com/xander/lab/blogagent/infrastructure/BlogAgentProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.image-size
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.image-size
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.image-size
+    source: apps/core-host/src/main/java/com/xander/lab/blogagent/infrastructure/BlogAgentProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.max-illustrations
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.max-illustrations
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.max-illustrations
+    source: apps/core-host/src/main/java/com/xander/lab/blogagent/infrastructure/BlogAgentProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.model
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.model
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.model
+    source: apps/core-host/src/main/java/com/xander/lab/blogagent/infrastructure/BlogAgentProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.read-timeout-millis
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.read-timeout-millis
+    source: apps/core-host/src/main/java/com/xander/lab/blogagent/infrastructure/BlogAgentProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.stale-task-minutes
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.stale-task-minutes
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.stale-task-minutes
+    source: apps/content-automation/src/main/java/com/xander/lab/blogagent/infrastructure/BlogAgentReadProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.stale-task-minutes
+    source: apps/core-host/src/main/java/com/xander/lab/blogagent/infrastructure/BlogAgentProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.web-search-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.web-search-enabled
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: blog.agent.web-search-enabled
+    source: apps/core-host/src/main/java/com/xander/lab/blogagent/infrastructure/BlogAgentProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.agent-blog-agent-api-enabled
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.agent-blogagent-api-enabled
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.agent-content-api-enabled
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.agent-content-api-enabled
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.agent-internal-token
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: secret
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.agent-internal-token
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: secret
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.core-base-url
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.core-base-url
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.core-connect-timeout-millis
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.core-connect-timeout-millis
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.core-internal-token
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: secret
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.core-internal-token
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: secret
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.core-max-response-bytes
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.core-max-response-bytes
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.core-read-timeout-millis
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.core-read-timeout-millis
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.email-reminder-scheduler.batch-size
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.email-reminder-scheduler.claim-timeout-ms
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.email-reminder-scheduler.display-zone
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.email-reminder-scheduler.enabled
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.email-reminder-scheduler.initial-delay-ms
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.email-reminder-scheduler.max-send-attempts
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.email-reminder-scheduler.poll-interval-ms
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.email-reminder-scheduler.retry-delay-ms
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.model-timeout-millis
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.model-timeout-millis
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.plan-executor.enabled
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.plan-executor.enabled
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentPlanExecutionProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.plan-scheduler.batch-size
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.plan-scheduler.batch-size
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentPlanSchedulerProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.plan-scheduler.claim-timeout-ms
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.plan-scheduler.claim-timeout-ms
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentPlanSchedulerProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.plan-scheduler.enabled
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.plan-scheduler.enabled
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentPlanSchedulerProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.plan-scheduler.initial-delay-ms
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.plan-scheduler.initial-delay-ms
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentPlanSchedulerProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.plan-scheduler.poll-interval-ms
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.plan-scheduler.poll-interval-ms
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentPlanSchedulerProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.platform-integration-base-url
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.platform-integration-base-url
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.platform-integration-connect-timeout-millis
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.platform-integration-connect-timeout-millis
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.platform-integration-internal-token
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: secret
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.platform-integration-internal-token
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: secret
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.platform-integration-max-response-bytes
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.platform-integration-max-response-bytes
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.platform-integration-read-timeout-millis
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.platform-integration-read-timeout-millis
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.publishing-create-enabled
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.publishing-create-enabled
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.core-host-base-url
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.core-host-base-url
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentSecurityStateProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.full-reconcile-interval-ms
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.full-reconcile-interval-ms
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentSecurityStateProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.internal-token
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: secret
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.internal-token
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentSecurityStateProperties.java
+    classification: secret
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.reconcile-batch-size
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.reconcile-batch-size
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentSecurityStateProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.reconcile-enabled
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.reconcile-enabled
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentSecurityStateProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.reconcile-interval-ms
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.reconcile-interval-ms
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentSecurityStateProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.request-timeout-ms
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.security-state.request-timeout-ms
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentSecurityStateProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.stream-drain-check-interval-ms
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.stream-drain-deadline-at
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.stream-drain-deadline-at
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.stream-drain-enabled
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.stream-drain-enabled
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.stream-instance-id
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: content-automation.stream-instance-id
+    source: apps/content-automation/src/main/java/com/xander/lab/automation/host/ContentAutomationProperties.java
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: email-reminder.batch-size
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: email-reminder.claim-timeout-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: email-reminder.display-zone
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: email-reminder.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: email-reminder.initial-delay-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: email-reminder.max-active-per-user
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: email-reminder.max-created-per-day
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: email-reminder.max-send-attempts
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: email-reminder.minimum-lead-seconds
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: email-reminder.poll-interval-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: email-reminder.retry-delay-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: content-automation
+    nacos_group: DINQOR-CONTENT-AUTOMATION
+  - key: admin.model-gateway.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: admin.model-gateway.enabled
+    source: apps/core-host/src/main/java/com/xander/lab/admin/infrastructure/ModelGatewayProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: admin.model-gateway.encryption-key
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: admin.model-gateway.encryption-key
+    source: apps/core-host/src/main/java/com/xander/lab/admin/infrastructure/ModelGatewayProperties.java
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.accessKeyId
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.accessKeyId
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.accessKeySecret
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.accessKeySecret
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.bucketName
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.domain
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.endpoint
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.upload.avatar.allowedTypes
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.upload.avatar.maxSize
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.upload.avatar.pathPrefix
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.upload.photo.allowedTypes
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.upload.photo.maxSize
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.upload.photo.pathPrefix
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.upload.video.allowedTypes
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.upload.video.maxSize
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: aliyun.oss.upload.video.pathPrefix
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: app.cors.allowed-origins
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.access-ttl-seconds
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.access-ttl-seconds
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.ciphertext-cleanup-batch-size
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.ciphertext-cleanup-interval-ms
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.ciphertext-cleanup-max-batches
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.cleanup-slow-batch-ms
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.enabled
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.encryption-key
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.encryption-key
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.grace-seconds
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.history-cleanup-batch-size
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.history-cleanup-interval-ms
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.history-cleanup-max-batches
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.history-cleanup-sleep-ms
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.max-generations-per-sid
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.retention-hours
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.security-outbox-publish-batch-size
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.security-outbox-publish-interval-ms
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.security-pubsub-channel
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.security-pubsub-channel
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.security-pubsub-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.security-pubsub-enabled
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.security-reconcile-batch-size
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.security-reconcile-interval-ms
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: auth.refresh.session-ttl-seconds
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/RefreshTokenProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.enabled
+    source: apps/core-host/src/main/java/com/xander/lab/billing/infrastructure/BillingProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.flat
+    source: apps/core-host/src/main/java/com/xander/lab/billing/infrastructure/BillingProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.flat.csdn-publish
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.flat.email-reminder
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.flat.juejin-publish
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.grant-register
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.grant-register
+    source: apps/core-host/src/main/java/com/xander/lab/billing/infrastructure/BillingProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.models
+    source: apps/core-host/src/main/java/com/xander/lab/billing/infrastructure/BillingProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.models.gpt-5.6-terra.cached-write-milli-per-1k-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.models.gpt-5.6-terra.price.cached-milli-per-1k-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.models.gpt-5.6-terra.price.input-milli-per-1k-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.models.gpt-5.6-terra.price.output-milli-per-1k-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.models.gpt-image-2.price.cached-milli-per-1k-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.models.gpt-image-2.price.input-milli-per-1k-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.models.gpt-image-2.price.output-milli-per-1k-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.pre-check-min-balance
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.pre-check-min-balance
+    source: apps/core-host/src/main/java/com/xander/lab/billing/infrastructure/BillingProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.price
+    source: apps/core-host/src/main/java/com/xander/lab/billing/infrastructure/BillingProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.price.cached-milli-per-1k-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.price.input-milli-per-1k-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: billing.price.output-milli-per-1k-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: core.legacy.blog-content-plan-scheduler-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: core.legacy.blog-content-plan-scheduler-enabled
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: core.legacy.email-reminder-scheduler-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: core.stream.drain-deadline-at
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: core.stream.drain-deadline-at
+    source: apps/core-host/src/main/java/com/xander/lab/core/stream/CoreHostStreamProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: core.stream.drain-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: core.stream.drain-enabled
+    source: apps/core-host/src/main/java/com/xander/lab/core/stream/CoreHostStreamProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: core.stream.instance-id
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: core.stream.instance-id
+    source: apps/core-host/src/main/java/com/xander/lab/core/stream/CoreHostStreamProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: jwt.access-token-expire
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: jwt.refresh-token-expire
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: jwt.secret
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: jwt.secret
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: mail.from
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: mail.from
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: redis-monitor.alert-retry-interval-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: redis-monitor.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: redis-monitor.failure-threshold
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: redis-monitor.initial-delay-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: redis-monitor.notify-recovery
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: redis-monitor.poll-interval-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: redis-monitor.recipient
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.credential.encryption-key
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.credential.encryption-key
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.credential.encryption-key
+    source: apps/core-host/src/main/java/com/xander/lab/identity/infrastructure/wechat/WechatCredentialProperties.java
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.miniapp.code-2-session-url
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.miniapp.code2session-url
+    source: apps/core-host/src/main/java/com/xander/lab/identity/infrastructure/wechat/WechatMiniAppProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.miniapp.connect-timeout-millis
+    source: apps/core-host/src/main/java/com/xander/lab/identity/infrastructure/wechat/WechatMiniAppProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.miniapp.env-version
+    source: apps/core-host/src/main/java/com/xander/lab/identity/infrastructure/wechat/WechatMiniAppProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.miniapp.login-page
+    source: apps/core-host/src/main/java/com/xander/lab/identity/infrastructure/wechat/WechatMiniAppProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.miniapp.read-timeout-millis
+    source: apps/core-host/src/main/java/com/xander/lab/identity/infrastructure/wechat/WechatMiniAppProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.virtual-pay.api-base-url
+    source: apps/core-host/src/main/java/com/xander/lab/virtualpay/infrastructure/VirtualPayProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.virtual-pay.connect-timeout-millis
+    source: apps/core-host/src/main/java/com/xander/lab/virtualpay/infrastructure/VirtualPayProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.virtual-pay.message-token
+    source: apps/core-host/src/main/java/com/xander/lab/virtualpay/infrastructure/VirtualPayProperties.java
+    classification: secret
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: wechat.virtual-pay.read-timeout-millis
+    source: apps/core-host/src/main/java/com/xander/lab/virtualpay/infrastructure/VirtualPayProperties.java
+    classification: service_private
+    owner: core
+    nacos_group: DINQOR-CORE
+  - key: gateway.content-automation-uri
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: gateway
+    nacos_group: DINQOR-GATEWAY
+  - key: gateway.platform-integration-uri
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: gateway
+    nacos_group: DINQOR-GATEWAY
+  - key: mcp.blog.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.enabled
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/csdn/CsdnMcpProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.api-key
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.api-key
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/csdn/infrastructure/CsdnProperties.java
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.authorization-timeout-seconds
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.authorization-timeout-seconds
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/csdn/infrastructure/CsdnProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.base-url
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.base-url
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/csdn/infrastructure/CsdnProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.cleanup-interval-ms
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/csdn/infrastructure/CsdnProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.credential-encryption-key
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.credential-encryption-key
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/csdn/infrastructure/CsdnProperties.java
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.enabled
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/csdn/infrastructure/CsdnProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.selenium-url
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.selenium-url
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/csdn/infrastructure/CsdnProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.web-console-secret
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.csdn.platform.web-console-secret
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/csdn/infrastructure/CsdnProperties.java
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.dual.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.dual.enabled
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/dual/McpDualProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.enabled
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/JuejinMcpProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.authorization-timeout-seconds
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/infrastructure/JuejinPlatformProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.base-url
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.base-url
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/infrastructure/JuejinPlatformProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.catalog-freshness-hours
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.catalog-freshness-hours
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/infrastructure/JuejinPlatformProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.cleanup-interval-ms
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/infrastructure/JuejinPlatformProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.connect-timeout-millis
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.connect-timeout-millis
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/infrastructure/JuejinPlatformProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.credential-encryption-key
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.credential-encryption-key
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/infrastructure/JuejinPlatformProperties.java
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.default-aid
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.default-aid
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/infrastructure/JuejinPlatformProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.enabled
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/infrastructure/JuejinPlatformProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.qr-image-selector
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/infrastructure/JuejinPlatformProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.read-timeout-millis
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.read-timeout-millis
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/infrastructure/JuejinPlatformProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.juejin.platform.selenium-url
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/juejin/infrastructure/JuejinPlatformProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.access-token-ttl-seconds
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.access-token-ttl-seconds
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/security/McpOAuthProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.authorization-code-ttl-seconds
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.authorization-code-ttl-seconds
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/security/McpOAuthProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.authorization-request-ttl-seconds
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.authorization-request-ttl-seconds
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/security/McpOAuthProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.enabled
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/security/McpOAuthProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.public-base-url
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.public-base-url
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/security/McpOAuthProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.rate-limit-max-requests
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.rate-limit-max-requests
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/security/McpOAuthProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.rate-limit-window-seconds
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.rate-limit-window-seconds
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/security/McpOAuthProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.refresh-token-ttl-seconds
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: mcp.oauth.refresh-token-ttl-seconds
+    source: apps/core-host/src/main/java/com/xander/lab/integration/mcp/security/McpOAuthProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.authorization-enabled
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.connect-timeout-millis
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.connect-timeout-millis
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.core-base-url
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.core-base-url
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.core-internal-token
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.core-internal-token
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.credential-store-enabled
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.credential-store-enabled
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.credential-store-password
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.credential-store-password
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.credential-store-query-timeout-seconds
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.credential-store-query-timeout-seconds
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.credential-store-url
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.credential-store-url
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.credential-store-username
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.credential-store-username
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.api-key
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.api-key
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformCsdnProperties.java
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.authorization-timeout-seconds
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.authorization-timeout-seconds
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformCsdnProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.base-url
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.base-url
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformCsdnProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.cleanup-interval-ms
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.cleanup-interval-ms
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformCsdnProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.connect-timeout-millis
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.connect-timeout-millis
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformCsdnProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.credential-encryption-key
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.credential-encryption-key
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformCsdnProperties.java
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.read-timeout-millis
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.read-timeout-millis
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformCsdnProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.selenium-url
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.selenium-url
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformCsdnProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.web-console-secret
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.csdn.web-console-secret
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformCsdnProperties.java
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.internal-api-enabled
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.internal-api-enabled
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.internal-token
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.internal-token
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin-catalog-enabled
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin-catalog-enabled
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.authorization-timeout-seconds
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.authorization-timeout-seconds
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformJuejinProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.base-url
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.base-url
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformJuejinProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.catalog-freshness-hours
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.catalog-freshness-hours
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformJuejinProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.cleanup-interval-ms
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.cleanup-interval-ms
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformJuejinProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.connect-timeout-millis
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.connect-timeout-millis
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformJuejinProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.credential-encryption-key
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.credential-encryption-key
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformJuejinProperties.java
+    classification: secret
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.default-aid
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.default-aid
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformJuejinProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.qr-image-selector
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.qr-image-selector
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformJuejinProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.read-timeout-millis
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.read-timeout-millis
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformJuejinProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.selenium-url
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.juejin.selenium-url
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformJuejinProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.max-response-bytes
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.max-response-bytes
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.read-timeout-millis
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: platform-integration.read-timeout-millis
+    source: apps/platform-integration/src/main/java/com/xander/lab/integrationhost/PlatformIntegrationProperties.java
+    classification: service_private
+    owner: integration
+    nacos_group: DINQOR-PLATFORM-INTEGRATION
+  - key: knowledge-base.allowed-extensions
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.auto-structure-chapter-threshold
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.auto-structure-chapter-threshold
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.auto-structure-max-chars
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.auto-structure-max-chars
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.chunk-staging-dir
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.chunk-staging-dir
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-auto-tags
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-auto-tags
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-chapters
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-chapters
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-chunk-size
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-chunk-size
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-extract-chars
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-extract-chars
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-file-bytes
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-file-bytes
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-folder-depth
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-folder-depth
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-folders
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-folders
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-points-per-node
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-points-per-node
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-tags
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.max-tags
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.min-chunk-size
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.min-chunk-size
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.reaper-batch-size
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.reaper-batch-size
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.reaper-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.reaper-enabled
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.reaper-initial-delay-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.reaper-interval-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.session-ttl-hours
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.session-ttl-hours
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.summary-length
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.summary-length
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: knowledge-base.text-extensions
+    source: apps/core-host/src/main/java/com/xander/lab/knowledgebase/infrastructure/KnowledgeBaseProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: recitation.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: recitation.enabled
+    source: apps/core-host/src/main/java/com/xander/lab/recitation/infrastructure/RecitationProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: recitation.max-audio-bytes
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: recitation.max-audio-bytes
+    source: apps/core-host/src/main/java/com/xander/lab/recitation/infrastructure/RecitationProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: recitation.stale-claim-seconds
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: recitation.stale-claim-seconds
+    source: apps/core-host/src/main/java/com/xander/lab/recitation/infrastructure/RecitationProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: recitation.worker-batch-size
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: recitation.worker-batch-size
+    source: apps/core-host/src/main/java/com/xander/lab/recitation/infrastructure/RecitationProperties.java
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: recitation.worker-poll-interval-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: knowledge
+    nacos_group: DINQOR-CORE
+  - key: mybatis-plus.configuration.log-impl
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: mybatis-plus.configuration.map-underscore-to-camel-case
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: mybatis-plus.mapper-locations
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: mybatis-plus.type-aliases-package
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: server.port
+    source: apps/agent/src/main/resources/application.yml
+    classification: shared
+    owner: shared
+    nacos_group: COMMON
+  - key: server.port
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: shared
+    owner: shared
+    nacos_group: COMMON
+  - key: server.port
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: shared
+    owner: shared
+    nacos_group: COMMON
+  - key: server.port
+    source: apps/core-host/src/main/resources/application.yml
+    classification: shared
+    owner: shared
+    nacos_group: COMMON
+  - key: server.port
+    source: apps/gateway/src/main/resources/application.yml
+    classification: shared
+    owner: shared
+    nacos_group: COMMON
+  - key: server.port
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: shared
+    owner: shared
+    nacos_group: COMMON
+  - key: server.port
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: shared
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.application.name
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.application.name
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.application.name
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.application.name
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.application.name
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.application.name
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.application.name
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.gateway.globalcors.add-to-simple-url-handler-mapping
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.gateway.globalcors.cors-configurations.allowCredentials
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.gateway.globalcors.cors-configurations.allowedHeaders
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.gateway.globalcors.cors-configurations.allowedMethods
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.gateway.globalcors.cors-configurations.allowedOrigins
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.gateway.routes.order
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.gateway.routes.uri
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.config.enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.config.enabled
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.config.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.config.enabled
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.config.health-indicator-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.config.import-check.enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.config.import-check.enabled
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.config.import-check.enabled
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.config.import-check.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.config.import-check.enabled
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.config.import-check.enabled
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.enabled
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.enabled
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.enabled
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.enabled
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.group
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.group
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.group
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.group
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.group
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.group
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.namespace
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.namespace
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.namespace
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.namespace
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.namespace
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.namespace
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.server-addr
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.server-addr
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.server-addr
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.server-addr
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.server-addr
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.server-addr
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.service
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.service
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.service
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.service
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.service
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.cloud.nacos.discovery.service
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.config.import
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.config.import
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.database
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.database
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.database
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.database
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.database
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.host
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.host
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.host
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.host
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.host
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.host
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.password
+    source: apps/agent/src/main/resources/application.yml
+    classification: secret
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.password
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: secret
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.password
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: secret
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.password
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.password
+    source: apps/gateway/src/main/resources/application.yml
+    classification: secret
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.port
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.port
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.port
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.port
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.port
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.port
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.timeout
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.timeout
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.timeout
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.timeout
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.data.redis.timeout
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.driver-class-name
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.driver-class-name
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.driver-class-name
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.driver-class-name
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.hikari.connection-timeout
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.hikari.connection-timeout
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.hikari.keepalive-time
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.hikari.keepalive-time
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.hikari.max-lifetime
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.hikari.max-lifetime
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.hikari.validation-timeout
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.hikari.validation-timeout
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.password
+    source: apps/agent/src/main/resources/application.yml
+    classification: secret
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.password
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: secret
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.password
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.password
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: secret
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.password
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: secret
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.url
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.url
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.url
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.url
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.url
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.username
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.username
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.username
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.username
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.datasource.username
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.flyway.baseline-description
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.flyway.baseline-on-migrate
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.flyway.baseline-version
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.flyway.clean-disabled
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.flyway.enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.flyway.enabled
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.flyway.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.flyway.enabled
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.flyway.locations
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.flyway.validate-on-migrate
+    source: apps/migration-runner/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.jackson.date-format
+    source: apps/core-host/src/main/resources/application.yml
+    classification: shared
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.jackson.deserialization.fail-on-unknown-properties
+    source: apps/core-host/src/main/resources/application.yml
+    classification: shared
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.jackson.time-zone
+    source: apps/core-host/src/main/resources/application.yml
+    classification: shared
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.default-encoding
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.host
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.password
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.password
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: secret
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.port
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.properties.mail.smtp.auth
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.properties.mail.smtp.connectiontimeout
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.properties.mail.smtp.ssl.enable
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.properties.mail.smtp.starttls.enable
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.properties.mail.smtp.starttls.required
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.properties.mail.smtp.timeout
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.properties.mail.smtp.writetimeout
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.protocol
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.username
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.mail.username
+    source: apps/core-host/src/main/resources/application-local.yml
+    classification: service_private
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.servlet.multipart.max-file-size
+    source: apps/core-host/src/main/resources/application.yml
+    classification: shared
+    owner: shared
+    nacos_group: COMMON
+  - key: spring.servlet.multipart.max-request-size
+    source: apps/core-host/src/main/resources/application.yml
+    classification: shared
+    owner: shared
+    nacos_group: COMMON
+  - key: img2three.agent
+    source: apps/core-host/src/main/java/com/xander/lab/studio/infrastructure/Img2ThreeProperties.java
+    classification: service_private
+    owner: studio
+    nacos_group: DINQOR-CORE
+  - key: img2three.agent.api-key
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: studio
+    nacos_group: DINQOR-CORE
+  - key: img2three.agent.base-url
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: studio
+    nacos_group: DINQOR-CORE
+  - key: img2three.agent.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: studio
+    nacos_group: DINQOR-CORE
+  - key: img2three.agent.model
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: studio
+    nacos_group: DINQOR-CORE
+  - key: img2three.pipeline-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: studio
+    nacos_group: DINQOR-CORE
+  - key: img2three.pipeline-enabled
+    source: apps/core-host/src/main/java/com/xander/lab/studio/infrastructure/Img2ThreeProperties.java
+    classification: service_private
+    owner: studio
+    nacos_group: DINQOR-CORE
+  - key: img2three.pipeline-root
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: studio
+    nacos_group: DINQOR-CORE
+  - key: img2three.pipeline-root
+    source: apps/core-host/src/main/java/com/xander/lab/studio/infrastructure/Img2ThreeProperties.java
+    classification: service_private
+    owner: studio
+    nacos_group: DINQOR-CORE
+  - key: img2three.python-command
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: studio
+    nacos_group: DINQOR-CORE
+  - key: img2three.python-command
+    source: apps/core-host/src/main/java/com/xander/lab/studio/infrastructure/Img2ThreeProperties.java
+    classification: service_private
+    owner: studio
+    nacos_group: DINQOR-CORE
+  - key: gateway.agent-uri
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.agent-ws-uri
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.content-publishing-create-enabled
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.core-host-base-url
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.core-host-base-url
+    source: apps/gateway/src/main/java/com/xander/lab/gateway/GatewaySecurityStateProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.full-reconcile-interval-ms
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.full-reconcile-interval-ms
+    source: apps/gateway/src/main/java/com/xander/lab/gateway/GatewaySecurityStateProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.internal-token
+    source: apps/gateway/src/main/resources/application.yml
+    classification: secret
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.internal-token
+    source: apps/gateway/src/main/java/com/xander/lab/gateway/GatewaySecurityStateProperties.java
+    classification: secret
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.pubsub-channel
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.pubsub-channel
+    source: apps/gateway/src/main/java/com/xander/lab/gateway/GatewaySecurityStateProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.pubsub-enabled
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.pubsub-enabled
+    source: apps/gateway/src/main/java/com/xander/lab/gateway/GatewaySecurityStateProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.reconcile-batch-size
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.reconcile-batch-size
+    source: apps/gateway/src/main/java/com/xander/lab/gateway/GatewaySecurityStateProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.reconcile-enabled
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.reconcile-enabled
+    source: apps/gateway/src/main/java/com/xander/lab/gateway/GatewaySecurityStateProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.reconcile-interval-ms
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.reconcile-interval-ms
+    source: apps/gateway/src/main/java/com/xander/lab/gateway/GatewaySecurityStateProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.request-timeout-ms
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: gateway.security-state.request-timeout-ms
+    source: apps/gateway/src/main/java/com/xander/lab/gateway/GatewaySecurityStateProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: integration.internal.api-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: integration.internal.api-enabled
+    source: apps/core-host/src/main/java/com/xander/lab/integration/internal/application/IntegrationInternalApiProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: integration.internal.internal-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: unassigned
+    nacos_group: COMMON
+  - key: integration.internal.internal-token
+    source: apps/core-host/src/main/java/com/xander/lab/integration/internal/application/IntegrationInternalApiProperties.java
+    classification: secret
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.group.readiness.include
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.group.readiness.include
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.group.readiness.include
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.group.readiness.include
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.probes.enabled
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.probes.enabled
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.probes.enabled
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.probes.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.probes.enabled
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.probes.enabled
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.show-details
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.show-details
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.show-details
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.show-details
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.show-details
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoint.health.show-details
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoints.web.exposure.include
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoints.web.exposure.include
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoints.web.exposure.include
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoints.web.exposure.include
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoints.web.exposure.include
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.endpoints.web.exposure.include
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.health.mail.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.metrics.connect-timeout-millis
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.metrics.env-version
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.metrics.read-timeout-millis
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.metrics.tags.application
+    source: apps/agent/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.metrics.tags.application
+    source: apps/bloghtml-preview/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.metrics.tags.application
+    source: apps/content-automation/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.metrics.tags.application
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.metrics.tags.application
+    source: apps/gateway/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.metrics.tags.application
+    source: apps/platform-integration/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.virtual-pay.api-base-url
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.virtual-pay.connect-timeout-millis
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.virtual-pay.message-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: unassigned
+    nacos_group: COMMON
+  - key: management.virtual-pay.read-timeout-millis
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: mysql.reliability.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: mysql.reliability.enabled
+    source: apps/core-host/src/main/java/com/xander/lab/operations/mysqlreliability/MySqlReliabilityProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: mysql.reliability.evidence-file
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: mysql.reliability.evidence-file
+    source: apps/core-host/src/main/java/com/xander/lab/operations/mysqlreliability/MySqlReliabilityProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: mysql.reliability.refresh-interval-ms
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: mysql.reliability.refresh-interval-ms
+    source: apps/core-host/src/main/java/com/xander/lab/operations/mysqlreliability/MySqlReliabilityProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: security.state-sync.internal-api-enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: security.state-sync.internal-api-enabled
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/SecurityStateSyncProperties.java
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON
+  - key: security.state-sync.internal-token
+    source: apps/core-host/src/main/resources/application.yml
+    classification: secret
+    owner: unassigned
+    nacos_group: COMMON
+  - key: security.state-sync.internal-token
+    source: apps/core-host/src/main/java/com/xander/lab/identity/application/SecurityStateSyncProperties.java
+    classification: secret
+    owner: unassigned
+    nacos_group: COMMON
+  - key: shedlock.enabled
+    source: apps/core-host/src/main/resources/application.yml
+    classification: service_private
+    owner: unassigned
+    nacos_group: COMMON

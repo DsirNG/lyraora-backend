@@ -1,0 +1,31 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "dinqor-content-automation",
+  "main": "src/index.ts",
+  "ai": { "binding": "TOPIC_AI", "remote": false },
+  "compatibility_date": "2026-10-10",
+  // Keep OSS traffic on the Hong Kong route; LAX-to-Beijing uploads stalled.
+  "placement": { "region": "aws:ap-southeast-1" },
+  "secrets": {
+    "required": ["INTERNAL_SERVICE_TOKEN", "PLATFORM_INTEGRATION_SERVICE_TOKEN", "CORE_SERVICE_TOKEN"]
+  },
+  "triggers": { "crons": ["* * * * *"] },
+  // Hosted on dinqor-web (profile: aural-target); core lives on the dinqor account.
+  "vars": {
+    "CORE_SERVICE_URL": "https://dinqor-core.dinqor.workers.dev",
+    // 今日爆款选题默认关闭；开启前先评估第三方榜单数据的商用授权风险，
+    // 也可在管理后台运行时设置里改 HOT_TOPICS_ENABLED / HOT_TOPICS_AGGREGATOR_URL。
+    "HOT_TOPICS_ENABLED": "false"
+  },
+  "services": [
+    { "binding": "PLATFORM_INTEGRATION_SERVICE", "service": "dinqor-platform-integration" }
+  ],
+  "dev": { "port": 8791 },
+  "observability": { "enabled": true },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "dinqor-content-automation-local",
+    "database_id": "00000000-0000-0000-0000-000000000104",
+    "migrations_dir": "migrations"
+  }]
+}

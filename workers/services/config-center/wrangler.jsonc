@@ -1,0 +1,10 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "dinqor-config-center",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-10",
+  "workers_dev": true,
+  "preview_urls": false,
+  "secrets": { "required": ["INTERNAL_SERVICE_TOKEN", "RUNTIME_SETTINGS_ENCRYPTION_KEY"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "dinqor-admin", "migrations_dir": "migrations" }]
+}

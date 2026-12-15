@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DinQorAI Platform Connector</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <img class="brand-logo" src="icons/icon-48.png" alt="DinQorAI" />
+          <div class="brand-text">
+            <div class="brand-row">
+              <span id="title" class="brand-title">DinQorAI 连接器</span>
+              <span id="version" class="version-pill">v0.5.1</span>
+            </div>
+            <div id="subtitle" class="brand-subtitle">云端定时 + 本地浏览器免传凭证双轨同步</div>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="langBtn" class="icon-pill" type="button" title="切换语言 / Switch language">EN</button>
+          <button id="refreshBtn" class="icon-btn" type="button" title="重新探测当前浏览器登录态">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="status-banner">
+        <div class="status-left">
+          <span id="statusDot" class="status-dot"></span>
+          <span id="statusSummary" class="status-text">正在检测当前浏览器平台登录态…</span>
+        </div>
+        <span id="trackSummary" class="track-meta">17 平台</span>
+      </section>
+
+      <details class="research-panel">
+        <summary id="research"></summary>
+        <p id="boardHint"></p>
+        <button class="btn btn-secondary" id="zhBoard"></button>
+        <button class="btn btn-secondary" id="redBoard"></button>
+        <button class="btn btn-primary" id="previewBoard"></button>
+        <div id="boardResult" aria-live="polite"></div>
+        <button hidden class="btn btn-primary" id="useBoard"></button>
+      </details>
+      <nav id="tabs" class="segmented" role="tablist" aria-label="平台筛选">
+        <button type="button" class="seg-btn active" data-filter="all" id="tabAll">全部</button>
+        <button type="button" class="seg-btn" data-filter="ready" id="tabReady">已登录</button>
+        <button type="button" class="seg-btn" data-filter="unauth" id="tabUnauth">未登录</button>
+      </nav>
+
+      <main id="platformList" class="platform-list" aria-live="polite"></main>
+
+      <footer class="footer">
+        <div class="footer-actions">
+          <button id="openWorkspace" class="btn btn-primary" type="button">打开工作台</button>
+          <button id="openArticles" class="btn btn-secondary" type="button">文章库同步</button>
+          <button id="openSettings" class="btn btn-secondary" type="button">账号设置</button>
+        </div>
+        <div id="securityFoot" class="security-foot">
+          本地直发通道复用当前浏览器登录态，平台 Cookie 不上传云端
+        </div>
+      </footer>
+    </div>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,61 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "dinqor-agent",
+  "main": "src/index.ts",
+  "rules": [{ "type": "Data", "globs": ["**/*.ttf"], "fallthrough": true }],
+  // OSS endpoints and model settings are configured per Cloudflare account.
+  "keep_vars": true,
+  "compatibility_date": "2026-10-10",
+  // Keep OSS traffic on the Hong Kong route; LAX-to-Beijing uploads stalled.
+  "placement": { "region": "aws:ap-east-1" },
+  "secrets": {
+    "required": [
+      "JWT_SECRET",
+      "INTERNAL_SERVICE_TOKEN",
+      "CORE_SERVICE_URL",
+      "CORE_SERVICE_TOKEN",
+      "CONTENT_AUTOMATION_SERVICE_TOKEN"
+    ]
+  },
+  "vars": {
+    "AGENT_OSS_OBJECT_PREFIX": "agent-attachments",
+    "AGENT_MCP_CLIENT_ENABLED": "false",
+    // Turns run in the queue consumer so a closed browser stream cannot end them.
+    "AGENT_RUN_TRANSPORT": "queue",
+    "PPT_RENDERER_URL": "https://api-ppt.dsircity.top",
+    // Cross-account Worker hosted on dinqor-web (profile: aural-target).
+    "PLATFORM_INTEGRATION_SERVICE_URL": "https://dinqor-platform-integration.dinqor-web.workers.dev",
+    "CONTENT_AUTOMATION_SERVICE_URL": "https://dinqor-content-automation.dinqor-web.workers.dev"
+  },
+  "triggers": { "crons": ["* * * * *"] },
+  "queues": {
+    "producers": [{ "binding": "AGENT_RUNS", "queue": "dinqor-agent-runs" }],
+    // Deliver immediately: a turn should not wait for a batch window before it starts.
+    "consumers": [{
+      "queue": "dinqor-agent-runs",
+      "max_batch_timeout": 0,
+      "max_batch_size": 1,
+      "max_retries": 3,
+      "dead_letter_queue": "dinqor-agent-runs-dlq"
+    }]
+  },
+  "services": [
+    { "binding": "CORE_SERVICE", "service": "dinqor-core" }
+  ],
+  "dev": { "port": 8789 },
+  "observability": { "enabled": true },
+  "durable_objects": { "bindings": [
+    { "name": "IMAGE_TASKS", "class_name": "AgentImageTaskObject" },
+    { "name": "PRESENTATION_TASKS", "class_name": "AgentPresentationTaskObject" }
+  ] },
+  "migrations": [
+    { "tag": "image-task-v1", "new_sqlite_classes": ["AgentImageTaskObject"] },
+    { "tag": "presentation-task-v1", "new_sqlite_classes": ["AgentPresentationTaskObject"] }
+  ],
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "dinqor-agent-local",
+    "database_id": "82bd76bc-9be1-401c-b52e-8c56ce756902",
+    "migrations_dir": "migrations"
+  }]
+}

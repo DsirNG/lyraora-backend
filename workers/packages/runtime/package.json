@@ -1,0 +1,36 @@
+{
+  "name": "@dinqor/worker-runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./gif": {
+      "types": "./src/gif.ts",
+      "default": "./src/gif.ts"
+    },
+    "./oss": {
+      "types": "./src/oss.ts",
+      "default": "./src/oss.ts"
+    },
+    "./object-storage": {
+      "types": "./src/object-storage.ts",
+      "default": "./src/object-storage.ts"
+    },
+    "./control-transfer": {
+      "types": "./src/control-transfer.ts",
+      "default": "./src/control-transfer.ts"
+    },
+    "./agent-topology": {
+      "types": "./src/agent-topology.ts",
+      "default": "./src/agent-topology.ts"
+    },
+    "./settings": {
+      "types": "./src/settings.ts",
+      "default": "./src/settings.ts"
+    }
+  }
+}

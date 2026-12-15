@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS billing_official_price(model TEXT PRIMARY KEY, provider TEXT NOT NULL, quote TEXT NOT NULL, seen TEXT NOT NULL, following INTEGER NOT NULL DEFAULT 0, factor REAL, missing INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS billing_sync_config(id INTEGER PRIMARY KEY, factor REAL NOT NULL DEFAULT 1, fx REAL, last_fx REAL);
+INSERT OR IGNORE INTO billing_sync_config(id) VALUES(1);
+CREATE TABLE IF NOT EXISTS billing_sync_log(id INTEGER PRIMARY KEY, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, detail TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS billing_price_history(id INTEGER PRIMARY KEY, model TEXT NOT NULL, previous TEXT NOT NULL, replacement TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TRIGGER IF NOT EXISTS billing_token_history AFTER UPDATE ON billing_model_price WHEN OLD.billing_mode='TOKEN' AND NEW.billing_mode='TOKEN' AND (OLD.input_milli_per_1k_token!=NEW.input_milli_per_1k_token OR OLD.output_milli_per_1k_token!=NEW.output_milli_per_1k_token OR OLD.cached_milli_per_1k_token!=NEW.cached_milli_per_1k_token OR OLD.cached_write_milli_per_1k_token!=NEW.cached_write_milli_per_1k_token)
+BEGIN INSERT INTO billing_price_history(model,previous,replacement) VALUES(NEW.model,json_array(OLD.input_milli_per_1k_token,OLD.output_milli_per_1k_token,OLD.cached_milli_per_1k_token,OLD.cached_write_milli_per_1k_token),json_array(NEW.input_milli_per_1k_token,NEW.output_milli_per_1k_token,NEW.cached_milli_per_1k_token,NEW.cached_write_milli_per_1k_token)); END;
+CREATE TRIGGER IF NOT EXISTS billing_lock_request AFTER UPDATE ON billing_model_price WHEN NEW.billing_mode='REQUEST' OR NEW.enabled=0 BEGIN UPDATE billing_official_price SET following=0 WHERE model=NEW.model; END;
+CREATE TRIGGER IF NOT EXISTS billing_lock_removed AFTER DELETE ON billing_model_price BEGIN UPDATE billing_official_price SET following=0 WHERE model=OLD.model; END;
