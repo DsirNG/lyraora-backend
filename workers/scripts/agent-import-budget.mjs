@@ -1,4 +1,5 @@
-// Read-only sizing for the reviewed 0001–0031 D1 restore. Never reads configuration values,
+import { baselineVersion } from './agent-migration-baseline.mjs';
+// Read-only sizing for the reviewed 0001–0032 D1 restore. Never reads configuration values,
 // opens the network, starts an import or infers remaining quota from a list of active DBs.
 import {createHash} from 'node:crypto';
 import {emptyReplica} from './agent-cutover.mjs';
@@ -18,7 +19,7 @@ const costs=schemaCosts();
 
 export function restoreEstimate(counts,bufferWrites=0) {
   check(valid(bufferWrites));
-  check(counts && Object.keys(counts).length===costs.length && counts.d1_migrations===31 && counts.agent_conversation>0);
+  check(counts && Object.keys(counts).length===costs.length && counts.d1_migrations===baselineVersion && counts.agent_conversation>0);
   let rows=0,indexEntries=0;
   for (const {name,indexes} of costs) {
     check(Object.hasOwn(counts,name) && valid(counts[name]));

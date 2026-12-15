@@ -1,3 +1,4 @@
+import { baselineVersion } from '../agent-migration-baseline.mjs';
 import {spawnSync} from 'node:child_process';
 import {pagesCheck} from './pages-check.mjs';
 import {createHash,randomBytes} from 'node:crypto';
@@ -33,7 +34,7 @@ function checkStage() {
   const sql='SELECT (SELECT COUNT(*) FROM d1_migrations) AS migrations, (SELECT COUNT(*) FROM agent_conversation) AS chats, (SELECT COUNT(*) FROM agent_model_charge) AS charges, (SELECT COUNT(*) FROM agent_turn) AS turns, (SELECT COUNT(*) FROM agent_event) AS events';
   const [r]=wr(agent,['d1','execute',service,'--remote','--json','--command',sql]);
   const c=r?.results?.[0];
-  ensure(r?.success && c?.migrations===31 && ['chats','charges','turns','events'].every(k=>c[k]===0),'Staging is not empty');
+  ensure(r?.success && c?.migrations===baselineVersion && ['chats','charges','turns','events'].every(k=>c[k]===0),'Staging is not empty');
   return dbs[0].uuid;
 }
 function versions() {

@@ -3,6 +3,8 @@
 The production writer stays on the original account until a separately reviewed cutover.
 `deploy:all` is not a promotion command. Do not point the public gateway at staging.
 
+Before a new rehearsal, upgrade empty staging to 0032 and discard prior 0031 parity and budget evidence. Never apply staging changes to the sealed destination.
+
 ## Dark environment
 
 Use an authorized Wrangler profile that can see both accounts. Provision only the empty
@@ -21,7 +23,7 @@ node scripts/agent-staging.mjs migrate
 node scripts/agent-staging.mjs deploy
 ```
 
-Only migrations 0001–0031 are included to match the verified baseline. The script does not
+Only migrations 0001–0032 are included to match the verified baseline. The script does not
 synchronize secrets. It intentionally omits service bindings, crons, consumers, public URLs
 and routes. It creates isolated SQLite Durable Object namespaces. The DLQ is reserved,
 not connected until a consumer can safely run. Confirm the live version, binding names,
@@ -31,7 +33,7 @@ not prove that real authentication, settlement, queues or model calls work.
 ## Recovery drill (synthetic staging data only)
 
 1. Confirm the staging name, account and database ID, empty conversations, events, turns
-   and charges, 31 migrations, no live traffic and no other writers. Obtain a D1 Time
+   and charges, 32 migrations, no live traffic and no other writers. Obtain a D1 Time
    Travel bookmark. Do not run this drill on a production database.
 2. Seed one synthetic conversation, two events, one turn and one already-acknowledged
    dummy charge. Repeat inserts with the same client turn ID and charge key. Assert counts
@@ -74,7 +76,7 @@ node --test scripts/control-plane-drill.test.mjs scripts/agent-cutover.test.mjs
   calls in-process, checks service authentication, owner scope, logout/revocation and model
   discovery, and drops a response **after** a Core debit commits. Retrying the identical
   charge must leave one ledger entry. This does not validate deployed account credentials.
-- `agent-cutover.mjs` uses a fresh in-memory 0001–0031 replica. It checks migration order,
+- `agent-cutover.mjs` uses a fresh in-memory 0001–0032 replica. It checks migration order,
   integrity, foreign keys, unfinished runs, turns, approvals, uncertain tools, charges and
   live plugin callbacks. It hashes the schema and typed, primary-key ordered rows including
   settings audit, migration history and SQLite sequence counters. Triggers are rebuilt from
@@ -93,7 +95,7 @@ node --test scripts/control-plane-drill.test.mjs scripts/agent-cutover.test.mjs
 ## Full D1 archive verification (not a promotion command)
 
 `scripts/agent-d1-export.mjs` accepts bytes of a trusted, complete Wrangler D1 export
-from the reviewed 0001–0031 baseline. Use a local Node runtime with `node:sqlite`
+from the reviewed 0001–0032 baseline. Use a local Node runtime with `node:sqlite`
 `setAuthorizer` support. It never contacts Cloudflare or writes a production database.
 Do not feed user-supplied SQL to this tool. Plan enough memory for the full SQL input,
 a decoded copy and two SQLite replicas before exporting. Never commit or log dumps,

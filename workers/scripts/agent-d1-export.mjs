@@ -9,7 +9,8 @@ function allowExport(action, table, arg, database, origin) {
   if (origin) return sqlite.SQLITE_DENY;
   if (action===sqlite.SQLITE_PRAGMA && table==='defer_foreign_keys' && arg==='TRUE') return sqlite.SQLITE_OK;
   // D1 exports embedded newlines as replace(...,'\n',char(10)), not raw LF.
-  if (action===sqlite.SQLITE_FUNCTION && (arg==='replace' || arg==='char')) return sqlite.SQLITE_OK;
+  // 0032 uses these two deterministic JSON functions in partial/expression indexes.
+  if (action===sqlite.SQLITE_FUNCTION && ['replace','char','json_valid','json_extract'].includes(arg)) return sqlite.SQLITE_OK;
   if (database!=='main') return sqlite.SQLITE_DENY;
   if ([sqlite.SQLITE_CREATE_TABLE,sqlite.SQLITE_CREATE_INDEX,sqlite.SQLITE_CREATE_TRIGGER,
        sqlite.SQLITE_INSERT,sqlite.SQLITE_READ,sqlite.SQLITE_REINDEX].includes(action)) return sqlite.SQLITE_OK;

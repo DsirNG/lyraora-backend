@@ -1,4 +1,5 @@
-import { readFileSync, readdirSync, writeFileSync, mkdirSync, copyFileSync, rmSync } from 'node:fs';
+import { baselineFiles as files } from './agent-migration-baseline.mjs';
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -52,9 +53,7 @@ export function stage(mode) {
   if (databases.length !== 1) throw Error('Provision the dedicated staging database first');
   const source = ts.parseConfigFileTextToJson('wrangler.jsonc', readFileSync(join(dir,'wrangler.jsonc'),'utf8')).config;
   const config = stagingConfig(account, coreAccount, databases[0], source);
-  const files = readdirSync(join(dir,'migrations')).filter(f => /^\d{4}_.*\.sql$/.test(f) && Number(f.slice(0,4)) <= 31).sort();
-  if (files.length !== 31 || files.some((f,i) => Number(f.slice(0,4)) !== i+1)) throw Error('Review migration history');
-  console.log(`${name}: 0001–0031 only; no public ingress, production credentials, consumers or schedules.`);
+  console.log(`${name}: 0001–0032 only; no public ingress, production credentials, consumers or schedules.`);
   if (mode === 'plan') return;
   const tmp = join(dir, `.wrangler-stage-${randomUUID()}`);
   mkdirSync(tmp);

@@ -181,11 +181,9 @@ retroactively withdrawn. See [acceptance scenarios](../PROJECT_CHAT_ACCEPTANCE.m
 
 ## 0032 — Agent event read indexes
 
-This is a post-baseline migration. Never apply it in the middle of a 0001–0031
-transfer: staging, restore verification and write estimates require exactly 31
-migrations. If moving accounts, complete the reviewed transfer and close the
-rollback window first, then migrate the active database. If upgrading the source
-instead, re-baseline and rehearse the transfer before scheduling another cutover.
+Do not apply during a frozen 0031 transfer. The reviewed transfer baseline now
+requires exactly 32 migrations. After upgrading the source, repeat the 0032 staging
+rehearsal, inventory and budget checks. Old 0031 evidence is not valid for cutover.
 Do not use a blanket migration command on the sealed destination.
 
 Check available read/write quota for index construction and take a recovery

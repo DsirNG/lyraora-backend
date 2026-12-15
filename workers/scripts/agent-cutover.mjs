@@ -1,10 +1,8 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-const dir = new URL('../services/agent/migrations/',import.meta.url);
-const files = readdirSync(dir).filter(f=>/^\d{4}_.*\.sql$/.test(f) && Number(f.slice(0,4))<=31).sort();
-if (files.length!==31 || files.some((name,i)=>Number(name.slice(0,4))!==i+1)) throw Error('Review migration baseline');
+import { baselineFiles as files, migrationDir as dir } from './agent-migration-baseline.mjs';
 const quote = name => `"${name.replaceAll('"','""')}"`;
 
 // Exact counts for frozen copies, never for health probes. Unknown tool results need reconciliation.
