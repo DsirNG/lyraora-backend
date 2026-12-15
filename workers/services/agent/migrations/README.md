@@ -178,3 +178,20 @@ The sidebar and agent share `agent_project_binding`. Moving an idle conversation
 membership only: no copy, deletion, rewriting, re-embedding or automatic transfer of
 standalone project documents. In-flight model inputs and already written answers are not
 retroactively withdrawn. See [acceptance scenarios](../PROJECT_CHAT_ACCEPTANCE.md).
+
+## 0032 — Agent event read indexes
+
+This is a post-baseline migration. Never apply it in the middle of a 0001–0031
+transfer: staging, restore verification and write estimates require exactly 31
+migrations. If moving accounts, complete the reviewed transfer and close the
+rollback window first, then migrate the active database. If upgrading the source
+instead, re-baseline and rehearse the transfer before scheduling another cutover.
+Do not use a blanket migration command on the sealed destination.
+
+Check available read/write quota for index construction and take a recovery
+bookmark before applying. The new Worker also runs on 0031; deploy it first.
+Verify the four new indexes on `agent_event` and compare `agent.report.search`,
+`agent.report.generation`, `agent.workspace.results` and `agent.workspace.python`
+rows read at comparable traffic. Watch rows written too: the indexes skip token
+deltas but add entries for selected tool events. A Worker rollback does not require
+removing indexes. Never edit migration history to simulate a 0031 database.

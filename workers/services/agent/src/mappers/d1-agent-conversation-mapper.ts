@@ -1,4 +1,5 @@
-import { TOOL_RESULT_EVENTS, visibleToolEvents } from "../services/agent-tool-projection.js";
+import { toolEventsSql } from "./tool-event-sql.js";
+import { visibleToolEvents } from "../services/agent-tool-projection.js";
 import { recordD1Usage, type D1Binding } from "@dinqor/worker-runtime";
 import { recoverStaleImageRun } from "./recover-stale-image-run.js";
 import type {
@@ -8,7 +9,6 @@ import type {
 } from "../interfaces/agent-conversation-repository.js";
 import type { AgentConversationRecord } from "../interfaces/agent-run-repository.js";
 
-const toolEventsSql = TOOL_RESULT_EVENTS.map(event => `'${event}'`).join(",");
 const membership = `(SELECT project_id FROM agent_project_binding WHERE conversation_id=agent_conversation.id)`;
 const CONVERSATION_COLUMNS = `
   id, user_id AS userId, title, status, error_message AS errorMessage,

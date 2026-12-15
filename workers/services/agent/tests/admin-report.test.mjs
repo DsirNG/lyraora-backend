@@ -161,7 +161,7 @@ test('search report combines legacy events with journal once and keeps totals be
   const end=await mapper.generationTasks({...q,userId:null,offset:12});
   assert.equal(end.total,1);
   assert.deepEqual(end.records,[]);
-  db.sqlite.exec('DROP INDEX idx_event_report_starts; DROP INDEX idx_event_workspace_results; DROP INDEX idx_event_stage_lookup;');
+  db.sqlite.exec('DROP INDEX idx_event_report_starts; DROP INDEX idx_event_workspace_results; DROP INDEX idx_event_stage_lookup; DROP INDEX idx_event_report_outcomes;');
   assert.equal((await mapper.report(q)).total,2);
   assert.equal((await mapper.generationTasks({...q,userId:null})).total,1);
 });

@@ -1,4 +1,5 @@
-import { boundedToolResults, journalResult, projectToolEvent, TOOL_RESULT_EVENTS, visibleToolEvents } from "../services/agent-tool-projection.js";
+import { toolEventsSql } from "./tool-event-sql.js";
+import { boundedToolResults, journalResult, projectToolEvent, visibleToolEvents } from "../services/agent-tool-projection.js";
 import type { AgentTurnCharge } from "../interfaces/agent-billing-port.js";
 import type { AgentApprovalMessage, AgentTurnMessage } from "../agent-run-dispatcher.js";
 import { recordD1Usage, type D1Binding } from "@dinqor/worker-runtime";
@@ -226,9 +227,9 @@ export class D1AgentRunMapper implements AgentTurnRepository {
 
   async recentToolResults(conversationId: number): Promise<unknown[]> {
     const rows = await this.db.prepare(`SELECT event_type AS eventType, data_content AS dataContent FROM agent_event
-      WHERE conversation_id = ? AND event_type IN (${TOOL_RESULT_EVENTS.map(() => "?").join(",")})
+      WHERE conversation_id = ? AND event_type IN (${toolEventsSql})
         AND json_valid(data_content) ORDER BY id DESC LIMIT 40`)
-      .bind(conversationId, ...TOOL_RESULT_EVENTS).all<{eventType: string; dataContent: string}>();
+      .bind(conversationId).all<{eventType: string; dataContent: string}>();
     return boundedToolResults(visibleToolEvents(rows.results).map(row => projectToolEvent(row.eventType, JSON.parse(row.dataContent))));
   }
 

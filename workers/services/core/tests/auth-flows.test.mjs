@@ -552,6 +552,26 @@ test("administrator user routes paginate, protect roles, and invalidate disabled
   assert.equal(staleSession.status, 401);
 });
 
+test('management login opens the user directory and logout ends profile access', async () => {
+  const { env } = environment();
+  const admin = workerWithAdminSettings({ fetch: handleAdminAuth }, 'core');
+  const password = await hashPassword('fixture-pass', env.AUTH_PASSWORD_PEPPER);
+  env.DB.seedUser({ username: 'manager', role: 'ADMIN', password });
+  const login = await admin.fetch(request('/api/auth/login', {
+    method: 'POST', body: { type: 'password', account: 'manager', password: 'fixture-pass' },
+  }), env);
+  assert.equal(login.status, 200);
+  const { data: { accessToken: token } } = await login.json();
+  const profile = () => admin.fetch(request('/api/auth/me', { token }), env);
+  assert.equal((await profile()).status, 200);
+  const directory = await coreWorker.fetch(request('/api/admin/users?page=1&size=2', { token }), env);
+  assert.equal(directory.status, 200);
+  assert.equal((await directory.json()).data.total, 1);
+  const logout = await admin.fetch(request('/api/auth/logout', { method: 'POST', token }), env);
+  assert.equal(logout.status, 200);
+  assert.equal((await profile()).status, 401);
+});
+
 test('private management login never enrolls emails, binds phones or grants consumer credits', async () => {
   const {env,mail,redisState}=environment();
   const admin=workerWithAdminSettings({fetch:handleAdminAuth},'core');

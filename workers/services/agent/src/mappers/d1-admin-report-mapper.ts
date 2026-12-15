@@ -1,5 +1,11 @@
 import { recordD1Usage, type D1Binding, type AdminReportQuery } from "@dinqor/worker-runtime";
 import type { AdminReportRepository } from "../interfaces/admin-report-repository.js";
+// 与 0032 的部分索引共用同一事件范围；内联后各子查询仍可按会话、轮次查找。
+const outcomes = `outcomes AS NOT MATERIALIZED (
+  SELECT id, conversation_id, run_version, event_type, data_content FROM agent_event
+  WHERE event_type IN ('tool_result','tool_error','error')
+)`;
+
 /** Returns operational metadata only; private messages, task bodies and provider payloads are never selected. */
 export class D1AdminReportMapper implements AdminReportRepository {
   constructor(private readonly db: D1Binding) {}
@@ -7,7 +13,7 @@ export class D1AdminReportMapper implements AdminReportRepository {
     const filter = q.userId === null ? "" : " AND c.user_id=?";
     const baseArgs = [q.start, q.end, ...(q.userId === null ? [] : [q.userId])];
     if (q.scope === "search") {
-      const cte = `WITH search_calls AS MATERIALIZED (
+      const cte = `WITH ${outcomes}, search_calls AS MATERIALIZED (
         SELECT t.id AS id, c.user_id AS userId, t.tool_name AS kind, t.status AS status,
                t.created_at AS createdAt, t.completed_at AS completedAt
           FROM agent_tool_invocation t
@@ -17,16 +23,16 @@ export class D1AdminReportMapper implements AdminReportRepository {
         UNION ALL
         SELECT e.id AS id, c.user_id AS userId, json_extract(e.data_content,'$.tool') AS kind,
                CASE WHEN EXISTS (
-                 SELECT 1 FROM agent_event err
+                 SELECT 1 FROM outcomes err
                   WHERE err.conversation_id = e.conversation_id
                     AND err.run_version = e.run_version
-                    AND err.event_type = 'tool_error'
+                    AND err.event_type = 'tool_error' AND json_valid(err.data_content)
                     AND json_extract(err.data_content,'$.invocationId') = json_extract(e.data_content,'$.invocationId')
                ) THEN 'FAILED' ELSE 'SUCCEEDED' END AS status,
                e.created_at AS createdAt, e.created_at AS completedAt
           FROM agent_event e
           JOIN agent_conversation c ON c.id = e.conversation_id
-         WHERE e.event_type = 'tool_start'
+         WHERE e.event_type = 'tool_start' AND json_valid(e.data_content)
            AND json_extract(e.data_content,'$.tool') IN ('search_web','read_webpage','search_images')
            AND e.created_at >= ? AND e.created_at < ?${filter}
            AND NOT EXISTS (
@@ -129,9 +135,9 @@ export class D1AdminReportMapper implements AdminReportRepository {
     const userFilter = q.userId === null ? "" : " AND c.user_id=?";
     const args = [q.start, q.end, ...(q.userId === null ? [] : [q.userId])];
     const rows = await this.db.prepare(`
-        WITH matched AS MATERIALIZED (
+        WITH ${outcomes}, matched AS MATERIALIZED (
           SELECT e.id FROM agent_event e JOIN agent_conversation c ON c.id=e.conversation_id
-          WHERE e.event_type='tool_start' AND json_extract(e.data_content,'$.tool') IN ('image_generate','image_edit')
+          WHERE e.event_type='tool_start' AND json_valid(e.data_content) AND json_extract(e.data_content,'$.tool') IN ('image_generate','image_edit')
             AND e.created_at>=? AND e.created_at<?${userFilter}
         ), page AS MATERIALIZED (
           SELECT id FROM matched ORDER BY id DESC LIMIT ? OFFSET ?
@@ -154,7 +160,7 @@ export class D1AdminReportMapper implements AdminReportRepository {
           t.started_at AS invocationStartedAt,
           t.completed_at AS invocationCompletedAt,
           outcome.event_type AS outcomeEventType, outcome.data_content AS outcome, outcome.created_at AS outcomeCreatedAt,
-          (SELECT err.data_content FROM agent_event err
+          (SELECT err.data_content FROM outcomes err
             WHERE err.conversation_id=e.conversation_id AND err.run_version=e.run_version
               AND err.event_type='error'
             ORDER BY err.id DESC LIMIT 1) AS turnError
@@ -166,9 +172,9 @@ export class D1AdminReportMapper implements AdminReportRepository {
           ON t.conversation_id=e.conversation_id
           AND t.invocation_id=json_extract(e.data_content,'$.invocationId')
         LEFT JOIN agent_event outcome ON outcome.id=(
-          SELECT r.id FROM agent_event r
+          SELECT r.id FROM outcomes r
           WHERE r.conversation_id=e.conversation_id AND r.run_version=e.run_version
-            AND r.event_type IN ('tool_result','tool_error')
+            AND r.event_type IN ('tool_result','tool_error') AND json_valid(r.data_content)
             AND json_extract(r.data_content,'$.invocationId')=json_extract(e.data_content,'$.invocationId')
           ORDER BY r.id DESC LIMIT 1)
         ORDER BY e.id DESC
