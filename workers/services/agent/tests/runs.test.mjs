@@ -3197,3 +3197,77 @@ test('10-item image_generate batch queues through at most 4 concurrent tasks and
   assert.ok(maxInFlight <= 4, `expected max concurrent image tasks <= 4, got ${maxInFlight}`);
   assert.equal(state.events.filter((e) => e.eventType === 'tool_result' && e.data?.tool === 'image_generate').length, 10);
 });
+
+test('a repeated read-only media lookup nudges the model to proceed instead of halting before image generation, and checkpoint signatures omit read-only calls across segments', async () => {
+  const { repository, state } = createRepository();
+  const savedBatches = [];
+  repository.saveToolBatch = async (_u, _c, _r, raw) => {
+    savedBatches.push(JSON.parse(raw));
+    return true;
+  };
+  let generated = 0;
+  let mediaQueries = 0;
+  const contentTools = {
+    async execute(_u, tool) {
+      if (tool === 'query_media_assets') {
+        mediaQueries++;
+        return {
+          answer: '找到 1 张历史生成图片素材',
+          data: { ok: true, scope: 'agent_generated', total: 1, assets: [{ assetId: 480, title: '院里', url: 'https://cdn.example/480.png' }] },
+        };
+      }
+      throw new Error(`unexpected content tool ${tool}`);
+    },
+  };
+  const images = {
+    batchCount() { return 1; },
+    async generate() {
+      generated++;
+      return { ok: true, assetId: 601, title: '现年舅舅人物资产图', url: 'https://cdn.example/601.png', contentType: 'image/png' };
+    },
+    async findOwned(_u, id) { return { assetId: id, url: `https://cdn.example/${id}.png`, title: 'asset', contentType: 'image/png' }; },
+  };
+  const plans = {
+    async replace(_u, _c, _r, args) {
+      return {
+        eventId: 1,
+        result: { ok: true, total: args.items.length, unfinished: 1, items: args.items },
+      };
+    },
+  };
+  const service = new AgentRunService(
+    repository,
+    { async candidates() { return { managed: true, endpoints: [{ providerId: 1, baseUrl: 'https://models.example/v1', apiKey: 'test', model: 'test', apiStyle: 'CHAT_COMPLETIONS' }] }; } },
+    { async ensureAvailable() { return true; }, async chargeTokens() {} },
+    undefined, undefined, undefined, undefined, undefined, undefined, plans, undefined,
+    images, contentTools,
+  );
+
+  let step = 0;
+  mock.method(globalThis, 'fetch', async () => {
+    step++;
+    const delta = step === 1
+      ? { tool_calls: [
+          { index: 0, id: 'p1', function: { name: 'plan_tasks', arguments: JSON.stringify({ items: [{ title: '核对素材', status: 'DONE' }, { title: '生成人物资产图', status: 'IN_PROGRESS' }] }) } },
+          { index: 1, id: 'c1', function: { name: 'query_media_assets', arguments: '{"keyword":"舅舅","limit":5}' } },
+        ] }
+      : step === 2
+        ? { tool_calls: [{ index: 0, id: 'c2', function: { name: 'query_media_assets', arguments: '{"keyword":"舅舅","limit":5}' } }] }
+        : step === 3
+          ? { tool_calls: [{ index: 0, id: 'c3', function: { name: 'image_generate', arguments: '{"title":"现年舅舅标准定妆","prompt":"六十岁瘦削花白短发炭灰夹克无字参考图"}' } }] }
+          : { content: '人物资产图已生成。' };
+    return new Response(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`, {
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  });
+
+  const version = await service.claimTurn(42, 7, '按步骤先核对已有舅舅素材再画一张舅舅标准人物资产图', []);
+  assert.deepEqual(await service.executeTurn(42, 7, version, () => {}), { ok: true });
+  assert.equal(mediaQueries, 1);
+  assert.equal(generated, 1);
+  assert.doesNotMatch(state.messages.at(-1).content, /已停止执行，避免重复操作/);
+  assert.ok(savedBatches.length >= 2);
+  for (const batch of savedBatches) {
+    assert.equal(batch.signatures.some((sig) => sig.includes(':query_media_assets:')), false);
+  }
+});

@@ -2648,6 +2648,8 @@ export class AgentRunService {
       // Each durable run advances on receipts, not lifetime call counts. Every write keeps its
       // existing approval boundary; recoverable tool errors feed back as observations.
       const completedCalls = new Set<string>(resume?.signatures);
+      const segmentReadCounts = new Map<string, number>();
+      const cachedReadInvocations = new Set<string>();
       let callsExecuted = resume?.callsExecuted ?? 0;
       let mutationRevision = resume?.mutationRevision ?? 0;
       let pendingBatch = deciding ? undefined : resume?.actions;
@@ -2677,7 +2679,8 @@ export class AgentRunService {
       const segment = resume?.segment ?? 0;
       const estimateToolSubrequests = (call: AgentModelToolCall): number => {
         const toolName = call.name;
-        if (toolName === "read_project_file" || toolName === "read_project_image") return 4;
+        if (toolName === "read_project_file") return 4;
+        if (toolName === "read_project_image") return 2;
         if (toolName === "run_python") {
           // Reserve owner lookup + staging per asset (or two inline read attempts),
           // one read per managed attachment, execution and a ZIP import + URL.
@@ -2772,16 +2775,34 @@ export class AgentRunService {
         for (const call of pendingBatch ? [] : modelResult.toolCalls) {
           await ensureActive();
           const { action, signature } = await planAction(conversationId, runVersion, call, mutationRevision);
-          if (completedCalls.has(signature) && call.name !== "get_presentation") {
-            deferCompletion = false;
-            const summary = [stepSummary, deliveries.notice(language.replyLanguage === "en")].filter(Boolean).join("\n\n");
-            const terminal = await finishTurn((summary ? summary + "\n\n" : "") + (language.replyLanguage === "en"
-              ? "The remaining steps could not be confirmed complete. Execution stopped to avoid duplicate actions."
-              : "其余步骤尚未确认完成；已停止执行，避免重复操作。"));
-            onEvent(terminal.completeEventId, "complete", { status: "ready" });
-            return { ok: true };
+          if (action.readOnly && call.name !== "get_presentation") {
+            const seenCount = segmentReadCounts.get(signature) ?? 0;
+            const maxSameSegmentReads = (turnPlanUnfinished > 0 || deliveries.pending) ? 2 : 1;
+            if (seenCount >= maxSameSegmentReads) {
+              deferCompletion = false;
+              const summary = [stepSummary, deliveries.notice(language.replyLanguage === "en")].filter(Boolean).join("\n\n");
+              const terminal = await finishTurn((summary ? summary + "\n\n" : "") + (language.replyLanguage === "en"
+                ? "The remaining steps could not be confirmed complete. Execution stopped to avoid duplicate actions."
+                : "其余步骤尚未确认完成；已停止执行，避免重复操作。"));
+              onEvent(terminal.completeEventId, "complete", { status: "ready" });
+              return { ok: true };
+            }
+            segmentReadCounts.set(signature, seenCount + 1);
+            if (seenCount === 1) {
+              cachedReadInvocations.add(action.invocationId);
+            }
+          } else {
+            if (completedCalls.has(signature) && call.name !== "get_presentation") {
+              deferCompletion = false;
+              const summary = [stepSummary, deliveries.notice(language.replyLanguage === "en")].filter(Boolean).join("\n\n");
+              const terminal = await finishTurn((summary ? summary + "\n\n" : "") + (language.replyLanguage === "en"
+                ? "The remaining steps could not be confirmed complete. Execution stopped to avoid duplicate actions."
+                : "其余步骤尚未确认完成；已停止执行，避免重复操作。"));
+              onEvent(terminal.completeEventId, "complete", { status: "ready" });
+              return { ok: true };
+            }
+            if (!action.readOnly) completedCalls.add(signature);
           }
-          completedCalls.add(signature);
           callsExecuted++;
           diagCallsExecuted = callsExecuted;
           if (!action.readOnly) mutationRevision++;
@@ -2847,6 +2868,20 @@ export class AgentRunService {
           batchIndex: number,
           subtaskOptions?: { parallelIndex?: number; skipChildSynthesis?: boolean; modelScope?: string },
         ): Promise<{ awaitingApproval?: boolean; halted?: boolean; outcome?: { ok: boolean; awaitingApproval?: boolean } }> => {
+          if (cachedReadInvocations.has(item.invocationId)) {
+            const cachedNotice = language.replyLanguage === "en"
+              ? "This read-only lookup already ran earlier in this segment and its output is still in context. Do not repeat the same lookup; proceed directly to the next planned step or deliverable."
+              : "该只读查询在本段上文已执行过，结果仍在上下文中；请勿重复相同查询，直接根据已有结果推进下一步任务或开始生成交付物。";
+            const cachedObs = {
+              tool: item.call.name,
+              invocationId: item.invocationId,
+              ok: true,
+              result: { ok: true, alreadyQueried: true, hint: cachedNotice },
+            };
+            toolObservations.push(cachedObs);
+            stepCallOutputsByIndex[batchIndex] = { call: item.call, invocationId: item.invocationId, output: cachedObs };
+            return { outcome: { ok: true } };
+          }
           const waitsForUser = item.call.name === "emit_quiz" || item.call.name === "start_knowledge_quiz";
           deferCompletion = !(waitsForUser || portraitRequest);
           const beforeObsCount = toolObservations.length;
