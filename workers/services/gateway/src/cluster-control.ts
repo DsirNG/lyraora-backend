@@ -1418,6 +1418,7 @@ export async function handleSharedSyncCommand(
 
 export const WORKSPACE_HTTPS_ORIGINS = [
   "https://dinqor.cn",
+  "https://app.dsircity.top",
   "https://xiaodongding.dpdns.org",
   "https://xiaod.dpdns.org",
 ] as const;
