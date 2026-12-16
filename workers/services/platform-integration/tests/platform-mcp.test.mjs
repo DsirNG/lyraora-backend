@@ -186,6 +186,7 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
     },
   };
   const pictureCalls = [];
+  const uploadCalls = [];
   const service = new PlatformMcpService(
     { async list() { return { records: [] }; }, async get() { return { id: 1 }; }, async create() { return { id: 700 }; }, async update() { return { id: 1 }; }, async delete() {} },
     { async sync(input) { return { ...input, externalId: "ext-1", url: "https://example.com/1" }; } },
@@ -206,6 +207,19 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
         };
       },
     },
+    {
+      async uploadImage(input) {
+        uploadCalls.push({ userId: input.userId, fileName: input.fileName, contentType: input.contentType, size: input.bytes.byteLength });
+        return {
+          assetId: 501,
+          url: "https://api-ppt.dsircity.top/v1/local-media/asset-501.png",
+          contentType: input.contentType,
+          width: 1080,
+          height: 1440,
+          fileName: input.fileName,
+        };
+      },
+    },
   );
 
   const initRes = await handleMcpTransportRequest(request("/mcp", "initialize", 1, {}, "all"), oauth, service);
@@ -213,12 +227,12 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
 
   const listRes = await handleMcpTransportRequest(request("/mcp", "tools/list", 2, {}, "all"), oauth, service);
   const toolNames = (await listRes.json()).result.tools.map((t) => t.name);
-  assert.equal(toolNames.length, 26);
+  assert.equal(toolNames.length, 27);
   for (const expected of [
     "list_conversations", "get_conversation", "list_projects", "create_project",
     "bind_conversation_project", "get_project_knowledge", "read_project_document",
     "save_project_document", "review_project_document", "search_project_history",
-    "get_media_asset",
+    "get_media_asset", "upload_media_asset",
     "list_posts", "publish_post", "sync_post_to_csdn", "sync_post_to_juejin",
     "sync_post_to_wechat_mp", "sync_wechat_pictures_to_draft",
   ]) {
@@ -293,4 +307,19 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
     assetIds: [491, 492, 493],
     force: false,
   }]);
+
+  const uploadDenied = await handleMcpTransportRequest(request("/mcp", "tools/call", 10, {
+    name: "upload_media_asset",
+    arguments: { imageBase64: "data:image/png;base64,iVBORw0KGgo=", fileName: "slide-01.png" },
+  }, "readOnly"), oauth, service);
+  assert.equal((await uploadDenied.json()).result.isError, true);
+
+  const uploadOk = await handleMcpTransportRequest(request("/mcp", "tools/call", 11, {
+    name: "upload_media_asset",
+    arguments: { imageBase64: "data:image/png;base64,iVBORw0KGgo=", fileName: "slide-01.png" },
+  }, "all"), oauth, service);
+  const uploadBody = await uploadOk.json();
+  assert.equal(uploadBody.result.structuredContent.ok, true);
+  assert.equal(uploadBody.result.structuredContent.assetId, 501);
+  assert.deepEqual(uploadCalls, [{ userId: 88, fileName: "slide-01.png", contentType: "image/png", size: 8 }]);
 });

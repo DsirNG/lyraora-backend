@@ -2,7 +2,7 @@ import { McpOAuthError, McpOAuthService } from "../services/mcp-oauth-service.js
 import { McpToolError, PlatformMcpService } from "../services/platform-mcp-service.js";
 import { isMcpServerPath, mcpServerFor } from "../interfaces/mcp-platform-catalog.js";
 
-const MAX_REQUEST_BYTES = 2 * 1024 * 1024 + 64 * 1024;
+const MAX_REQUEST_BYTES = 12 * 1024 * 1024;
 
 export async function handleMcpTransportRequest(
   request: Request,

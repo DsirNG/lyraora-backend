@@ -163,6 +163,7 @@ const platformWorker = createBusinessService<PlatformEnvironment>("platform-inte
     mcpServerFlags(env as unknown as Record<string, unknown>),
     agentMcp,
     wechatPictureMcp,
+    contentMcp,
   );
   const mcpTransport = await handleMcpTransportRequest(request, mcpOAuthService, mcpService);
   if (mcpTransport) return mcpTransport;

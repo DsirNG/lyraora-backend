@@ -1,12 +1,17 @@
 import type { PlatformEnvironment } from "../interfaces/platform-environment.js";
-import type { PlatformMcpBlogPort, PlatformMcpPublicationPort, PlatformMcpWorkspacePort } from "../interfaces/platform-mcp-ports.js";
+import type {
+  PlatformMcpBlogPort,
+  PlatformMcpMediaUploadPort,
+  PlatformMcpPublicationPort,
+  PlatformMcpWorkspacePort,
+} from "../interfaces/platform-mcp-ports.js";
 import { PlatformMcpPortError } from "../interfaces/platform-mcp-ports.js";
 import { fetchWithServiceBinding, resolveOutgoingServiceToken } from "@dinqor/worker-runtime";
 
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 /** Calls Content's protected owner-scoped MCP article and publication contracts over HTTPS. */
-export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublicationPort {
+export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublicationPort, PlatformMcpMediaUploadPort {
   constructor(private readonly env: PlatformEnvironment, private readonly fetcher: typeof fetch = fetch) {}
 
   list(userId: number, page: number, size: number, search: string): Promise<unknown> {
@@ -43,6 +48,67 @@ export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublica
       throw new PlatformMcpPortError(502, "Content returned an invalid publication result");
     }
     return { platform: input.platform, externalId: body.externalId, url: typeof body.url === "string" ? body.url : null };
+  }
+
+  async uploadImage(input: {
+    userId: number;
+    fileName: string;
+    contentType: string;
+    bytes: Uint8Array;
+  }): Promise<{
+    assetId: number;
+    url: string;
+    contentType: string;
+    width: number | null;
+    height: number | null;
+    fileName: string;
+  }> {
+    const base = this.env.CONTENT_AUTOMATION_SERVICE_URL?.trim();
+    const token = this.env.CONTENT_AUTOMATION_SERVICE_TOKEN;
+    if (!base || !token) throw new PlatformMcpPortError(503, "Content service is not configured");
+    let url: URL;
+    try { url = new URL("/internal/content/media/upload-image", base); }
+    catch { throw new PlatformMcpPortError(503, "Content service URL is invalid"); }
+    if (url.username || url.password || url.search || url.hash
+      || (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname)))) {
+      throw new PlatformMcpPortError(503, "Content service must use HTTPS");
+    }
+    const body = new ArrayBuffer(input.bytes.byteLength);
+    new Uint8Array(body).set(input.bytes);
+    let response: Response;
+    try {
+      response = await fetchWithServiceBinding(this.env.CONTENT_AUTOMATION_SERVICE, url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/octet-stream",
+          "x-dinqor-service-token": token,
+          "x-dinqor-user-id": String(input.userId),
+          "x-dinqor-content-type": input.contentType,
+          "x-dinqor-original-name": encodeURIComponent(input.fileName),
+        },
+        body,
+        redirect: "manual",
+        signal: AbortSignal.timeout(45_000),
+      }, this.fetcher);
+    } catch { throw new PlatformMcpPortError(503, "Content media upload service is temporarily unavailable"); }
+    const payload = await readJsonWithinLimit(response);
+    if (!response.ok) {
+      const message = isObject(payload) && typeof payload.message === "string" && payload.message.length <= 300
+        ? payload.message : "Content service rejected the media upload";
+      throw new PlatformMcpPortError(response.status, message);
+    }
+    if (!isObject(payload) || typeof payload.id !== "number" || !Number.isSafeInteger(payload.id) || payload.id < 1
+      || typeof payload.url !== "string" || !payload.url) {
+      throw new PlatformMcpPortError(502, "Content service returned an invalid media upload result");
+    }
+    return {
+      assetId: payload.id,
+      url: typeof payload.publicUrl === "string" && payload.publicUrl ? payload.publicUrl : payload.url,
+      contentType: typeof payload.contentType === "string" && payload.contentType ? payload.contentType : input.contentType,
+      width: typeof payload.width === "number" ? payload.width : null,
+      height: typeof payload.height === "number" ? payload.height : null,
+      fileName: typeof payload.originalName === "string" && payload.originalName ? payload.originalName : input.fileName,
+    };
   }
 
   private blog(body: Record<string, unknown>): Promise<unknown> {

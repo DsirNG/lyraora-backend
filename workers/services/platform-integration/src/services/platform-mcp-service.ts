@@ -2,6 +2,7 @@ import type { PublishingPlatform } from "../interfaces/platform-credential-repos
 import type {
   PlatformMcpBillingPort,
   PlatformMcpBlogPort,
+  PlatformMcpMediaUploadPort,
   PlatformMcpPublicationPort,
   PlatformMcpWechatPicturePort,
   PlatformMcpWorkspacePort,
@@ -38,6 +39,7 @@ export class PlatformMcpService {
     private readonly enabled: Partial<Record<McpServerKey, boolean>>,
     private readonly workspace?: PlatformMcpWorkspacePort,
     private readonly wechatPictures?: PlatformMcpWechatPicturePort,
+    private readonly mediaUpload?: PlatformMcpMediaUploadPort,
   ) {}
 
   isEnabled(path: string): boolean {
@@ -162,6 +164,16 @@ export class PlatformMcpService {
           },
         }),
       },
+      {
+        name: "upload_media_asset",
+        description: "Uploads an image (PNG/JPEG/WebP/GIF) created by an external agent into the authorized user's DinQorAI media library and returns its assetId and URL, which can then be passed to sync_wechat_pictures_to_draft or referenced in project documents.",
+        inputSchema: schema({
+          imageBase64: { type: "string", description: "Raw Base64 image bytes or a data:image/...;base64,... URI (max 8MB raw image)." },
+          imageUrl: { type: "string", description: "Public HTTPS image URL to fetch and import into DinQorAI (max 10MB)." },
+          contentType: { type: "string", description: "MIME type (image/png, image/jpeg, image/webp, image/gif). Optional when using a data URI or imageUrl." },
+          fileName: { type: "string", description: "Optional display filename (e.g. 'slide-01.png')." },
+        }),
+      },
     ];
     const blogRead: McpToolDefinition[] = [
       { name: "list_posts", description: "Lists the authorized user's blog posts for topic deduplication and context selection.", inputSchema: schema({
@@ -207,7 +219,7 @@ export class PlatformMcpService {
         title: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" },
         summary: { type: "string" }, force: { type: "boolean" },
       }, ["title"]) },
-      { name: "sync_wechat_pictures_to_draft", description: "Creates a native WeChat Official Account picture-post / Xiaolvshu (贴图/小绿书, article_type=newspic) draft from ordered owned media assetIds, a title (1-32 chars), and a caption (1-1000 chars). Saves to the draft box only without direct publishing.", inputSchema: schema({
+      { name: "sync_wechat_pictures_to_draft", description: "Creates a native WeChat Official Account picture-post / Xiaolvshu (贴图/小绿书, article_type=newspic) draft from ordered owned media assetIds, a title (1-32 chars), and a caption (1-1000 chars). If your images are local files not yet in DinQorAI, upload each image first with upload_media_asset to obtain its assetId. Saves to the draft box only without direct publishing.", inputSchema: schema({
         title: { type: "string", description: "Picture-post title (1 to 32 characters)." },
         caption: { type: "string", description: "Picture-post caption/body text (1 to 1000 characters)." },
         assetIds: {
@@ -270,6 +282,7 @@ export class PlatformMcpService {
       "review_project_document",
       "search_project_history",
       "get_media_asset",
+      "upload_media_asset",
     ].includes(name)) {
       return this.callWorkspace(principal, callId, name, args);
     }
@@ -471,6 +484,38 @@ export class PlatformMcpService {
         }
       }
       return { structuredContent: metadata, content };
+    }
+    if (name === "upload_media_asset") {
+      this.requireScope(principal, "workspace:write");
+      if (!this.mediaUpload) {
+        throw new McpToolError("MEDIA_UPLOAD_UNAVAILABLE", "Media upload service is not configured");
+      }
+      const hasBase64 = typeof args.imageBase64 === "string" && args.imageBase64.trim().length > 0;
+      const hasUrl = typeof args.imageUrl === "string" && args.imageUrl.trim().length > 0;
+      if (hasBase64 === hasUrl) {
+        throw new McpToolError("INVALID_ARGUMENT", "Provide exactly one of imageBase64 or imageUrl");
+      }
+      const explicitType = optionalString(args.contentType, 80)?.trim().toLowerCase() ?? "";
+      let bytes: Uint8Array;
+      let resolvedType: string;
+      if (hasBase64) {
+        const decoded = decodeImageBase64(args.imageBase64 as string, explicitType);
+        bytes = decoded.bytes;
+        resolvedType = decoded.contentType;
+      } else {
+        const fetched = await fetchPublicImage(args.imageUrl as string, explicitType);
+        bytes = fetched.bytes;
+        resolvedType = fetched.contentType;
+      }
+      const rawName = optionalString(args.fileName, 160)?.trim() ?? "";
+      const fileName = rawName ? rawName.replace(/[\r\n\0/\\]+/g, "_").slice(0, 160) : `mcp-upload.${extensionForMime(resolvedType)}`;
+      const uploaded = await this.mediaUpload.uploadImage({
+        userId: principal.userId,
+        fileName,
+        contentType: resolvedType,
+        bytes,
+      });
+      return result({ ok: true, ...uploaded });
     }
     throw new McpToolError("UNKNOWN_TOOL", `Unknown workspace tool: ${name}`);
   }
@@ -775,4 +820,104 @@ function objectId(value: unknown): number {
 }
 function safeMessage(error: unknown): string {
   return error instanceof Error && error.message.length <= 300 ? error.message : "Publication failed";
+}
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const MAX_BASE64_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_URL_IMAGE_BYTES = 10 * 1024 * 1024;
+
+function normalizeImageMime(raw: string): string {
+  const base = raw.split(";")[0]?.trim().toLowerCase() ?? "";
+  return base === "image/jpg" ? "image/jpeg" : base;
+}
+
+function extensionForMime(mime: string): string {
+  if (mime === "image/jpeg") return "jpg";
+  if (mime === "image/webp") return "webp";
+  if (mime === "image/gif") return "gif";
+  return "png";
+}
+
+function decodeImageBase64(raw: string, explicitType: string): { bytes: Uint8Array; contentType: string } {
+  let payload = raw.trim();
+  let mime = normalizeImageMime(explicitType);
+  const dataUri = /^data:([^;,]+);base64,([\s\S]+)$/i.exec(payload);
+  if (dataUri) {
+    if (!mime) mime = normalizeImageMime(dataUri[1]);
+    payload = dataUri[2].trim();
+  }
+  if (!ALLOWED_IMAGE_MIME_TYPES.has(mime)) {
+    throw new McpToolError("INVALID_ARGUMENT", "contentType must be image/png, image/jpeg, image/webp, or image/gif");
+  }
+  const clean = payload.replace(/\s+/g, "");
+  if (!clean || clean.length > Math.ceil(MAX_BASE64_IMAGE_BYTES * 4 / 3) + 16) {
+    throw new McpToolError("INVALID_ARGUMENT", "imageBase64 is empty or exceeds the 8MB image limit");
+  }
+  let binary: string;
+  try { binary = atob(clean); }
+  catch { throw new McpToolError("INVALID_ARGUMENT", "imageBase64 is not valid Base64"); }
+  if (binary.length === 0 || binary.length > MAX_BASE64_IMAGE_BYTES) {
+    throw new McpToolError("INVALID_ARGUMENT", "imageBase64 is empty or exceeds the 8MB image limit");
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return { bytes, contentType: mime };
+}
+
+function isPrivateOrBlockedHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || host.startsWith("[")) {
+    return true;
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4) return false;
+  const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+async function fetchPublicImage(rawUrl: string, explicitType: string): Promise<{ bytes: Uint8Array; contentType: string }> {
+  let url: URL;
+  try { url = new URL(rawUrl.trim()); }
+  catch { throw new McpToolError("INVALID_ARGUMENT", "imageUrl must be a valid HTTPS URL"); }
+  if (url.protocol !== "https:" || url.username || url.password || isPrivateOrBlockedHost(url.hostname)) {
+    throw new McpToolError("INVALID_ARGUMENT", "imageUrl must be a public HTTPS URL");
+  }
+  let response: Response;
+  try {
+    response = await fetch(url.toString(), { method: "GET", redirect: "manual", signal: AbortSignal.timeout(15_000) });
+  } catch {
+    throw new McpToolError("IMAGE_FETCH_FAILED", "Failed to download image from imageUrl");
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw new McpToolError("INVALID_ARGUMENT", "imageUrl redirects are not supported; provide the final HTTPS image URL");
+  }
+  if (!response.ok) {
+    throw new McpToolError("IMAGE_FETCH_FAILED", `imageUrl returned HTTP ${response.status}`);
+  }
+  const mime = normalizeImageMime(explicitType || response.headers.get("content-type") || "");
+  if (!ALLOWED_IMAGE_MIME_TYPES.has(mime)) {
+    throw new McpToolError("INVALID_ARGUMENT", "imageUrl must return image/png, image/jpeg, image/webp, or image/gif");
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new McpToolError("IMAGE_FETCH_FAILED", "imageUrl response body is empty");
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_URL_IMAGE_BYTES) {
+        await reader.cancel();
+        throw new McpToolError("INVALID_ARGUMENT", "Remote image exceeds the 10MB limit");
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  if (total === 0) throw new McpToolError("IMAGE_FETCH_FAILED", "Remote image is empty");
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return { bytes, contentType: mime };
 }

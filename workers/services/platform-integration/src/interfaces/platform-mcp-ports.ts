@@ -68,6 +68,22 @@ export interface PlatformMcpWechatPicturePort {
   }>;
 }
 
+export interface PlatformMcpMediaUploadPort {
+  uploadImage(input: {
+    userId: number;
+    fileName: string;
+    contentType: string;
+    bytes: Uint8Array;
+  }): Promise<{
+    assetId: number;
+    url: string;
+    contentType: string;
+    width: number | null;
+    height: number | null;
+    fileName: string;
+  }>;
+}
+
 export class PlatformMcpPortError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
