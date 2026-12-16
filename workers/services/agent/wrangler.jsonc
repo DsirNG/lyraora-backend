@@ -19,6 +19,7 @@
   },
   "vars": {
     "AGENT_OSS_OBJECT_PREFIX": "agent-attachments",
+    "AGENT_MODEL_CONTEXT": "{\"gpt-6*\":{\"window\":1050000,\"output\":128000,\"semantic\":true}}",
     "AGENT_MCP_CLIENT_ENABLED": "false",
     // Turns run in the queue consumer so a closed browser stream cannot end them.
     "AGENT_RUN_TRANSPORT": "queue",

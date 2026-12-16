@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { contextFor, ContextOverflow, measureMessage, observeInput, prepareContext, toolData } from "../src/services/agent-context-engine.js";
+import { contextBudgetsFor, contextFor, ContextOverflow, measureMessage, observeInput, prepareContext, toolData } from "../src/services/agent-context-engine.js";
 import { compactHistory, parseDigest } from "../src/services/agent-compaction.js";
 import { AgentRunService } from "../src/services/agent-run-service.js";
 import { longHistory, multiStep, toolBenchmark } from "./support/context-benchmark.js";
@@ -177,4 +177,89 @@ test('extractive summary rejects clipped negation, conditions, numbers and outda
   assert.equal(digest(['预算上限改为 800 元。','预算上限改为 500 元。'],'预算上限改为 800 元'),null);
   assert.equal(digest(['请发给小王','改为发给小李'],'请发给小王'),null);
   assert.ok(digest(['请写月报，禁止发布。'],'请写月报'));
+});
+
+test('gpt-6 family resolves to 1.05M / 922K / 128K allocation and scales sub-budgets', () => {
+  const ctx = contextFor(undefined, 'gpt-6.3-astra');
+  assert.deepEqual(ctx, { window: 1_050_000, output: 128_000, semantic: true });
+  assert.deepEqual(contextFor('{"gpt-6*":{"window":1050000,"output":128000,"semantic":true}}', 'gpt-6.3'),
+    { window: 1_050_000, output: 128_000, semantic: true });
+  const prepared = prepareContext({ ...endpoint, model: 'gpt-6.3-astra', context: ctx }, [{ role: 'user', content: '测试长窗口' }], []);
+  assert.equal(prepared.stats.window, 1_050_000);
+  assert.equal(prepared.stats.output, 128_000);
+  assert.equal(prepared.stats.window - prepared.stats.output, 922_000);
+  assert.equal(prepared.stats.limit, 869_500);
+
+  const budgets = contextBudgetsFor(ctx);
+  assert.equal(budgets.recentMessageLimit, 160);
+  assert.equal(budgets.compaction.messageThreshold, 140);
+  assert.equal(budgets.compaction.charThreshold, 400_000);
+  assert.equal(budgets.compaction.tailMaxMessages, 60);
+  assert.equal(budgets.compaction.tailCharBudget, 260_000);
+  assert.equal(budgets.compaction.maxSummaryChars, 16_000);
+  assert.deepEqual(budgets.attachmentText, { perFile: 180_000, total: 360_000 });
+});
+
+test('Claude-style structured compaction emits compaction_start before summarizing, compaction_end with metadata, and continues turn', async t => {
+  const { db, repo, bills } = turnFixture(t);
+  const service = new AgentRunService(repo, { async candidates() { return { managed: true, endpoints: [
+    { ...endpoint, model: 'semantic', context: { window: 128000, output: 8192, semantic: true } }] }; } },
+  { async ensureAvailable() { return true; }, async chargeTokens(c) { bills.push(c.bizKey); } });
+  for (let i = 0; i < 18; i++) {
+    const v = await repo.claimTurn(42, 7, i === 0 ? '制作三集动漫分镜，必须保留赛博霓虹风格。' : `完善第${i}镜台词`, []);
+    await repo.finishTurn(42, 7, v!, `已完成第${i}镜草稿`);
+  }
+  const streamedEvents: Array<{ eventType: string; data: any }> = [];
+  let startEmittedBeforeModelCall = false;
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (streamedEvents.some((e) => e.eventType === 'compaction_start') && !streamedEvents.some((e) => e.eventType === 'compaction_end')) {
+      startEmittedBeforeModelCall = true;
+    }
+    const isSummaryCall = !body.tools && String(body.instructions || '').includes('Claude');
+    return stream(isSummaryCall
+      ? JSON.stringify({
+        goals: ['制作三集动漫分镜'],
+        constraints: ['必须保留赛博霓虹风格'],
+        decisions: [],
+        pending: ['完善第5镜台词'],
+        progress: ['已完成前期多镜草稿讨论'],
+      })
+      : '压缩完成后继续输出第19镜完整方案。');
+  });
+  const v = await service.claimTurn(42, 7, '继续第19镜', []);
+  const res = await service.executeTurn(42, 7, v, (_id, eventType, data) => {
+    streamedEvents.push({ eventType, data });
+  });
+  assert.equal(res.ok, true);
+  assert.equal(startEmittedBeforeModelCall, true);
+
+  const startIdx = streamedEvents.findIndex((e) => e.eventType === 'compaction_start');
+  const endIdx = streamedEvents.findIndex((e) => e.eventType === 'compaction_end');
+  const answerIdx = streamedEvents.findIndex((e) => e.eventType === 'answer_delta' || e.eventType === 'answer_preview');
+  assert.ok(startIdx >= 0 && endIdx > startIdx && answerIdx > endIdx);
+  assert.ok(streamedEvents[endIdx].data.archivedMessages > 0);
+  assert.match(streamedEvents[endIdx].data.summary, /【主要目标与意图】/);
+  assert.match(streamedEvents[endIdx].data.summary, /【关键约束与最新纠偏】/);
+  assert.match(streamedEvents[endIdx].data.summary, /【已完成进展与上下文脉络】/);
+  assert.match(streamedEvents[endIdx].data.summary, /【待办与下一步衔接】/);
+
+  const persistedEvents = await repo.listEventsAfter(7, v, 0);
+  assert.ok(persistedEvents.some((e) => e.eventType === 'compaction_start'));
+  assert.ok(persistedEvents.some((e) => e.eventType === 'compaction_end'));
+
+  const savedRow = db.raw.prepare("SELECT content FROM agent_message WHERE kind='compaction' ORDER BY id DESC LIMIT 1").get() as { content: string };
+  const parsedSaved = JSON.parse(savedRow.content);
+  assert.equal(parsedSaved.mode, 'semantic');
+  assert.ok(parsedSaved.meta.archivedMessages > 0);
+
+  // parseDigest rejects fabricated IDs inside progress notes
+  const rejected = parseDigest(JSON.stringify({
+    goals: ['制作三集动漫分镜'],
+    constraints: [],
+    decisions: [],
+    pending: [],
+    progress: ['已同步到草稿 postId=98765'],
+  }), '', [{ id: 1, role: 'user', content: '制作三集动漫分镜', attachmentsJson: null }]);
+  assert.equal(rejected, null);
 });

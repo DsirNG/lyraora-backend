@@ -145,8 +145,10 @@ export class AgentConversationService {
     const refreshed = this.attachments
       ? await this.attachments.refreshStoredMany(userId, attachmentValues)
       : attachmentValues;
-    const rawContents = rows.map((row) =>
-      row.kind === "compaction" ? parseCompactionContent(row.content, row.id).summary : row.content);
+    const parsedCompactions = rows.map((row) =>
+      row.kind === "compaction" ? parseCompactionContent(row.content, row.id) : null);
+    const rawContents = rows.map((row, index) =>
+      parsedCompactions[index] ? parsedCompactions[index]!.summary : row.content);
     const content = await this.refreshArtifactContents(
       userId,
       await this.refreshImageContents(userId, rawContents),
@@ -160,6 +162,7 @@ export class AgentConversationService {
       toolName: row.toolName,
       invocationId: row.invocationId,
       content: content[index],
+      ...(parsedCompactions[index]?.meta ? { compactionMeta: parsedCompactions[index]!.meta } : {}),
       attachments: refreshed[index] ?? [],
       createdAt: row.createdAt,
     }));

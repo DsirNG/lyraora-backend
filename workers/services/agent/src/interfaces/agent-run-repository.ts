@@ -93,7 +93,7 @@ export interface AgentTurnRepository {
   loadToolBatch?(userId: number, conversationId: number, runVersion: number): Promise<string | null>;
   findClientTurn?(conversationId: number, clientTurnId: string): Promise<number | null>;
   activeBlogRuns?(conversationId: number, runVersion: number): Promise<string[]>;
-  recentMessages(conversationId: number): Promise<AgentRunMessage[]>;
+  recentMessages(conversationId: number, limit?: number): Promise<AgentRunMessage[]>;
   previousImageReceipts?(userId:number,conversationId:number,runVersion:number):Promise<{tool:string;prompt:string;assetId:number}[]>;
   previousDelivery?(userId:number,conversationId:number,runVersion:number):Promise<import("../services/agent-delivery-review.js").DeliverySnapshot | undefined>;
   recentToolResults?(conversationId: number): Promise<unknown[]>;

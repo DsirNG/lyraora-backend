@@ -22,19 +22,90 @@ export interface AgentInputMessage {
 }
 
 export const DEFAULT_CONTEXT: AgentModelContext = { window: 128_000, output: 8_192, semantic: false };
+export const LARGE_MODEL_CONTEXT: AgentModelContext = { window: 1_050_000, output: 128_000, semantic: true };
+
+export interface ContextScaleBudgets {
+  recentMessageLimit: number;
+  compaction: {
+    messageThreshold: number;
+    charThreshold: number;
+    tailMaxMessages: number;
+    tailCharBudget: number;
+    singleTailMessageCap: number;
+    maxSummaryChars: number;
+    summarizerTimeoutMs: number;
+    summarizerPerMessageChars: number;
+    digestLimits?: { maxTextChars: number; maxItemsPerSection: number; maxQuoteChars: number };
+  };
+  attachmentText: { perFile: number; total: number };
+  maxAnswerChars: number;
+  maxToolArgumentChars: number;
+}
+
+const STANDARD_BUDGETS: ContextScaleBudgets = {
+  recentMessageLimit: 40,
+  compaction: {
+    messageThreshold: 36,
+    charThreshold: 60_000,
+    tailMaxMessages: 17,
+    tailCharBudget: 55_000,
+    singleTailMessageCap: 60_000,
+    maxSummaryChars: 3_200,
+    summarizerTimeoutMs: 5_000,
+    summarizerPerMessageChars: 1_200,
+  },
+  attachmentText: { perFile: 30_000, total: 60_000 },
+  maxAnswerChars: 200_000,
+  maxToolArgumentChars: 75_000,
+};
+
+const LARGE_WINDOW_BUDGETS: ContextScaleBudgets = {
+  recentMessageLimit: 160,
+  compaction: {
+    messageThreshold: 140,
+    charThreshold: 400_000,
+    tailMaxMessages: 60,
+    tailCharBudget: 260_000,
+    singleTailMessageCap: 180_000,
+    maxSummaryChars: 16_000,
+    summarizerTimeoutMs: 15_000,
+    summarizerPerMessageChars: 2_400,
+    digestLimits: { maxTextChars: 16_000, maxItemsPerSection: 10, maxQuoteChars: 320 },
+  },
+  attachmentText: { perFile: 180_000, total: 360_000 },
+  maxAnswerChars: 320_000,
+  maxToolArgumentChars: 200_000,
+};
+
+export function contextBudgetsFor(context?: AgentModelContext): ContextScaleBudgets {
+  return (context?.window ?? DEFAULT_CONTEXT.window) >= 500_000 ? LARGE_WINDOW_BUDGETS : STANDARD_BUDGETS;
+}
+
+function builtinContextForModel(model: string): AgentModelContext {
+  return /^gpt-6(?:\.|-|$)/i.test(model.trim()) ? LARGE_MODEL_CONTEXT : DEFAULT_CONTEXT;
+}
+
 export function contextFor(raw: string | undefined, model: string): AgentModelContext {
-  if (!raw) return DEFAULT_CONTEXT;
+  const base = builtinContextForModel(model);
+  if (!raw) return base;
   try {
     const config = JSON.parse(raw);
-    const value = { ...config?.["*"], ...config?.[model] };
+    const prefixRules = config && typeof config === "object" && !Array.isArray(config)
+      ? Object.entries(config as Record<string, unknown>)
+        .filter(([pattern, val]) => pattern.length > 1 && pattern.endsWith("*")
+          && model.startsWith(pattern.slice(0, -1)) && val && typeof val === "object" && !Array.isArray(val))
+        .sort(([a], [b]) => a.length - b.length)
+        .map(([, val]) => val as Record<string, unknown>)
+      : [];
+    const value = Object.assign({}, base, config?.["*"], ...prefixRules, config?.[model]);
     const window = Number.isSafeInteger(value.window) && value.window >= 4096 && value.window <= 2_000_000
-      ? value.window : DEFAULT_CONTEXT.window;
+      ? value.window : base.window;
     const output = Number.isSafeInteger(value.output) && value.output >= 256 && value.output <= window / 2
-      ? value.output : Math.min(DEFAULT_CONTEXT.output, Math.floor(window / 4));
+      ? value.output : Math.min(base.output, Math.floor(window / 4));
     return { window, output, semantic: value.semantic === true,
       ...(value.promptCacheKey === true ? { promptCacheKey: true } : {}),
       ...(typeof value.cacheLayout === "boolean" ? { cacheLayout: value.cacheLayout } : {}) };
-  } catch { return DEFAULT_CONTEXT; }
+  } catch { return base; }
 }
 
 /** Weighted estimate, not a tokenizer. Count CJK and punctuation separately from Latin words. */
@@ -113,10 +184,24 @@ function shortObservation(message: AgentInputMessage): string | undefined {
 
 export class ContextOverflow extends Error {}
 
+export function estimatePromptTokens(endpoint: AgentModelEndpoint, messages: AgentInputMessage[], tools: unknown): {
+  estimated: number;
+  limit: number;
+} {
+  const config = endpoint.context ?? DEFAULT_CONTEXT;
+  const limit = config.window - config.output - Math.ceil(config.window * 0.05);
+  const factor = factors.get(key(endpoint)) ?? 1;
+  const responses = endpoint.apiStyle === "RESPONSES";
+  const schema = estimateText(JSON.stringify(tools ?? [])) + 24;
+  const raw = messages.reduce((sum, message) => sum + measureMessage(message, responses).total, schema);
+  return { estimated: Math.ceil(raw * factor), limit };
+}
+
 /** Budget each candidate separately. No mutation of persisted messages, pending arguments or fallback inputs. */
 export function prepareContext(endpoint: AgentModelEndpoint, original: AgentInputMessage[], tools: unknown, summary = false) {
   const config = endpoint.context ?? DEFAULT_CONTEXT;
-  const output = summary ? Math.min(1536, config.output) : config.output;
+  const summaryCap = config.window >= 500_000 ? 4096 : 1536;
+  const output = summary ? Math.min(summaryCap, config.output) : config.output;
   const limit = config.window - output - Math.ceil(config.window * 0.05);
   const factor = factors.get(key(endpoint)) ?? 1;
   const responses = endpoint.apiStyle === "RESPONSES";

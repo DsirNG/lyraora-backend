@@ -169,7 +169,9 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     return rows.results;
   }
 
-  async recentMessages(conversationId: number): Promise<AgentRunMessage[]> {
+  async recentMessages(conversationId: number, limit = 40): Promise<AgentRunMessage[]> {
+    const maxRows = Math.max(4, Math.min(240, Number.isSafeInteger(limit) ? limit : 40));
+    const tailRows = maxRows - 1;
     const latestCompaction = await this.db.prepare(`
       SELECT id, role, kind, content, attachments_json AS attachmentsJson
       FROM agent_message
@@ -184,14 +186,13 @@ export class D1AgentRunMapper implements AgentTurnRepository {
           WHERE conversation_id=? AND kind IN ('message','answer') AND role='user'
           AND kind='message' ORDER BY id LIMIT 1),
         recent AS (SELECT id FROM agent_message WHERE conversation_id=? AND role IN ('user','assistant')
-          AND kind IN ('message','answer') ORDER BY id DESC LIMIT 40)
+          AND kind IN ('message','answer') ORDER BY id DESC LIMIT ?)
         SELECT id, role, kind, content, attachments_json AS attachmentsJson FROM agent_message
           WHERE +conversation_id=? AND id IN (SELECT id FROM first_message UNION ALL SELECT id FROM recent)
           ORDER BY id
-      `).bind(conversationId, conversationId, conversationId).all<AgentRunMessage>();
-      // A 41st row means the initial user goal predates the latest forty messages.
+      `).bind(conversationId, conversationId, maxRows, conversationId).all<AgentRunMessage>();
       const history = result.results;
-      return history.length > 40 ? [history[0]!, ...history.slice(-39)] : history;
+      return history.length > maxRows ? [history[0]!, ...history.slice(-tailRows)] : history;
     }
 
     const { coversUntilId, summary } = parseCompactionContent(latestCompaction.content, latestCompaction.id);
@@ -201,9 +202,9 @@ export class D1AgentRunMapper implements AgentTurnRepository {
         WHERE conversation_id = ? AND role IN ('user', 'assistant')
           AND kind IN ('message', 'answer')
           AND id > ?
-        ORDER BY id DESC LIMIT 39
+        ORDER BY id DESC LIMIT ?
       ) ORDER BY id ASC
-    `).bind(conversationId, coversUntilId).all<AgentRunMessage>();
+    `).bind(conversationId, coversUntilId, tailRows).all<AgentRunMessage>();
 
     return [
       {

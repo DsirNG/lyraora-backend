@@ -59,12 +59,16 @@ test("recentMessages never returns another conversation's messages", async () =>
   assert.ok(rows.every((r) => !r.content.includes("SECRET-OF-USER-2")));
 });
 
-test("recentMessages returns at most 40 rows", async () => {
+test("recentMessages returns at most 40 rows by default and scales up when explicit limit is passed", async () => {
   const env = await setup();
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 180; i++) {
     await env.db.prepare("INSERT INTO agent_message(conversation_id,run_version,role,kind,content) VALUES (?,1,'user','message',?)").bind(env.convId, `m${i}`).run();
   }
   assert.equal((await env.mapper.recentMessages(env.convId)).length, 40);
+  const wide = await env.mapper.recentMessages(env.convId, 160);
+  assert.equal(wide.length, 160);
+  assert.equal(wide[0]?.content, "m0");
+  assert.equal(wide.at(-1)?.content, "m179");
 });
 
 test("messages kept in the compaction turn remain visible on the next turn and through 60 turns", async () => {
