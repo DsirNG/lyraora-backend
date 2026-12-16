@@ -59,6 +59,7 @@ import { OssAgentAttachmentStorageMapper } from "./mappers/oss-agent-attachment-
 import { TavilyWebResearchMapper } from "./mappers/tavily-web-research-mapper.js";
 import type { AgentEnvironment } from "./interfaces/agent-environment.js";
 import { createAgentRunDispatcher } from "./agent-run-dispatcher.js";
+import { resolveAgentDb } from "./mappers/agent-db.js";
 
 /**
  * Builds the conversation-turn service graph shared by the HTTP entry point and the
@@ -66,9 +67,10 @@ import { createAgentRunDispatcher } from "./agent-run-dispatcher.js";
  * has already been through `resolveRuntimeSettings`.
  */
 export function createAgentRunGraph(env: AgentEnvironment) {
+  const db = resolveAgentDb(env);
   const webSettings = new AgentWebSettingsService(
-    new D1AgentWebSettingsMapper(env.DB), env, key => new TavilyWebResearchMapper(key));
-  const galleryStore = new GalleryStore(env.DB);
+    new D1AgentWebSettingsMapper(db), env, key => new TavilyWebResearchMapper(key));
+  const galleryStore = new GalleryStore(db);
   const contentMedia = new ContentAgentMediaMapper(env);
   const billing = new CoreAgentBillingMapper(env);
   const documentConverter = new HttpDocumentConverterMapper(env.DOCUMENT_CONVERTER_URL, env.DOCUMENT_CONVERTER_TOKEN);
@@ -76,17 +78,17 @@ export function createAgentRunGraph(env: AgentEnvironment) {
   const presentations = env.PRESENTATION_TASKS && env.PPT_RENDERER_URL && env.PPT_RENDERER_TOKEN
     ? new DurableAgentPresentationMapper(env.PRESENTATION_TASKS) : undefined;
   const attachmentService = new AgentAttachmentService(
-    new D1AgentAttachmentMapper(env.DB),
+    new D1AgentAttachmentMapper(db),
     env.STORAGE_SERVICE_URL ? new HttpManagedStorageMapper(env, new OssAgentAttachmentStorageMapper(env)) : new OssAgentAttachmentStorageMapper(env),
     contentMedia,
     documentConverter,
   );
-  const turnRepository = new D1AgentRunMapper(env.DB);
-  const mcpService = new AgentMcpService(new D1AgentMcpMapper(env.DB), new McpHttpClientMapper(env), env);
+  const turnRepository = new D1AgentRunMapper(db);
+  const mcpService = new AgentMcpService(new D1AgentMcpMapper(db), new McpHttpClientMapper(env), env);
   const contentTools = new AgentContentToolsService(new ContentAgentToolsMapper(env));
-  const weather = new AgentWeatherService(env);
+  const weather = new AgentWeatherService(env, db);
   const approvalService = new AgentToolApprovalService(
-    new D1AgentToolApprovalMapper(env.DB),
+    new D1AgentToolApprovalMapper(db),
     turnRepository,
     new ContentAgentPublicationMapper(env),
     mcpService,
@@ -96,18 +98,18 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     { store: galleryStore, platform: new WechatPictureMapper(env) },
   );
   const modelGateway = new CoreModelGatewayMapper(env);
-  const pluginInstalls = new D1AgentPluginMapper(env.DB);
+  const pluginInstalls = new D1AgentPluginMapper(db);
   const pluginOAuth = new AgentPluginOAuthService(
-    new D1AgentPluginConnectionMapper(env.DB),
+    new D1AgentPluginConnectionMapper(db),
     pluginInstalls,
     new HttpAgentPluginOAuthProviderMapper(env),
     new AgentPluginCredentialCipher(env),
     { publicApiBase: env.PLUGIN_OAUTH_PUBLIC_API_BASE ?? null, frontendUrl: env.PLUGIN_OAUTH_FRONTEND_URL ?? null },
   );
   const pluginService = new AgentPluginService(pluginInstalls, pluginOAuth);
-  const skillRepository = new D1AgentSkillMapper(env.DB);
+  const skillRepository = new D1AgentSkillMapper(db);
   const skillService = new AgentSkillService(skillRepository);
-  const memoryService = new AgentMemoryService(new D1AgentMemoryMapper(env.DB));
+  const memoryService = new AgentMemoryService(new D1AgentMemoryMapper(db));
   const selfLearning = new AgentSelfLearningService(modelGateway, billing, memoryService, skillService);
   const audioService = new AgentAudioService(
     attachmentService,
@@ -126,7 +128,7 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     attachmentService,
     new AgentRecitationService(new CoreAgentRecitationMapper(env)),
     new ContentAgentBlogAgentMapper(env),
-    new AgentPlanService(new D1AgentPlanMapper(env.DB)),
+    new AgentPlanService(new D1AgentPlanMapper(db)),
     mcpService,
     new AgentImageService(new CoreAgentImageModelMapper(env), new OpenAiAgentImageMapper(), contentMedia, billing, env.AGENT_IMAGE_BATCH_MAX_COUNT),
     contentTools,
@@ -139,7 +141,7 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     audioService,
     codeSandboxService,
     pluginService,
-    pluginOAuth, galleryStore, executionPolicy(env), new AgentProjectService(new D1ProjectMapper(env.DB)),
+    pluginOAuth, galleryStore, executionPolicy(env), new AgentProjectService(new D1ProjectMapper(db)),
   );
   approvalService.setContinuationRunner((input) => runService.continueAfterApproval(input));
   return {
@@ -154,7 +156,7 @@ export async function sweepAgentOutboxes(env: AgentEnvironment): Promise<void> {
   const core = await resolveBootstrapEnvironment({
     CORE_SERVICE, CORE_SERVICE_URL, CORE_SERVICE_TOKEN, CLUSTER_INTERNAL_SECRET,
   }, "agent");
-  const repository = new D1AgentRunMapper(env.DB);
+  const repository = new D1AgentRunMapper(resolveAgentDb(env));
   await Promise.all([
     redispatchPending(repository, createAgentRunDispatcher(env)),
     new AgentModelMeter(repository, new CoreAgentBillingMapper(core)).flush(),

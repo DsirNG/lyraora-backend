@@ -13,6 +13,14 @@ export interface AgentRunQueueProducer {
 
 export interface AgentEnvironment extends ServiceEnvironment, AgentModelEnvironment, AgentImageModelEnvironment, AgentWebResearchEnvironment, ContentAgentPublicationEnvironment {
   DB: D1Binding;
+  /** Agent business database: "d1" (default) or "tidb". See TIDB.md. */
+  AGENT_DB_PROVIDER?: string;
+  /** TiDB Cloud Starter connection, Worker secrets only. */
+  TIDB_HOST?: string;
+  TIDB_USERNAME?: string;
+  TIDB_PASSWORD?: string;
+  TIDB_DATABASE?: string;
+  TIDB_DATABASE_URL?: string;
   PLATFORM_INTEGRATION_SERVICE_URL?: string;
   PLATFORM_INTEGRATION_SERVICE_TOKEN?: string;
   IMAGE_TASKS?: AgentImageTaskNamespace;

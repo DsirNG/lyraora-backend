@@ -1,5 +1,6 @@
 import { apiError } from "@dinqor/worker-runtime";
 import { D1AgentAttachmentMapper } from "../mappers/d1-agent-attachment-mapper.js";
+import { resolveAgentDb } from "../mappers/agent-db.js";
 import { OssAgentAttachmentStorageMapper } from "../mappers/oss-agent-attachment-storage-mapper.js";
 import type { AgentAttachmentRepository, AgentAttachmentStorage } from "../interfaces/agent-attachment.js";
 import type { AgentEnvironment } from "../interfaces/agent-environment.js";
@@ -119,7 +120,7 @@ export async function handleAgentAttachmentSmokeTestRequest(
   const fileName = sampleType === "image" ? "attachment-smoke.png" : "attachment-smoke.txt";
   const contentType = sampleType === "image" ? "image/png" : "text/plain";
   const storage = new OssAgentAttachmentStorageMapper(env);
-  const repository = new D1AgentAttachmentMapper(env.DB);
+  const repository = new D1AgentAttachmentMapper(resolveAgentDb(env));
   const contentMedia = new ContentAgentMediaMapper(env);
   let objectKey: string | undefined;
   let mediaAssetId: number | null = null;
@@ -225,7 +226,7 @@ export async function handleAgentAttachmentSmokeTestRequest(
   } finally {
     if (objectKey) {
       try {
-        await env.DB.prepare("DELETE FROM agent_attachment WHERE user_id = ? AND object_key = ?")
+        await resolveAgentDb(env).prepare("DELETE FROM agent_attachment WHERE user_id = ? AND object_key = ?")
           .bind(TEST_USER_ID, objectKey).run();
         metadataCleanup = "deleted";
       } catch (error) {

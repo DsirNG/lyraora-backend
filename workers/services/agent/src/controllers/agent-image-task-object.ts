@@ -5,6 +5,7 @@ import { resolveRuntimeSettings } from "@dinqor/worker-runtime/settings";
 import type { AgentEnvironment } from "../interfaces/agent-environment.js";
 import type { AgentImageTask, AgentImageTaskStorage } from "../interfaces/agent-image-task.js";
 import { D1AgentRunMapper } from "../mappers/d1-agent-run-mapper.js";
+import { resolveAgentDb } from "../mappers/agent-db.js";
 import { CoreAgentImageModelMapper } from "../mappers/core-agent-image-model-mapper.js";
 import { OpenAiAgentImageMapper } from "../mappers/openai-agent-image-mapper.js";
 import { ContentAgentMediaMapper } from "../mappers/content-agent-media-mapper.js";
@@ -22,8 +23,8 @@ export class AgentImageTaskObject {
     const media = new ContentAgentMediaMapper(env);
     const sourceId = task?.imageAssetId ?? (task?.args as {asset_id?:number})?.asset_id;
     const source = task?.tool === "image_edit" && sourceId ? await media.findOwned(task.userId,sourceId).catch(() => null) : null;
-    return new AgentImageTaskService(this.state.storage, D1AgentRunMapper.forImageTask(env.DB),
-      new AgentImageService(new CoreAgentImageModelMapper(env), new OpenAiAgentImageMapper(task ? tracedImageFetch(env.DB,task,source?.publicUrl) : undefined),
+    return new AgentImageTaskService(this.state.storage, D1AgentRunMapper.forImageTask(resolveAgentDb(env)),
+      new AgentImageService(new CoreAgentImageModelMapper(env), new OpenAiAgentImageMapper(task ? tracedImageFetch(resolveAgentDb(env),task,source?.publicUrl) : undefined),
         media, new CoreAgentBillingMapper(env), env.AGENT_IMAGE_BATCH_MAX_COUNT));
   }
   async fetch(request: Request): Promise<Response> {

@@ -1,6 +1,7 @@
 import type { D1Binding } from "@dinqor/worker-runtime";
 import { TaskTransferConflict } from "../interfaces/agent-task-transfer.js";
 import { D1TaskOwnershipMapper, DurableTaskTransferMapper, type TaskStorage } from "../mappers/agent-task-transfer-mapper.js";
+import { resolveAgentDb } from "../mappers/agent-db.js";
 import { AgentTaskCapsule, AgentTaskTransferService, MAX_CAPSULE_BYTES } from "../services/agent-task-transfer-service.js";
 import { deferFrozenAlarm } from "../services/agent-cutover-policy.js";
 
@@ -10,6 +11,12 @@ interface TransferState {
 }
 interface TransferEnvironment {
   DB: D1Binding;
+  AGENT_DB_PROVIDER?: string;
+  TIDB_HOST?: string;
+  TIDB_USERNAME?: string;
+  TIDB_PASSWORD?: string;
+  TIDB_DATABASE?: string;
+  TIDB_DATABASE_URL?: string;
   AGENT_CUTOVER_MODE?: string;
   AGENT_TRANSFER_ROLE?: string;
   AGENT_TRANSFER_EPOCH?: string;
@@ -34,7 +41,7 @@ export class AgentTaskTransferObject {
         (!verifyOnly && request.url !== `https://task-transfer.internal/v1/${source ? "snapshot" : "restore"}`)) return deny(403);
     try {
       const codec = await AgentTaskCapsule.create(env.AGENT_TRANSFER_EPOCH, env.AGENT_TRANSFER_KEY);
-      const ownership = new D1TaskOwnershipMapper(env.DB, name =>
+      const ownership = new D1TaskOwnershipMapper(resolveAgentDb(env), name =>
         name.startsWith(this.kind === "image" ? "image-" : "presentation:") &&
         this.namespace.idFromName(name).toString() === this.state.id.toString());
       const transfer = new AgentTaskTransferService(new DurableTaskTransferMapper(this.state.storage, until), ownership, codec);

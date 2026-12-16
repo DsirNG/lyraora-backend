@@ -22,6 +22,10 @@
     "AGENT_MCP_CLIENT_ENABLED": "false",
     // Turns run in the queue consumer so a closed browser stream cannot end them.
     "AGENT_RUN_TRANSPORT": "queue",
+    // Agent business database: "d1" (default) or "tidb" (TiDB Cloud Starter
+    // via TIDB_* Worker secrets). Runtime settings stay on D1 either way.
+    // See TIDB.md before switching; never commit TiDB credentials here.
+    "AGENT_DB_PROVIDER": "d1",
     "PPT_RENDERER_URL": "https://api-ppt.dsircity.top",
     // Cross-account Worker hosted on dinqor-web (profile: aural-target).
     "PLATFORM_INTEGRATION_SERVICE_URL": "https://dinqor-platform-integration.dinqor-web.workers.dev",

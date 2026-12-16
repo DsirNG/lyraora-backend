@@ -179,7 +179,7 @@ function shiftDate(key: string, days: number): string {
 }
 
 export class AgentWeatherService {
-  constructor(private readonly env: WeatherEnvironment) {}
+  constructor(private readonly env: WeatherEnvironment, private readonly db: D1Binding = env.DB) {}
 
   ensureConfigured(): void {
     this.userAgent();
@@ -354,14 +354,14 @@ export class AgentWeatherService {
   private async acquireGeocodingSlot(): Promise<void> {
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const now = Date.now();
-      const acquired = await this.env.DB.prepare(`
+      const acquired = await this.db.prepare(`
         UPDATE agent_weather_geocoding_rate_limit
         SET next_request_at = ?
         WHERE id = 1 AND next_request_at <= ?
         RETURNING id
       `).bind(now + 1_050, now).first<{ id: number }>();
       if (acquired) return;
-      const row = await this.env.DB.prepare(`
+      const row = await this.db.prepare(`
         SELECT next_request_at AS nextRequestAt
         FROM agent_weather_geocoding_rate_limit WHERE id = 1
       `).first<{ nextRequestAt: number }>();

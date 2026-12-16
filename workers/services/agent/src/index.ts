@@ -42,6 +42,7 @@ import { probeExternalServices } from "./services/external-service-diagnostics.j
 import { createAgentRunGraph, sweepAgentOutboxes } from "./agent-run-graph.js";
 import { consumeAgentRuns, type AgentRunQueueBatchLike } from "./agent-run-queue.js";
 import { createAgentRunDispatcher } from "./agent-run-dispatcher.js";
+import { resolveAgentDb } from "./mappers/agent-db.js";
 
 const agentService = createBusinessService<AgentEnvironment>("agent", async (request, env, context) => {
 
@@ -50,15 +51,16 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   if (runtimeResponse) return runtimeResponse;
   try { env = await resolveRuntimeSettings(env, "agent"); } catch (error) { console.error("agent runtime settings resolution failed", error instanceof Error ? error.message : "unknown error"); return apiError(503, "Runtime settings are unavailable"); }
   const graph = createAgentRunGraph(env);
+  const db = resolveAgentDb(env);
   const adminReport = await handleAdminReportRequest(request,
-    new AdminReportService(new D1AdminReportMapper(env.DB)));
+    new AdminReportService(new D1AdminReportMapper(db)));
   if (adminReport) return adminReport;
   const diagnostic = await handleAdminConversationRequest(request,
-    new AdminConversationService(new D1AdminConversationMapper(env.DB)));
+    new AdminConversationService(new D1AdminConversationMapper(db)));
   if (diagnostic) return diagnostic;
   const auth = new AgentAuthService(env.JWT_SECRET, new CoreAuthMapper(env));
   const resolveUser = () => auth.currentUserId(request);
-  const agentConfigService = new AgentConfigService(env, new D1AgentUserPreferencesMapper(env.DB));
+  const agentConfigService = new AgentConfigService(env, new D1AgentUserPreferencesMapper(db));
   const agentConfigResponse = await handleAgentConfigRequest(request, agentConfigService, resolveUser);
   if (agentConfigResponse) return agentConfigResponse;
   const presentationResponse = await handleAgentPresentationRequest(request, graph.presentations, resolveUser);
@@ -109,11 +111,11 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   const memoryResponse = await handleAgentMemoryRequest(request, graph.memoryService, resolveUser);
   if (memoryResponse) return memoryResponse;
 
-  const projectKnowledgeService = new ProjectKnowledgeService(new D1ProjectKnowledgeMapper(env.DB), graph.contentMedia);
+  const projectKnowledgeService = new ProjectKnowledgeService(new D1ProjectKnowledgeMapper(db), graph.contentMedia);
   const projectKnowledgeResponse = await handleAgentProjectKnowledgeRequest(request, projectKnowledgeService, resolveUser);
   if (projectKnowledgeResponse) return projectKnowledgeResponse;
 
-  const conversationService = new AgentConversationService(new D1AgentConversationMapper(env.DB, historyOnly), graph.attachmentService, env.AGENT_MEDIA_PUBLIC_BASE_URL, new OssAgentImageUrlMapper(env));
+  const conversationService = new AgentConversationService(new D1AgentConversationMapper(db, historyOnly), graph.attachmentService, env.AGENT_MEDIA_PUBLIC_BASE_URL, new OssAgentImageUrlMapper(env));
   return handleAgentConversationRequest(request, conversationService, resolveUser);
 });
 
