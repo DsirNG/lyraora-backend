@@ -92,6 +92,18 @@ export async function recoverStaleImageRun(
           WHERE conversation_id = ? AND run_version = ? AND status = 'WAITING_APPROVAL'
             AND EXISTS (SELECT 1 FROM agent_conversation WHERE ${predicate})
         `).bind(row.id, row.runVersion, ...params),
+        // Close the persisted tool_call in the transcript too. Without a tool_result the history keeps an
+        // orphan call that every client renders as "still running" long after the approval expired.
+        db.prepare(`
+          INSERT INTO agent_message (conversation_id, run_version, role, kind, tool_name, invocation_id, content)
+          SELECT i.conversation_id, i.run_version, 'tool', 'tool_result', i.tool_name, i.invocation_id,
+                 json_object('tool', i.tool_name, 'ok', json('false'), 'error', '审批已超时失效', 'approvalExpired', json('true'))
+          FROM agent_tool_invocation i
+          WHERE i.conversation_id = ? AND i.run_version = ? AND i.status = 'FAILED' AND i.error_message = '审批已超时失效'
+            AND NOT EXISTS (SELECT 1 FROM agent_message m WHERE m.conversation_id = i.conversation_id
+              AND m.kind = 'tool_result' AND m.invocation_id = i.invocation_id)
+            AND EXISTS (SELECT 1 FROM agent_conversation WHERE ${predicate})
+        `).bind(row.id, row.runVersion, ...params),
       );
     }
     statements.push(
