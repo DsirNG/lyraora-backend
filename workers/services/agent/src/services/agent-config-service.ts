@@ -1,5 +1,6 @@
 import type { AgentEnvironment } from "../interfaces/agent-environment.js";
 import type { AgentUserPreferencesRepository } from "../interfaces/agent-user-preferences-repository.js";
+import type { AgentApprovalMode } from "./agent-approval-policy.js";
 
 export interface AgentConfigSnapshot {
   chatEnabled: boolean;
@@ -7,6 +8,7 @@ export interface AgentConfigSnapshot {
   miniappChatEnabled: boolean;
   miniappChatAdminEnabled: boolean;
   userMiniappChatEnabled: boolean;
+  approvalMode: AgentApprovalMode;
 }
 
 export class MiniappChatDisabledByAdminError extends Error {
@@ -38,12 +40,16 @@ export class AgentConfigService {
     const userMiniappChatEnabled = userId !== null
       ? await this.preferences.isMiniappChatEnabled(userId)
       : false;
+    const approvalMode: AgentApprovalMode = userId !== null && this.preferences.getApprovalMode
+      ? await this.preferences.getApprovalMode(userId)
+      : "ask";
     return {
       chatEnabled: webChatEnabled,
       webChatEnabled,
       miniappChatEnabled: miniappChatAdminEnabled && userMiniappChatEnabled,
       miniappChatAdminEnabled,
       userMiniappChatEnabled,
+      approvalMode,
     };
   }
 
@@ -53,6 +59,9 @@ export class AgentConfigService {
       throw new MiniappChatDisabledByAdminError();
     }
     const saved = await this.preferences.setMiniappChatEnabled(userId, enabled);
+    const approvalMode: AgentApprovalMode = this.preferences.getApprovalMode
+      ? await this.preferences.getApprovalMode(userId)
+      : "ask";
     const webChatEnabled = this.isWebChatEnabled();
     return {
       chatEnabled: webChatEnabled,
@@ -60,6 +69,24 @@ export class AgentConfigService {
       miniappChatEnabled: miniappChatAdminEnabled && saved,
       miniappChatAdminEnabled,
       userMiniappChatEnabled: saved,
+      approvalMode,
+    };
+  }
+
+  async updateApprovalModePreference(userId: number, mode: AgentApprovalMode): Promise<AgentConfigSnapshot> {
+    const savedMode = this.preferences.setApprovalMode
+      ? await this.preferences.setApprovalMode(userId, mode)
+      : mode;
+    const webChatEnabled = this.isWebChatEnabled();
+    const miniappChatAdminEnabled = this.isMiniappChatAdminEnabled();
+    const userMiniappChatEnabled = await this.preferences.isMiniappChatEnabled(userId);
+    return {
+      chatEnabled: webChatEnabled,
+      webChatEnabled,
+      miniappChatEnabled: miniappChatAdminEnabled && userMiniappChatEnabled,
+      miniappChatAdminEnabled,
+      userMiniappChatEnabled,
+      approvalMode: savedMode,
     };
   }
 }

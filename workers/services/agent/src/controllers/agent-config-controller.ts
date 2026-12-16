@@ -3,6 +3,7 @@ import {
   AgentConfigService,
   MiniappChatDisabledByAdminError,
 } from "../services/agent-config-service.js";
+import { isValidApprovalMode } from "../services/agent-approval-policy.js";
 
 type UserResolver = () => Promise<number | Response>;
 
@@ -11,7 +12,7 @@ function withNoStore(response: Response): Response {
   return response;
 }
 
-/** Exposes non-sensitive Agent feature flags and authenticated per-user mini-program chat preferences. */
+/** Exposes non-sensitive Agent feature flags and authenticated per-user preferences. */
 export async function handleAgentConfigRequest(
   request: Request,
   service: AgentConfigService,
@@ -45,18 +46,28 @@ export async function handleAgentConfigRequest(
     } catch {
       return withNoStore(apiError(400, "请求体必须是合法 JSON"));
     }
-    if (
-      !payload ||
-      typeof payload !== "object" ||
-      typeof (payload as { miniappChatEnabled?: unknown }).miniappChatEnabled !== "boolean"
-    ) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return withNoStore(apiError(400, "请求体必须是合法 JSON"));
+    }
+    const body = payload as { miniappChatEnabled?: unknown; approvalMode?: unknown };
+    const hasMiniapp = body.miniappChatEnabled !== undefined;
+    const hasApproval = body.approvalMode !== undefined;
+    if (!hasMiniapp && !hasApproval) {
       return withNoStore(apiError(400, "miniappChatEnabled 必须为布尔值"));
     }
+    if (hasMiniapp && typeof body.miniappChatEnabled !== "boolean") {
+      return withNoStore(apiError(400, "miniappChatEnabled 必须为布尔值"));
+    }
+    if (hasApproval && !isValidApprovalMode(body.approvalMode)) {
+      return withNoStore(apiError(400, "approvalMode 须为 ask、smart 或 full_access"));
+    }
     try {
-      const data = await service.updateMiniappChatPreference(
-        userId,
-        (payload as { miniappChatEnabled: boolean }).miniappChatEnabled,
-      );
+      let data = hasMiniapp
+        ? await service.updateMiniappChatPreference(userId, body.miniappChatEnabled as boolean)
+        : await service.getConfig(userId);
+      if (hasApproval && isValidApprovalMode(body.approvalMode)) {
+        data = await service.updateApprovalModePreference(userId, body.approvalMode);
+      }
       return withNoStore(jsonResponse({ code: 200, message: "success", data }));
     } catch (error) {
       if (error instanceof MiniappChatDisabledByAdminError) {

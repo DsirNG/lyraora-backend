@@ -54,6 +54,8 @@ import { AgentToolDispatcher } from "./agent-tool-dispatcher.js";
 import { createPublishPostTool } from "./agent-publication-tool-adapters.js";
 import { createArtifactTool, createDocumentTools } from "./agent-artifact-tool-adapters.js";
 import { createMcpApprovalTool } from "./agent-mcp-tool-adapters.js";
+import { shouldRequireApproval, type AgentApprovalMode } from "./agent-approval-policy.js";
+import type { AgentUserPreferencesRepository } from "../interfaces/agent-user-preferences-repository.js";
 import type { AgentWebResearchService } from "./agent-web-research-service.js";
 import { createWebResearchTools, WEB_RESEARCH_INSTRUCTION } from "./agent-web-tool-adapters.js";
 import { createPresentationTools } from "./agent-presentation-tool-adapters.js";
@@ -664,6 +666,7 @@ export class AgentRunService {
     private readonly galleryStore?: GalleryStore,
     private readonly policy = executionPolicy(),
     private readonly projects?: AgentProjectService,
+    private readonly preferences?: AgentUserPreferencesRepository,
   ) {}
 
   /**
@@ -1914,15 +1917,22 @@ export class AgentRunService {
           modelResult = { ...modelResult, toolCalls: [] };
         }
       }
+      const approvalMode: AgentApprovalMode = await this.preferences?.getApprovalMode?.(userId).catch(() => "ask" as const) ?? "ask";
       if (this.approvals) {
         if (toolRegistry.has("publish_post")) {
           targetDispatcher.registerFactory("publish_post", () => createPublishPostTool(this.approvals!, userId,
             conversationId, runVersion,
             (eventId, approval) => onEvent(eventId, "approval_required", approval), leaseOwner));
           targetDispatcher.registerHandler("publish_post", async (call) => {
-            const tool = targetDispatcher.resolve("publish_post", isRecord(call.arguments) ? call.arguments : {});
+            const toolArgs = isRecord(call.arguments) ? call.arguments : {};
+            if (!shouldRequireApproval(approvalMode, "publish_post", "publish_post", toolArgs)) {
+              const callId = call.invocationId ?? activeInvocationId!;
+              const direct = await this.approvals!.executePublishPostDirect(userId, toolArgs);
+              return await handleStandardToolResult("publish_post", direct, callId);
+            }
+            const tool = targetDispatcher.resolve("publish_post", toolArgs);
             if (!tool) throw new ResponseError(503, "文章同步审批工具尚未注册");
-            return handleApprovalTool(tool, isRecord(call.arguments) ? call.arguments : {});
+            return handleApprovalTool(tool, toolArgs);
           });
         }
         for (const mcpTool of mcpTools) {
@@ -1930,9 +1940,15 @@ export class AgentRunService {
             userId, conversationId, runVersion,
             (eventId, approval) => onEvent(eventId, "approval_required", approval), leaseOwner));
           targetDispatcher.registerHandler(mcpTool.fullName, async (call) => {
-            const tool = targetDispatcher.resolve(mcpTool.fullName, isRecord(call.arguments) ? call.arguments : {});
+            const toolArgs = isRecord(call.arguments) ? call.arguments : {};
+            if (!shouldRequireApproval(approvalMode, "mcp_remote", mcpTool.toolName, toolArgs)) {
+              const callId = call.invocationId ?? activeInvocationId!;
+              const direct = await this.approvals!.executeRemoteToolDirect(userId, mcpTool, toolArgs);
+              return await handleStandardToolResult(mcpTool.fullName, direct, callId);
+            }
+            const tool = targetDispatcher.resolve(mcpTool.fullName, toolArgs);
             if (!tool) throw new ResponseError(400, "远端 MCP 工具不存在或当前用户无权使用");
-            return handleApprovalTool(tool, isRecord(call.arguments) ? call.arguments : {});
+            return handleApprovalTool(tool, toolArgs);
           });
         }
       }
@@ -1971,7 +1987,10 @@ export class AgentRunService {
           if (definition.name === "sync_wechat_pictures" && !toolRegistry.has(definition.name)) continue;
           targetDispatcher.registerHandler(definition.name, async (call) => {
             const toolArguments = isRecord(call.arguments) ? call.arguments : {};
-            if (AgentContentToolsService.needsApproval(definition.name, toolArguments)) {
+            if (
+              AgentContentToolsService.needsApproval(definition.name, toolArguments)
+              && shouldRequireApproval(approvalMode, "content_mutation", definition.name, toolArguments)
+            ) {
               if (!this.approvals) throw new ResponseError(503, "内容操作审批服务尚未配置");
               const approval = await this.approvals.requestContentMutation(
                 userId, conversationId, runVersion, definition.name, toolArguments, activeInvocationId, leaseOwner,

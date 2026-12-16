@@ -261,6 +261,8 @@ const chineseNotices: Record<string, string> = {
   "文档版本已变化，请先读取最新版本": "Document version has changed; read the latest version first",
   "不支持的工作区 MCP 操作": "Unsupported workspace MCP operation",
   "智能体工作区服务暂不可用": "Agent workspace service is temporarily unavailable",
+  "approvalMode 须为 ask、smart 或 full_access": "approvalMode must be ask, smart, or full_access",
+  "本地浏览器扩展发布必须由用户在浏览器中确认": "Local browser extension publishing must be confirmed in your browser",
 };
 
 // Repeated validation/service notices use a bounded subject dictionary, never arbitrary text substitution.

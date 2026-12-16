@@ -164,6 +164,71 @@ export class AgentToolApprovalService {
     await this.turns.finishTurn(input.userId, input.conversationId, input.runVersion, input.defaultAnswer);
   }
 
+  /** Auto-executes a cloud publish_post call without pausing for manual approval when user approvalMode allows it. */
+  async executePublishPostDirect(
+    userId: number,
+    value: unknown,
+  ): Promise<{ data: unknown; answer: string }> {
+    const args = this.validatePublishPost(value);
+    if (isLocalPublishPlatform(args.platform)) {
+      throw new AgentApprovalError(400, "本地浏览器扩展发布必须由用户在浏览器中确认");
+    }
+    const postSummary = await this.contentTools?.getPostSummary?.(userId, args.postId).catch(() => null) ?? null;
+    const savedPostTitle = postSummary?.title?.trim() || "";
+    const platform = args.platform as AgentPublicationPlatform;
+    let reusedExisting = false;
+    let publicationResult = args.force ? null : await this.publication.findSucceeded(userId, args.postId, platform);
+    if (publicationResult) {
+      reusedExisting = true;
+    } else {
+      publicationResult = args.force
+        ? await this.publication.sync(userId, args.postId, platform, { force: true })
+        : await this.publication.sync(userId, args.postId, platform);
+    }
+    const result = publicationResult as {
+      platform: string; externalId: string; url: string | null;
+      coverSource?: "post_cover" | "inline_image" | "fallback"; draftAction?: "updated" | "created";
+      inlineImageCount?: number; inlineImageUploadedCount?: number;
+    };
+    const completedResult = {
+      ok: true,
+      ...result,
+      postId: args.postId,
+      ...(savedPostTitle ? { title: savedPostTitle } : {}),
+    };
+    const platformLabel = PLATFORM_DISPLAY_LABELS[args.platform] ?? result.platform;
+    const answer = args.force
+      ? `已用站内最新内容和封面更新 ${platformLabel}的草稿。${result.url ?? ""}`.trim()
+      : reusedExisting
+        ? `该文章此前已同步到 ${platformLabel}，本次未重复推送${result.url ? `（${result.url}）` : `，平台文章 ID：${result.externalId}`}。`
+        : result.url
+          ? `文章已同步到 ${platformLabel}。${result.url}`
+          : `文章已同步到 ${platformLabel}，平台文章 ID：${result.externalId}。`;
+    return { data: completedResult, answer };
+  }
+
+  /** Auto-executes a remote MCP tool call without pausing for manual approval when user approvalMode allows it. */
+  async executeRemoteToolDirect(
+    userId: number,
+    tool: AgentMcpToolDefinition,
+    value: unknown,
+  ): Promise<{ data: unknown; answer: string }> {
+    if (!this.mcp || !tool.fullName.startsWith("mcp__") || tool.fullName.length > 64
+      || !Number.isSafeInteger(tool.serverId) || tool.serverId < 1) {
+      throw new AgentApprovalError(503, "远端 MCP 工具尚未配置");
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new AgentApprovalError(400, "远端 MCP 工具参数必须是对象");
+    }
+    const argsJson = canonicalJson(value);
+    if (argsJson.length > 32_000) throw new AgentApprovalError(400, "远端 MCP 工具参数过长");
+    const result = await this.mcp.callApprovedTool(userId, tool.serverId, tool.toolName, JSON.parse(argsJson) as unknown);
+    return {
+      data: result,
+      answer: `已自动执行 MCP 工具 ${tool.toolName}。`,
+    };
+  }
+
   async requestPublishPost(
     userId: number,
     conversationId: number,

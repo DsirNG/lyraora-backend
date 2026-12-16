@@ -37,6 +37,7 @@ import { D1AgentAttachmentMapper } from "./mappers/d1-agent-attachment-mapper.js
 import { D1AgentMcpMapper } from "./mappers/d1-agent-mcp-mapper.js";
 import { AgentProjectService } from "./services/agent-project-service.js";
 import { D1ProjectMapper } from "./mappers/d1-project-mapper.js";
+import { D1AgentUserPreferencesMapper } from "./mappers/d1-agent-user-preferences-mapper.js";
 import { D1AgentMemoryMapper } from "./mappers/d1-agent-memory-mapper.js";
 import { D1AgentPlanMapper } from "./mappers/d1-agent-plan-mapper.js";
 import { D1AgentPluginConnectionMapper } from "./mappers/d1-agent-plugin-connection-mapper.js";
@@ -140,6 +141,7 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     codeSandboxService,
     pluginService,
     pluginOAuth, galleryStore, executionPolicy(env), new AgentProjectService(new D1ProjectMapper(env.DB)),
+    new D1AgentUserPreferencesMapper(env.DB),
   );
   approvalService.setContinuationRunner((input) => runService.continueAfterApproval(input));
   return {
