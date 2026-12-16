@@ -203,7 +203,54 @@ test("MCP OAuth approve endpoint honors scopes passed in form-urlencoded body", 
   assert.equal(pair.scope, "blog:read");
 });
 
-test("MCP OAuth redirects consent to dedicated frontend /app URL and defaults omitted scope to unified /mcp scopes", async () => {
+test("MCP OAuth approve endpoint accepts form-encoded scopes even when the browser client labels them application/json", async () => {
+  const { service } = serviceFixture({ MCP_OAUTH_RATE_LIMIT_MAX_REQUESTS: "10" });
+  const client = await service.registerClient("Browser Client", ["https://localhost.example/callback"]);
+  const verifier = "d".repeat(43);
+  const auth = await service.startAuthorization({
+    responseType: "code", clientId: client.clientId, redirectUri: "https://localhost.example/callback",
+    scope: "blog:read blog:write", state: "st-mislabeled", codeChallenge: await challenge(verifier),
+    codeChallengeMethod: "S256", resource: "https://dinqor.cn/api/mcp",
+  });
+  const approve = (body, contentType = "application/json") => handleMcpOAuthRequest(new Request(
+    `https://worker.test/api/mcp/oauth/authorize/requests/${auth.requestId}/approve`,
+    { method: "POST", headers: { "content-type": contentType, "x-user-id": "905" }, body },
+  ), {}, service);
+  const garbage = await approve("not json at all");
+  assert.equal(garbage.status, 400);
+  const mislabeled = await approve(new URLSearchParams({ scopes: "blog:read" }).toString());
+  assert.equal(mislabeled.status, 200);
+  const code = new URL((await mislabeled.json()).redirectUrl).searchParams.get("code");
+  const pair = await service.issueToken({
+    grantType: "authorization_code", clientId: client.clientId, code,
+    redirectUri: "https://localhost.example/callback", codeVerifier: verifier, refreshToken: null,
+  });
+  assert.equal(pair.scope, "blog:read");
+});
+
+test("MCP OAuth approve endpoint honors a JSON scopes array", async () => {
+  const { service } = serviceFixture({ MCP_OAUTH_RATE_LIMIT_MAX_REQUESTS: "10" });
+  const client = await service.registerClient("JSON Client", ["https://localhost.example/callback"]);
+  const verifier = "e".repeat(43);
+  const auth = await service.startAuthorization({
+    responseType: "code", clientId: client.clientId, redirectUri: "https://localhost.example/callback",
+    scope: "blog:read blog:write", state: "st-json", codeChallenge: await challenge(verifier),
+    codeChallengeMethod: "S256", resource: "https://dinqor.cn/api/mcp",
+  });
+  const response = await handleMcpOAuthRequest(new Request(
+    `https://worker.test/api/mcp/oauth/authorize/requests/${auth.requestId}/approve`,
+    { method: "POST", headers: { "content-type": "application/json", "x-user-id": "905" }, body: JSON.stringify({ scopes: ["blog:write"] }) },
+  ), {}, service);
+  assert.equal(response.status, 200);
+  const code = new URL((await response.json()).redirectUrl).searchParams.get("code");
+  const pair = await service.issueToken({
+    grantType: "authorization_code", clientId: client.clientId, code,
+    redirectUri: "https://localhost.example/callback", codeVerifier: verifier, refreshToken: null,
+  });
+  assert.equal(pair.scope, "blog:write");
+});
+
+test("MCP OAuth redirects consent to the standalone frontend /oauth/authorize page and defaults omitted scope to unified /mcp scopes", async () => {
   const { service } = serviceFixture({
     MCP_OAUTH_PUBLIC_BASE_URL: "https://api.xiaodongding.dpdns.org",
     MCP_OAUTH_FRONTEND_URL: "https://xiaod.dpdns.org",
@@ -221,7 +268,9 @@ test("MCP OAuth redirects consent to dedicated frontend /app URL and defaults om
     codeChallengeMethod: "S256",
     resource: "https://api.xiaodongding.dpdns.org/mcp",
   });
-  assert.match(auth.consentUrl, /^https:\/\/xiaod\.dpdns\.org\/app\?mcpOAuthRequest=/);
+  assert.match(auth.consentUrl, /^https:\/\/xiaod\.dpdns\.org\/oauth\/authorize\?request=/);
+  const pending = await service.pendingAuthorization(auth.requestId, 905);
+  assert.equal(pending.redirectOrigin, "http://127.0.0.1:43123");
   assert.ok(auth.scopes.includes("workspace:read"));
   assert.ok(auth.scopes.includes("workspace:write"));
   assert.ok(auth.scopes.includes("blog:write"));

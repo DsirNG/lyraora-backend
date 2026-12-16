@@ -49,6 +49,13 @@ export class McpOAuthService {
     return this.validateBaseUrl(raw, "MCP OAuth frontend URL is invalid");
   }
 
+  private originOf(uri: string): string | null {
+    try {
+      const url = new URL(uri);
+      return url.origin !== "null" ? url.origin : `${url.protocol}//${url.host}`;
+    } catch { return null; }
+  }
+
   private validateBaseUrl(raw: string, errorMessage: string): string {
     let url: URL;
     try { url = new URL(raw); } catch { throw new McpOAuthError("temporarily_unavailable", 503, errorMessage); }
@@ -114,15 +121,16 @@ export class McpOAuthService {
     await this.repository.saveState(requestId, "AUTHORIZATION_REQUEST", JSON.stringify(request),
       this.expiry(this.ttl("MCP_OAUTH_AUTHORIZATION_REQUEST_TTL_SECONDS", 600)));
     const hasDedicatedFrontend = Boolean(this.env.MCP_OAUTH_FRONTEND_URL?.trim());
-    const consentPath = hasDedicatedFrontend ? "/app" : "/profile";
-    return {
-      requestId, clientName: client.clientName, scopes,
-      consentUrl: `${this.frontendBaseUrl()}${consentPath}?mcpOAuthRequest=${encodeURIComponent(requestId)}`,
-    };
+    // 独立授权页：不依赖工作台壳层；未配置专用前端时仍回落到旧的个人中心入口。
+    const consentUrl = hasDedicatedFrontend
+      ? `${this.frontendBaseUrl()}/oauth/authorize?request=${encodeURIComponent(requestId)}`
+      : `${this.frontendBaseUrl()}/profile?mcpOAuthRequest=${encodeURIComponent(requestId)}`;
+    return { requestId, clientName: client.clientName, scopes, consentUrl };
   }
 
   async pendingAuthorization(requestId: string, userId: number): Promise<{
     requestId: string; clientName: string; scopes: string[]; resource: string | null; previouslyGranted: string[];
+    redirectOrigin: string | null;
   }> {
     this.requireOwner(userId);
     const request = await this.requireAuthorizationRequest(requestId);
@@ -131,6 +139,8 @@ export class McpOAuthService {
     return {
       requestId: request.requestId, clientName: client.clientName, scopes: request.scopes,
       resource: request.resource, previouslyGranted: prior?.status === "ACTIVE" ? prior.scopes : [],
+      // 仅暴露回调的来源（不含路径与查询），让用户确认授权结果将回到哪个应用。
+      redirectOrigin: this.originOf(request.redirectUri),
     };
   }
 

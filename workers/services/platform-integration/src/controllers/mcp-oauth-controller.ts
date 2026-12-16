@@ -136,7 +136,13 @@ async function readApprovedScopes(request: Request, url: URL): Promise<string[]>
     if (!raw.trim()) return [];
     let parsed: unknown;
     try { parsed = JSON.parse(raw); }
-    catch { throw new McpOAuthError("invalid_request", 400, "request body must be a JSON object"); }
+    catch {
+      // 部分浏览器端 HTTP 客户端会给表单体带上 application/json 头；按表单兜底，仍解析不出则拒绝。
+      if (/^scopes=/.test(raw.trim())) {
+        return new URLSearchParams(raw.trim()).getAll("scopes").flatMap((value) => value.split(/\s+/).filter(Boolean));
+      }
+      throw new McpOAuthError("invalid_request", 400, "request body must be a JSON object");
+    }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new McpOAuthError("invalid_request", 400, "request body must be a JSON object");
     }
