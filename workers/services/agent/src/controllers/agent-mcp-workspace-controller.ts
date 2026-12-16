@@ -1,4 +1,5 @@
 import { apiError, jsonResponse, type D1Binding } from "@dinqor/worker-runtime";
+import type { AgentImageMediaPort } from "../interfaces/agent-image-media-port.js";
 import type { AgentConversationService } from "../services/agent-conversation-service.js";
 import {
   normalizeProjectDocumentPath,
@@ -8,7 +9,129 @@ import {
 const MAX_REQUEST_BYTES = 256 * 1024;
 const MAX_MCP_DOCUMENT_CHARS = 32_000;
 const MAX_MESSAGE_CONTENT_PREVIEW_CHARS = 16_000;
+const MAX_MEDIA_BATCH_IDS = 12;
+const MAX_GALLERY_RESOLVE_IDS = 24;
+const MAX_INLINE_IMAGE_BYTES = 2_500_000;
+const MAX_INLINE_IMAGE_COUNT = 2;
 const REQUEST_ID_PATTERN = /^[a-zA-Z0-9._:-]{8,160}$/;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function resolveAssetMap(
+  media: Pick<AgentImageMediaPort, "findOwned"> | undefined,
+  userId: number,
+  assetIds: number[],
+): Promise<Map<number, {
+  assetId: number;
+  title: string;
+  url: string;
+  contentType: string;
+  width: number | null;
+  height: number | null;
+  size: number | null;
+}>> {
+  const map = new Map<number, {
+    assetId: number;
+    title: string;
+    url: string;
+    contentType: string;
+    width: number | null;
+    height: number | null;
+    size: number | null;
+  }>();
+  if (!media || assetIds.length === 0) return map;
+  const batchSize = 6;
+  for (let i = 0; i < assetIds.length; i += batchSize) {
+    const chunk = assetIds.slice(i, i + batchSize);
+    const settled = await Promise.all(
+      chunk.map(async (id) => {
+        try {
+          const asset = await media.findOwned(userId, id);
+          if (!asset) return null;
+          return {
+            assetId: asset.id,
+            title: asset.originalName || `#${asset.id}`,
+            url: asset.publicUrl || asset.url,
+            contentType: asset.contentType,
+            width: asset.width,
+            height: asset.height,
+            size: typeof asset.size === "number" ? asset.size : null,
+          };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    for (const item of settled) {
+      if (item) map.set(item.assetId, item);
+    }
+  }
+  return map;
+}
+
+async function enrichGalleryMessageContents(
+  messages: Array<Record<string, unknown>>,
+  media: Pick<AgentImageMediaPort, "findOwned"> | undefined,
+  userId: number,
+): Promise<void> {
+  if (!media || messages.length === 0) return;
+  const parsedGalleries: Array<{ msg: Record<string, unknown>; payload: Record<string, unknown>; items: Array<Record<string, unknown>> }> = [];
+  const neededIds = new Set<number>();
+
+  for (const msg of messages) {
+    if (msg.kind !== "artifact" || typeof msg.content !== "string") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(msg.content);
+    } catch {
+      continue;
+    }
+    if (!isObject(parsed) || parsed.kind !== "gallery" || !Array.isArray(parsed.items)) continue;
+    const items = parsed.items.filter((item): item is Record<string, unknown> => isObject(item));
+    let hasUnresolved = false;
+    for (const item of items) {
+      const assetId = positiveInteger(item.assetId);
+      const hasUrl = typeof item.url === "string" && item.url.trim().length > 0;
+      if (assetId && !hasUrl) {
+        hasUnresolved = true;
+        if (neededIds.size < MAX_GALLERY_RESOLVE_IDS) neededIds.add(assetId);
+      }
+    }
+    if (hasUnresolved) {
+      parsedGalleries.push({ msg, payload: parsed, items });
+    }
+  }
+
+  if (neededIds.size === 0) return;
+  const resolved = await resolveAssetMap(media, userId, Array.from(neededIds));
+  if (resolved.size === 0) return;
+
+  for (const entry of parsedGalleries) {
+    let changed = false;
+    for (const item of entry.items) {
+      const assetId = positiveInteger(item.assetId);
+      const hasUrl = typeof item.url === "string" && item.url.trim().length > 0;
+      if (!assetId || hasUrl) continue;
+      const asset = resolved.get(assetId);
+      if (!asset) continue;
+      item.url = asset.url;
+      if (item.contentType === undefined) item.contentType = asset.contentType;
+      if (item.width === undefined && asset.width !== null) item.width = asset.width;
+      if (item.height === undefined && asset.height !== null) item.height = asset.height;
+      changed = true;
+    }
+    if (changed) {
+      entry.msg.content = JSON.stringify(entry.payload);
+    }
+  }
+}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof Response);
@@ -70,6 +193,7 @@ export async function handleAgentMcpWorkspaceRequest(
   db: D1Binding,
   conversations: AgentConversationService,
   projectKnowledge: ProjectKnowledgeService,
+  media?: Pick<AgentImageMediaPort, "findOwned" | "readOwned">,
 ): Promise<Response | null> {
   if (request.method !== "POST" || new URL(request.url).pathname !== "/internal/platform-integration/mcp/agent") {
     return null;
@@ -114,7 +238,9 @@ export async function handleAgentMcpWorkspaceRequest(
         const start = hasExplicitOffset
           ? Math.min(body.offset as number, totalMessages)
           : Math.max(0, totalMessages - limit);
-        const slice = filtered.slice(start, start + limit).map((msg) => {
+        const rawSlice = filtered.slice(start, start + limit).map((msg) => ({ ...msg }));
+        await enrichGalleryMessageContents(rawSlice, media, userId);
+        const slice = rawSlice.map((msg) => {
           const rawContent = typeof msg.content === "string" ? msg.content : "";
           const truncated = rawContent.length > MAX_MESSAGE_CONTENT_PREVIEW_CHARS;
           return {
@@ -317,6 +443,102 @@ export async function handleAgentMcpWorkspaceRequest(
               .bind(projectId, userId, filterConversationId, filterConversationId, limit)
               .all<Record<string, unknown>>();
         return jsonResponse({ project: owned, hits: rows.results });
+      }
+
+      case "get_media_asset": {
+        if (!media) return apiError(503, "媒体素材服务暂不可用");
+        const singleId = positiveInteger(body.assetId);
+        const batchRaw = Array.isArray(body.assetIds) ? body.assetIds : null;
+        if (!singleId && (!batchRaw || batchRaw.length === 0)) {
+          return apiError(400, "请提供有效的 assetId 或 assetIds");
+        }
+        const uniqueIds: number[] = [];
+        const seen = new Set<number>();
+        const sourceList = singleId ? [singleId] : batchRaw!;
+        for (const entry of sourceList) {
+          const parsed = positiveInteger(entry);
+          if (!parsed) return apiError(400, "素材编号必须为正整数");
+          if (!seen.has(parsed)) {
+            seen.add(parsed);
+            uniqueIds.push(parsed);
+            if (uniqueIds.length > MAX_MEDIA_BATCH_IDS) {
+              return apiError(400, `单次最多查询 ${MAX_MEDIA_BATCH_IDS} 个素材`);
+            }
+          }
+        }
+        const resolvedMap = await resolveAssetMap(media, userId, uniqueIds);
+        const assets: Array<Record<string, unknown>> = [];
+        const missingAssetIds: number[] = [];
+        for (const id of uniqueIds) {
+          const found = resolvedMap.get(id);
+          if (found) assets.push({ ...found });
+          else missingAssetIds.push(id);
+        }
+        if (singleId && assets.length === 0) {
+          return apiError(404, "素材图片不存在或无权访问");
+        }
+
+        const includeImage = typeof body.includeImage === "boolean" ? body.includeImage : Boolean(singleId);
+        const inlineImages: Array<{ assetId: number; mimeType: string; dataBase64: string; byteLength: number }> = [];
+        if (includeImage && typeof media.readOwned === "function") {
+          let totalInlineBytes = 0;
+          for (const item of assets) {
+            const assetId = item.assetId as number;
+            const contentType = typeof item.contentType === "string" ? item.contentType : "";
+            if (!contentType.toLowerCase().startsWith("image/")) {
+              item.imageIncluded = false;
+              item.imageOmittedReason = "Asset is not an image; fetch via url instead";
+              continue;
+            }
+            if (inlineImages.length >= MAX_INLINE_IMAGE_COUNT) {
+              item.imageIncluded = false;
+              item.imageOmittedReason = `At most ${MAX_INLINE_IMAGE_COUNT} inline images per call; call get_media_asset(assetId) individually or fetch via url`;
+              continue;
+            }
+            const knownSize = typeof item.size === "number" ? item.size : null;
+            if (knownSize !== null && knownSize + totalInlineBytes > MAX_INLINE_IMAGE_BYTES) {
+              item.imageIncluded = false;
+              item.imageOmittedReason = "Image exceeds 2.5MB inline limit; fetch directly via url";
+              continue;
+            }
+            try {
+              const binary = await media.readOwned(userId, assetId);
+              if (!binary || !binary.contentType.toLowerCase().startsWith("image/")) {
+                item.imageIncluded = false;
+                item.imageOmittedReason = "Image bytes unavailable; fetch directly via url";
+                continue;
+              }
+              if (binary.bytes.byteLength + totalInlineBytes > MAX_INLINE_IMAGE_BYTES) {
+                item.imageIncluded = false;
+                item.imageOmittedReason = "Image exceeds 2.5MB inline limit; fetch directly via url";
+                continue;
+              }
+              totalInlineBytes += binary.bytes.byteLength;
+              inlineImages.push({
+                assetId,
+                mimeType: binary.contentType,
+                dataBase64: bytesToBase64(binary.bytes),
+                byteLength: binary.bytes.byteLength,
+              });
+              item.imageIncluded = true;
+            } catch {
+              item.imageIncluded = false;
+              item.imageOmittedReason = "Failed to load inline image bytes; fetch directly via url";
+            }
+          }
+        }
+
+        if (singleId) {
+          return jsonResponse({
+            asset: assets[0],
+            ...(inlineImages.length > 0 ? { inlineImages } : {}),
+          });
+        }
+        return jsonResponse({
+          assets,
+          ...(missingAssetIds.length > 0 ? { missingAssetIds } : {}),
+          ...(inlineImages.length > 0 ? { inlineImages } : {}),
+        });
       }
 
       default:

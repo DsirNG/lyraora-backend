@@ -142,6 +142,24 @@ export class PlatformMcpService {
           limit: { type: "integer", minimum: 1, maximum: 15 },
         }, ["projectId"]),
       },
+      {
+        name: "get_media_asset",
+        description: "Resolves one or more DinQorAI media asset IDs (such as character reference sheets, concept boards, or generated gallery images) to signed image URLs and metadata. When a single assetId is passed, includeImage defaults to true and also returns the image inline as an MCP image block for direct visual inspection.",
+        inputSchema: schema({
+          assetId: { type: "integer", minimum: 1, description: "Single media assetId to inspect (returns signed URL and inline MCP image block by default)." },
+          assetIds: {
+            type: "array",
+            items: { type: "integer", minimum: 1 },
+            minItems: 1,
+            maxItems: 12,
+            description: "Batch of up to 12 media assetIds to resolve signed image URLs in one call.",
+          },
+          includeImage: {
+            type: "boolean",
+            description: "Whether to include MCP inline image blocks (defaults to true for single assetId, false for batch assetIds).",
+          },
+        }),
+      },
     ];
     const blogRead: McpToolDefinition[] = [
       { name: "list_posts", description: "Lists the authorized user's blog posts for topic deduplication and context selection.", inputSchema: schema({
@@ -237,6 +255,7 @@ export class PlatformMcpService {
       "save_project_document",
       "review_project_document",
       "search_project_history",
+      "get_media_asset",
     ].includes(name)) {
       return this.callWorkspace(principal, callId, name, args);
     }
@@ -395,6 +414,49 @@ export class PlatformMcpService {
         ...(limit !== undefined ? { limit } : {}),
       });
       return result({ ok: true, ...(isRecord(hits) ? hits : { hits }) });
+    }
+    if (name === "get_media_asset") {
+      this.requireScope(principal, "workspace:read");
+      if (typeof this.workspace.getMediaAsset !== "function") {
+        throw new McpToolError("WORKSPACE_UNAVAILABLE", "Media asset inspection is not configured");
+      }
+      const hasSingle = args.assetId !== undefined && args.assetId !== null;
+      const hasBatch = args.assetIds !== undefined && args.assetIds !== null;
+      if (!hasSingle && !hasBatch) {
+        throw new McpToolError("INVALID_ARGUMENT", "assetId or assetIds is required");
+      }
+      let assetId: number | undefined;
+      let assetIds: number[] | undefined;
+      if (hasSingle) {
+        assetId = positiveIdArg(args.assetId, "assetId");
+      } else {
+        if (!Array.isArray(args.assetIds) || args.assetIds.length === 0 || args.assetIds.length > 12) {
+          throw new McpToolError("INVALID_ARGUMENT", "assetIds must be an array of 1 to 12 positive integers");
+        }
+        assetIds = args.assetIds.map((item) => positiveIdArg(item, "assetIds[]"));
+      }
+      const includeImage = typeof args.includeImage === "boolean" ? args.includeImage : Boolean(hasSingle);
+      const payload = await this.workspace.getMediaAsset({
+        userId: principal.userId,
+        ...(assetId !== undefined ? { assetId } : {}),
+        ...(assetIds !== undefined ? { assetIds } : {}),
+        includeImage,
+      });
+      const record = isRecord(payload) ? payload : { data: payload };
+      const rawInline = Array.isArray(record.inlineImages) ? record.inlineImages : [];
+      const metadata: Record<string, unknown> = { ok: true };
+      for (const [key, value] of Object.entries(record)) {
+        if (key !== "inlineImages") metadata[key] = value;
+      }
+      const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
+        { type: "text", text: JSON.stringify(metadata) },
+      ];
+      for (const item of rawInline) {
+        if (isRecord(item) && typeof item.dataBase64 === "string" && typeof item.mimeType === "string" && item.dataBase64.length > 0) {
+          content.push({ type: "image", data: item.dataBase64, mimeType: item.mimeType });
+        }
+      }
+      return { structuredContent: metadata, content };
     }
     throw new McpToolError("UNKNOWN_TOOL", `Unknown workspace tool: ${name}`);
   }

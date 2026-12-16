@@ -172,6 +172,18 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
     async saveProjectDocument(input) { workspaceCalls.push(["saveProjectDocument", input]); return { revision: { path: input.path, version: input.expectedVersion + 1, state: input.state } }; },
     async reviewProjectDocument(input) { workspaceCalls.push(["reviewProjectDocument", input]); return { revision: { path: input.path, version: input.expectedVersion, state: input.state } }; },
     async searchProjectHistory(input) { workspaceCalls.push(["searchProjectHistory", input]); return { hits: [] }; },
+    async getMediaAsset(input) {
+      workspaceCalls.push(["getMediaAsset", input]);
+      if (input.assetId) {
+        return {
+          asset: { assetId: input.assetId, title: "舅舅现年.png", url: `https://api-ppt.dsircity.top/v1/local-media/asset-${input.assetId}.png`, contentType: "image/png", width: 1024, height: 1024, imageIncluded: Boolean(input.includeImage) },
+          ...(input.includeImage ? { inlineImages: [{ assetId: input.assetId, mimeType: "image/png", dataBase64: "iVBORw0KGgo=", byteLength: 8 }] } : {}),
+        };
+      }
+      return {
+        assets: (input.assetIds || []).map((id) => ({ assetId: id, title: `#${id}`, url: `https://api-ppt.dsircity.top/v1/local-media/asset-${id}.png`, contentType: "image/png", width: 1024, height: 1024 })),
+      };
+    },
   };
   const service = new PlatformMcpService(
     { async list() { return { records: [] }; }, async get() { return { id: 1 }; }, async create() { return { id: 700 }; }, async update() { return { id: 1 }; }, async delete() {} },
@@ -187,11 +199,12 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
 
   const listRes = await handleMcpTransportRequest(request("/mcp", "tools/list", 2, {}, "all"), oauth, service);
   const toolNames = (await listRes.json()).result.tools.map((t) => t.name);
-  assert.equal(toolNames.length, 24);
+  assert.equal(toolNames.length, 25);
   for (const expected of [
     "list_conversations", "get_conversation", "list_projects", "create_project",
     "bind_conversation_project", "get_project_knowledge", "read_project_document",
     "save_project_document", "review_project_document", "search_project_history",
+    "get_media_asset",
     "list_posts", "publish_post", "sync_post_to_csdn", "sync_post_to_juejin",
     "sync_post_to_wechat_mp",
   ]) {
@@ -218,4 +231,29 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
   const writeBody = await writeOk.json();
   assert.equal(writeBody.result.structuredContent.ok, true);
   assert.equal(writeBody.result.structuredContent.revision.version, 1);
+
+  const assetRes = await handleMcpTransportRequest(request("/mcp", "tools/call", 6, {
+    name: "get_media_asset",
+    arguments: { assetId: 491 },
+  }, "readOnly"), oauth, service);
+  const assetBody = await assetRes.json();
+  assert.equal(assetBody.result.structuredContent.ok, true);
+  assert.equal(assetBody.result.structuredContent.asset.assetId, 491);
+  assert.equal(assetBody.result.structuredContent.inlineImages, undefined);
+  assert.equal(assetBody.result.content.length, 2);
+  assert.equal(assetBody.result.content[0].type, "text");
+  assert.deepEqual(assetBody.result.content[1], {
+    type: "image",
+    data: "iVBORw0KGgo=",
+    mimeType: "image/png",
+  });
+
+  const batchRes = await handleMcpTransportRequest(request("/mcp", "tools/call", 7, {
+    name: "get_media_asset",
+    arguments: { assetIds: [491, 492, 493] },
+  }, "readOnly"), oauth, service);
+  const batchBody = await batchRes.json();
+  assert.equal(batchBody.result.structuredContent.ok, true);
+  assert.equal(batchBody.result.structuredContent.assets.length, 3);
+  assert.equal(batchBody.result.content.length, 1);
 });

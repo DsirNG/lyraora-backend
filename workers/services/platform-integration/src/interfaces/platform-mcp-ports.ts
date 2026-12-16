@@ -48,6 +48,7 @@ export interface PlatformMcpWorkspacePort {
     requestId: string;
   }): Promise<unknown>;
   searchProjectHistory(input: { userId: number; projectId: number; query: string; conversationId?: number; limit?: number }): Promise<unknown>;
+  getMediaAsset?(input: { userId: number; assetId?: number; assetIds?: number[]; includeImage?: boolean }): Promise<unknown>;
 }
 
 export class PlatformMcpPortError extends Error {

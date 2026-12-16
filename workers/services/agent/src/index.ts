@@ -119,6 +119,7 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
     env.DB,
     conversationService,
     projectKnowledgeService,
+    graph.contentMedia,
   );
   if (internalMcpWorkspace) return internalMcpWorkspace;
 

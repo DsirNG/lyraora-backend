@@ -3,7 +3,7 @@ import type { PlatformMcpBlogPort, PlatformMcpPublicationPort, PlatformMcpWorksp
 import { PlatformMcpPortError } from "../interfaces/platform-mcp-ports.js";
 import { fetchWithServiceBinding, resolveOutgoingServiceToken } from "@dinqor/worker-runtime";
 
-const MAX_RESPONSE_BYTES = 2 * 1024 * 1024 + 64 * 1024;
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 /** Calls Content's protected owner-scoped MCP article and publication contracts over HTTPS. */
 export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublicationPort {
@@ -166,6 +166,9 @@ export class AgentMcpMapper implements PlatformMcpWorkspacePort {
   }
   searchProjectHistory(input: { userId: number; projectId: number; query: string; conversationId?: number; limit?: number }): Promise<unknown> {
     return this.call({ operation: "search_project_history", ...input });
+  }
+  getMediaAsset(input: { userId: number; assetId?: number; assetIds?: number[]; includeImage?: boolean }): Promise<unknown> {
+    return this.call({ operation: "get_media_asset", ...input });
   }
 
   private async call(body: Record<string, unknown>): Promise<unknown> {

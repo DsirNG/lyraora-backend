@@ -22,6 +22,7 @@ async function callWorkspace(
   conversations: AgentConversationService,
   knowledge: ProjectKnowledgeService,
   body: Record<string, unknown>,
+  media?: any,
 ) {
   const response = await handleAgentMcpWorkspaceRequest(
     new Request("https://agent.internal/internal/platform-integration/mcp/agent", {
@@ -32,6 +33,7 @@ async function callWorkspace(
     db as any,
     conversations,
     knowledge,
+    media,
   );
   assert.ok(response);
   return { status: response.status, data: await response.json() as any };
@@ -162,4 +164,90 @@ test("internal MCP workspace controller supports conversations, episode binding,
     projectId,
   });
   assert.equal(forbiddenProj.status, 404);
+});
+
+test("internal MCP workspace enriches assetId gallery items and supports get_media_asset with inline images and owner isolation", async (t) => {
+  const db = new TestD1(fullMigrationSchema());
+  t.after(() => db.raw.close());
+  const conversations = new AgentConversationService(new D1AgentConversationMapper(db as any));
+  const knowledge = new ProjectKnowledgeService(new D1ProjectKnowledgeMapper(db as any));
+
+  const c1 = await conversations.create(1, "人物定妆参考板 V1");
+  assert.ok(c1);
+  const galleryPayload = JSON.stringify({
+    kind: "gallery",
+    id: "char-board-v1",
+    title: "人物定妆参考板 V1",
+    items: [
+      { assetId: 491, title: "舅舅现年" },
+      { assetId: 492, title: "母亲入殓" },
+    ],
+  });
+  db.raw.prepare(
+    "INSERT INTO agent_message(conversation_id, run_version, role, kind, content) VALUES (?, 1, 'assistant', 'artifact', ?)",
+  ).run(c1.conversation.id, galleryPayload);
+
+  const sampleBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const media = {
+    async findOwned(userId: number, id: number) {
+      if (userId !== 1 || (id !== 491 && id !== 492)) return null;
+      return {
+        id,
+        url: `https://api-ppt.dsircity.top/v1/local-media/asset-${id}.png?sig=ok`,
+        contentType: "image/png",
+        width: 1024,
+        height: 1536,
+        originalName: id === 491 ? "舅舅现年.png" : "母亲入殓.png",
+        size: sampleBytes.byteLength,
+      };
+    },
+    async readOwned(userId: number, id: number) {
+      if (userId !== 1 || (id !== 491 && id !== 492)) return null;
+      return { bytes: sampleBytes, contentType: "image/png" };
+    },
+  };
+
+  // get_conversation enriches gallery items that only had assetId
+  const conv = await callWorkspace(db, conversations, knowledge, {
+    operation: "get_conversation",
+    userId: 1,
+    conversationId: c1.conversation.id,
+  }, media);
+  assert.equal(conv.status, 200);
+  const enrichedGallery = JSON.parse(conv.data.messages[0].content);
+  assert.equal(enrichedGallery.items[0].url, "https://api-ppt.dsircity.top/v1/local-media/asset-491.png?sig=ok");
+  assert.equal(enrichedGallery.items[1].url, "https://api-ppt.dsircity.top/v1/local-media/asset-492.png?sig=ok");
+  assert.equal(enrichedGallery.items[0].width, 1024);
+
+  // Single get_media_asset returns URL + inline base64 image by default
+  const single = await callWorkspace(db, conversations, knowledge, {
+    operation: "get_media_asset",
+    userId: 1,
+    assetId: 491,
+  }, media);
+  assert.equal(single.status, 200);
+  assert.equal(single.data.asset.assetId, 491);
+  assert.equal(single.data.asset.imageIncluded, true);
+  assert.equal(single.data.inlineImages.length, 1);
+  assert.equal(single.data.inlineImages[0].mimeType, "image/png");
+  assert.equal(single.data.inlineImages[0].dataBase64, Buffer.from(sampleBytes).toString("base64"));
+
+  // Batch get_media_asset returns URLs + missingAssetIds without inline bloat by default
+  const batch = await callWorkspace(db, conversations, knowledge, {
+    operation: "get_media_asset",
+    userId: 1,
+    assetIds: [491, 492, 999],
+  }, media);
+  assert.equal(batch.status, 200);
+  assert.equal(batch.data.assets.length, 2);
+  assert.deepEqual(batch.data.missingAssetIds, [999]);
+  assert.equal(batch.data.inlineImages, undefined);
+
+  // Owner isolation: user 2 cannot read user 1's asset 491
+  const forbidden = await callWorkspace(db, conversations, knowledge, {
+    operation: "get_media_asset",
+    userId: 2,
+    assetId: 491,
+  }, media);
+  assert.equal(forbidden.status, 404);
 });
