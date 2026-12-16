@@ -51,6 +51,23 @@ export interface PlatformMcpWorkspacePort {
   getMediaAsset?(input: { userId: number; assetId?: number; assetIds?: number[]; includeImage?: boolean }): Promise<unknown>;
 }
 
+export interface PlatformMcpWechatPicturePort {
+  syncPictureDraft(input: {
+    userId: number;
+    title: string;
+    caption: string;
+    assetIds: number[];
+    force?: boolean;
+  }): Promise<{
+    externalId: string;
+    delivery: "draft";
+    articleType: "newspic";
+    appId: string;
+    nickname: string;
+    imageCount: number;
+  }>;
+}
+
 export class PlatformMcpPortError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);

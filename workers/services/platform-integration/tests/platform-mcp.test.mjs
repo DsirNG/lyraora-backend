@@ -122,7 +122,7 @@ test("MCP exposes the WeChat Official Account server with its own identity and s
 
   const tools = await handleMcpTransportRequest(request("/api/mcp/wechat_mp", "tools/list", 2, {}, "full"), value.oauth, value.service);
   assert.deepEqual((await tools.json()).result.tools.map((tool) => tool.name),
-    ["get_wechat_mp_auth_status", "sync_post_to_wechat_mp", "publish_article_to_wechat_mp"]);
+    ["get_wechat_mp_auth_status", "sync_post_to_wechat_mp", "publish_article_to_wechat_mp", "sync_wechat_pictures_to_draft"]);
 
   const refused = await handleMcpTransportRequest(request("/api/mcp/wechat_mp", "tools/call", 3, {
     name: "sync_post_to_wechat_mp", arguments: { postId: 91 },
@@ -185,6 +185,7 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
       };
     },
   };
+  const pictureCalls = [];
   const service = new PlatformMcpService(
     { async list() { return { records: [] }; }, async get() { return { id: 1 }; }, async create() { return { id: 700 }; }, async update() { return { id: 1 }; }, async delete() {} },
     { async sync(input) { return { ...input, externalId: "ext-1", url: "https://example.com/1" }; } },
@@ -192,6 +193,19 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
     { async status() { return { status: "AUTHORIZED" }; } },
     { unified: true },
     workspace,
+    {
+      async syncPictureDraft(input) {
+        pictureCalls.push(input);
+        return {
+          externalId: "wx-newspic-draft-1",
+          delivery: "draft",
+          articleType: "newspic",
+          appId: "wx123456",
+          nickname: "DinQor测试号",
+          imageCount: input.assetIds.length,
+        };
+      },
+    },
   );
 
   const initRes = await handleMcpTransportRequest(request("/mcp", "initialize", 1, {}, "all"), oauth, service);
@@ -199,14 +213,14 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
 
   const listRes = await handleMcpTransportRequest(request("/mcp", "tools/list", 2, {}, "all"), oauth, service);
   const toolNames = (await listRes.json()).result.tools.map((t) => t.name);
-  assert.equal(toolNames.length, 25);
+  assert.equal(toolNames.length, 26);
   for (const expected of [
     "list_conversations", "get_conversation", "list_projects", "create_project",
     "bind_conversation_project", "get_project_knowledge", "read_project_document",
     "save_project_document", "review_project_document", "search_project_history",
     "get_media_asset",
     "list_posts", "publish_post", "sync_post_to_csdn", "sync_post_to_juejin",
-    "sync_post_to_wechat_mp",
+    "sync_post_to_wechat_mp", "sync_wechat_pictures_to_draft",
   ]) {
     assert.ok(toolNames.includes(expected), `missing unified tool ${expected}`);
   }
@@ -256,4 +270,27 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
   assert.equal(batchBody.result.structuredContent.ok, true);
   assert.equal(batchBody.result.structuredContent.assets.length, 3);
   assert.equal(batchBody.result.content.length, 1);
+
+  const picDenied = await handleMcpTransportRequest(request("/mcp", "tools/call", 8, {
+    name: "sync_wechat_pictures_to_draft",
+    arguments: { title: "第三集人物定妆", caption: "九宫格人物设定", assetIds: [491, 492] },
+  }, "readOnly"), oauth, service);
+  assert.equal((await picDenied.json()).result.isError, true);
+
+  const picOk = await handleMcpTransportRequest(request("/mcp", "tools/call", 9, {
+    name: "sync_wechat_pictures_to_draft",
+    arguments: { title: "第三集人物定妆", caption: "九宫格人物设定", assetIds: [491, 492, 493] },
+  }, "all"), oauth, service);
+  const picBody = await picOk.json();
+  assert.equal(picBody.result.structuredContent.ok, true);
+  assert.equal(picBody.result.structuredContent.articleType, "newspic");
+  assert.equal(picBody.result.structuredContent.externalId, "wx-newspic-draft-1");
+  assert.equal(picBody.result.structuredContent.imageCount, 3);
+  assert.deepEqual(pictureCalls, [{
+    userId: 88,
+    title: "第三集人物定妆",
+    caption: "九宫格人物设定",
+    assetIds: [491, 492, 493],
+    force: false,
+  }]);
 });

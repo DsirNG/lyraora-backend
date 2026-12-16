@@ -3,6 +3,7 @@ import type {
   PlatformMcpBillingPort,
   PlatformMcpBlogPort,
   PlatformMcpPublicationPort,
+  PlatformMcpWechatPicturePort,
   PlatformMcpWorkspacePort,
 } from "../interfaces/platform-mcp-ports.js";
 import { PlatformMcpPortError } from "../interfaces/platform-mcp-ports.js";
@@ -36,6 +37,7 @@ export class PlatformMcpService {
     private readonly credentials: PlatformCredentialService,
     private readonly enabled: Partial<Record<McpServerKey, boolean>>,
     private readonly workspace?: PlatformMcpWorkspacePort,
+    private readonly wechatPictures?: PlatformMcpWechatPicturePort,
   ) {}
 
   isEnabled(path: string): boolean {
@@ -205,6 +207,18 @@ export class PlatformMcpService {
         title: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" },
         summary: { type: "string" }, force: { type: "boolean" },
       }, ["title"]) },
+      { name: "sync_wechat_pictures_to_draft", description: "Creates a native WeChat Official Account picture-post / Xiaolvshu (贴图/小绿书, article_type=newspic) draft from ordered owned media assetIds, a title (1-32 chars), and a caption (1-1000 chars). Saves to the draft box only without direct publishing.", inputSchema: schema({
+        title: { type: "string", description: "Picture-post title (1 to 32 characters)." },
+        caption: { type: "string", description: "Picture-post caption/body text (1 to 1000 characters)." },
+        assetIds: {
+          type: "array",
+          items: { type: "integer", minimum: 1 },
+          minItems: 1,
+          maxItems: 20,
+          description: "Ordered list of 1 to 20 unique owned media assetIds to upload as picture-post slides.",
+        },
+        force: { type: "boolean", description: "Set true to bypass content-hash deduplication and create a brand-new draft." },
+      }, ["title", "caption", "assetIds"]) },
     ];
     const dualTools: McpToolDefinition[] = [
       { name: "publish_to_both", description: "Publishes one article to the local blog and its bound CSDN account.", inputSchema: schema({
@@ -268,7 +282,7 @@ export class PlatformMcpService {
     if (["get_juejin_auth_status", "publish_article_to_juejin", "sync_post_to_juejin"].includes(name)) {
       return this.callJuejin(principal, callId, name, args);
     }
-    if (["get_wechat_mp_auth_status", "sync_post_to_wechat_mp", "publish_article_to_wechat_mp"].includes(name)) {
+    if (["get_wechat_mp_auth_status", "sync_post_to_wechat_mp", "publish_article_to_wechat_mp", "sync_wechat_pictures_to_draft"].includes(name)) {
       return this.callWechatMp(principal, callId, name, args);
     }
     throw new McpToolError("UNKNOWN_TOOL", `Unknown tool: ${name}`);
@@ -607,6 +621,35 @@ export class PlatformMcpService {
       } catch (error) {
         return result({ ok: false, localPostId: postId, error: safeMessage(error) }, true);
       }
+    }
+    if (name === "sync_wechat_pictures_to_draft") {
+      this.requireScope(principal, "wechat_mp:publish");
+      if (!this.wechatPictures) {
+        throw new McpToolError("WECHAT_PICTURES_UNAVAILABLE", "WeChat picture draft sync is not configured");
+      }
+      const title = stringArg(args.title, "", 32, true).trim();
+      const caption = stringArg(args.caption, "", 1_000, true).trim();
+      if (!title || title.length > 32) {
+        throw new McpToolError("INVALID_ARGUMENT", "title must be 1 to 32 characters");
+      }
+      if (!caption || caption.length > 1_000) {
+        throw new McpToolError("INVALID_ARGUMENT", "caption must be 1 to 1000 characters");
+      }
+      if (!Array.isArray(args.assetIds) || args.assetIds.length === 0 || args.assetIds.length > 20) {
+        throw new McpToolError("INVALID_ARGUMENT", "assetIds must be an array of 1 to 20 positive integers");
+      }
+      const assetIds = args.assetIds.map((item) => positiveIdArg(item, "assetIds[]"));
+      if (new Set(assetIds).size !== assetIds.length) {
+        throw new McpToolError("INVALID_ARGUMENT", "assetIds must not contain duplicate IDs");
+      }
+      const synced = await this.wechatPictures.syncPictureDraft({
+        userId: principal.userId,
+        title,
+        caption,
+        assetIds,
+        force: args.force === true,
+      });
+      return result({ ok: true, platform: "wechat_mp", ...synced });
     }
     throw new McpToolError("UNKNOWN_TOOL", `Unknown WeChat Official Account tool: ${name}`);
   }

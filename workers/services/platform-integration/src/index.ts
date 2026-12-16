@@ -50,6 +50,7 @@ import { PlatformFileService } from "./services/platform-file-service.js";
 import { JuejinCatalogService } from "./services/juejin-catalog-service.js";
 import { JuejinPublicationService } from "./services/juejin-publication-service.js";
 import { CsdnPublicationService } from "./services/csdn-publication-service.js";
+import { PictureDraftLedger } from "./mappers/d1-picture-draft-mapper.js";
 import { WechatMpService } from "./services/wechat-mp-service.js";
 import { WechatMpPublicationMapper } from "./mappers/wechat-mp-publication-mapper.js";
 import { D1WechatMpWebhookMapper } from "./mappers/d1-wechat-mp-webhook-mapper.js";
@@ -72,6 +73,19 @@ function internalPublicationReadiness(request: Request, env: PlatformEnvironment
   const match = new URL(request.url).pathname.match(INTERNAL_SYNC_PATH);
   if (!match) return null;
   return publicationReadinessResponse(env, match[1] as CloudPublishingPlatform);
+}
+
+async function deterministicPicturePreviewId(
+  userId: number,
+  appId: string,
+  title: string,
+  caption: string,
+  assetIds: number[],
+): Promise<string> {
+  const payload = JSON.stringify({ v: 1, userId, appId, title, caption, assetIds });
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload));
+  const hex = Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
 const platformWorker = createBusinessService<PlatformEnvironment>("platform-integration", async (request, env) => {
@@ -103,21 +117,6 @@ const platformWorker = createBusinessService<PlatformEnvironment>("platform-inte
   const extensionAuthorizationService = new PlatformExtensionAuthorizationService(
     new D1PlatformExtensionAuthorizationMapper(env.DB), credentialService,
   );
-  const mcpOAuthService = new McpOAuthService(new D1McpOAuthMapper(env.DB), env);
-  const contentMcp = new ContentMcpMapper(env);
-  const agentMcp = new AgentMcpMapper(env);
-  const mcpService = new PlatformMcpService(
-    contentMcp,
-    contentMcp,
-    new CoreMcpBillingMapper(env),
-    credentialService,
-    mcpServerFlags(env as unknown as Record<string, unknown>),
-    agentMcp,
-  );
-  const mcpTransport = await handleMcpTransportRequest(request, mcpOAuthService, mcpService);
-  if (mcpTransport) return mcpTransport;
-  const oauth = await handleMcpOAuthRequest(request, env, mcpOAuthService);
-  if (oauth) return oauth;
   const wechatWebhooks = new D1WechatMpWebhookMapper(env.DB);
   const wechatMpService = new WechatMpService(
     credentialService,
@@ -126,6 +125,49 @@ const platformWorker = createBusinessService<PlatformEnvironment>("platform-inte
     env,
     new CoreWechatAiReplyMapper(env),
   );
+  const mcpOAuthService = new McpOAuthService(new D1McpOAuthMapper(env.DB), env);
+  const contentMcp = new ContentMcpMapper(env);
+  const agentMcp = new AgentMcpMapper(env);
+  const wechatPictureMcp = {
+    async syncPictureDraft(input: { userId: number; title: string; caption: string; assetIds: number[]; force?: boolean }) {
+      const target = await wechatMpService.pictureTarget(input.userId);
+      const previewId = input.force === true
+        ? crypto.randomUUID()
+        : await deterministicPicturePreviewId(input.userId, target.appId, input.title, input.caption, input.assetIds);
+      const externalId = await wechatMpService.syncPicture(
+        {
+          userId: input.userId,
+          previewId,
+          appId: target.appId,
+          title: input.title,
+          caption: input.caption,
+          assetIds: input.assetIds,
+        },
+        new PictureDraftLedger(env.DB),
+      );
+      return {
+        externalId,
+        delivery: "draft" as const,
+        articleType: "newspic" as const,
+        appId: target.appId,
+        nickname: target.nickname,
+        imageCount: input.assetIds.length,
+      };
+    },
+  };
+  const mcpService = new PlatformMcpService(
+    contentMcp,
+    contentMcp,
+    new CoreMcpBillingMapper(env),
+    credentialService,
+    mcpServerFlags(env as unknown as Record<string, unknown>),
+    agentMcp,
+    wechatPictureMcp,
+  );
+  const mcpTransport = await handleMcpTransportRequest(request, mcpOAuthService, mcpService);
+  if (mcpTransport) return mcpTransport;
+  const oauth = await handleMcpOAuthRequest(request, env, mcpOAuthService);
+  if (oauth) return oauth;
   const wechatMpResponse = await handleWechatMpRequest(request, wechatMpService);
   if (wechatMpResponse) return wechatMpResponse;
 
