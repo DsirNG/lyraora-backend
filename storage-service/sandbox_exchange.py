@@ -45,7 +45,7 @@ def transfer(storage, request, inbox='/exchange/in', outbox='/exchange/out'):
         space, credentials = storage.space(row['space_id'])
         if space['bucket'] != row['bucket']:
             raise StorageError(409, 'Storage mismatch')
-        value = storage.adapter.read_object(space, credentials, row['object_key'], row['size'])
+        value = storage.adapter_for(space).read_object(space, credentials, row['object_key'], row['size'])
         if not value or len(value[0]) != row['size'] or hashlib.sha256(value[0]).hexdigest() != row['sha256']:
             raise StorageError(409, 'Object mismatch')
         return {'transfer':exchange.publish(inbox, scope, value[0]), 'contentType':row['content_type']}

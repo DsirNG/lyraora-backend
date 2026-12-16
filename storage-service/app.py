@@ -98,7 +98,8 @@ async def errors(request, call_next):
     except Exception:
         # Vendor exceptions may contain signed URLs or credentials. Never serialize them.
         response = JSONResponse({'code': 503, 'message': 'Storage operation unavailable', 'data': None}, status_code=503)
-    response.headers['cache-control'] = 'private, no-store'
+    if 'cache-control' not in response.headers:
+        response.headers['cache-control'] = 'private, no-store'
     response.headers['x-content-type-options'] = 'nosniff'
     return response
 
@@ -183,7 +184,7 @@ def _collect_host_metrics():
 @app.get('/health')
 def health(request: Request):
     with store().db() as db:
-        if db.execute('PRAGMA user_version').fetchone()[0] != 4:
+        if db.execute('PRAGMA user_version').fetchone()[0] != 5:
             raise StorageError(503, 'Database initialization required')
     expected = os.environ.get('STORAGE_SERVICE_TOKEN', '')
     if len(expected) >= 32 and hmac.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + expected):
@@ -233,11 +234,11 @@ async def admin(request: Request, path: str):
     if len(parts) == 3 and parts[0] == 'spaces' and parts[2] == 'test' and request.method == 'POST':
         space, credentials = storage.space(parts[1])
         # A read-only list probe never uploads or changes a bucket ACL.
-        await asyncio.to_thread(storage.adapter.objects, space, credentials, '', '')
+        await asyncio.to_thread(storage.adapter_for(space).objects, space, credentials, '', '')
         return result({'status': 'ok'})
     if len(parts) == 3 and parts[0] == 'spaces' and parts[2] == 'objects' and request.method == 'GET':
         space, credentials = storage.space(parts[1])
-        return result(await asyncio.to_thread(storage.adapter.objects, space, credentials,
+        return result(await asyncio.to_thread(storage.adapter_for(space).objects, space, credentials,
                      request.query_params.get('prefix', '')[:1000], request.query_params.get('marker', '')[:2000]))
     if len(parts) == 3 and parts[0] == 'spaces' and parts[2] == 'directories' and request.method in ('PUT', 'DELETE'):
         prefix = (await payload(request))['prefix'] if request.method == 'PUT' else request.query_params.get('prefix', '')
@@ -322,19 +323,20 @@ async def business_object(request: Request, purpose: str):
             space, credentials = storage.space(space_id)
             if space['bucket'] != expected_bucket:
                 raise StorageError(409, 'Object space does not match stored bucket')
+            adapter = storage.adapter_for(space)
             if request.method == 'DELETE' or operation == 'url':
                 try:
-                    storage.adapter.head(space, credentials, object_key)
+                    adapter.head(space, credentials, object_key)
                 except Exception as error:
                     if getattr(error, 'status', None) == 404:
                         continue
                     raise
                 if request.method == 'DELETE':
-                    storage.adapter.delete(space, credentials, object_key)
+                    adapter.delete(space, credentials, object_key)
                     return result()
                 ttl = 86400 if purpose in ('blog.media', 'agent.image') else 600 if purpose == 'recitation.audio' else 300
-                return result({'url': storage.adapter.inline_url(space, credentials, object_key, ttl)})
-            value = storage.adapter.read_object(space, credentials, object_key, limit)
+                return result({'url': adapter.inline_url(space, credentials, object_key, ttl)})
+            value = adapter.read_object(space, credentials, object_key, limit)
             if value is not None:
                 data, content_type = value
                 return Response(content=data, media_type=content_type)
@@ -453,9 +455,43 @@ async def file_content(request: Request, identifier: str):
         if row['size'] > limit:
             raise StorageError(413, 'File size not allowed')
         space, credentials = storage.space(row['space_id'])
-        value = storage.adapter.read_object(space, credentials, row['object_key'], limit)
+        value = storage.adapter_for(space).read_object(space, credentials, row['object_key'], limit)
         if value is None:
             raise StorageError(404, 'Object not found')
         return Response(content=value[0], media_type=row['content_type'])
     async with reserve_slot(slots):
+        return await asyncio.to_thread(read)
+
+
+@app.get('/v1/local-media/{space_id}/{object_key:path}')
+async def local_media(request: Request, space_id: str, object_key: str):
+    """Serves HMAC-signed objects stored in a local_disk space without exposing service tokens."""
+    from urllib.parse import quote
+    exp_raw = request.query_params.get('exp', '')
+    sig = request.query_params.get('sig', '')
+    dl = request.query_params.get('dl', '')
+    if not exp_raw.isdigit():
+        raise StorageError(403, 'Invalid signature')
+    exp = int(exp_raw)
+    storage = store()
+    if not storage.local_adapter.verify(space_id, object_key, exp, sig, dl):
+        raise StorageError(403, 'Invalid or expired signature')
+    def read():
+        space, _ = storage.space(space_id)
+        if space.get('provider') != 'local_disk':
+            raise StorageError(404, 'Object not found')
+        value = storage.local_adapter.read_object(space, None, object_key, 100 * 1024 * 1024)
+        if value is None:
+            raise StorageError(404, 'Object not found')
+        data, content_type = value
+        headers = {
+            'access-control-allow-origin': '*',
+            'cross-origin-resource-policy': 'cross-origin',
+            'x-content-type-options': 'nosniff',
+            'cache-control': 'private, no-store' if dl else 'public, max-age=3600',
+        }
+        if dl:
+            headers['content-disposition'] = "attachment; filename*=UTF-8''" + quote(dl, safe='')
+        return Response(content=data, media_type=content_type, headers=headers)
+    async with reserve_slot(url_slots):
         return await asyncio.to_thread(read)

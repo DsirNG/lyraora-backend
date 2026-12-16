@@ -1,14 +1,19 @@
 """Owns immutable physical locations, credential encryption and upload lifecycle."""
 import base64
 import hashlib
+import hmac
 import json
+import mimetypes
 import os
 import re
 import sqlite3
+import tempfile
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote, urlparse
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -68,6 +73,165 @@ def endpoint(value, region, internal=True):
     return value
 
 
+def public_origin(value):
+    if not isinstance(value, str):
+        raise StorageError(400, 'Invalid public endpoint')
+    parsed = urlparse(value.strip())
+    if parsed.scheme != 'https' or not parsed.netloc or parsed.username or parsed.password or parsed.path not in ('', '/') or parsed.query or parsed.fragment:
+        raise StorageError(400, 'Local storage endpoint must be an HTTPS origin')
+    return f'{parsed.scheme}://{parsed.netloc}'
+
+
+class LocalDiskAdapter:
+    """Stores objects directly on the host filesystem under STORAGE_LOCAL_ROOT/<bucket>/."""
+
+    def __init__(self, root_dir, signing_key):
+        self.root = Path(root_dir).resolve()
+        self.signing_key = hashlib.sha256(b'local-media-v1:' + signing_key).digest()
+
+    def _bucket_root(self, space):
+        bucket = space['bucket']
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]', bucket):
+            raise StorageError(400, 'Invalid bucket')
+        return (self.root / bucket).resolve()
+
+    def _resolve(self, space, key, allow_dir=False):
+        if not isinstance(key, str) or '\x00' in key or '\\' in key:
+            raise StorageError(400, 'Invalid object key')
+        stripped = key.strip('/') if allow_dir else key.lstrip('/')
+        if not stripped and not allow_dir:
+            raise StorageError(400, 'Invalid object key')
+        parts = [p for p in stripped.split('/') if p]
+        if any(p in ('.', '..') for p in parts):
+            raise StorageError(400, 'Invalid object key')
+        bucket_root = self._bucket_root(space)
+        target = (bucket_root / '/'.join(parts)).resolve() if parts else bucket_root
+        try:
+            target.relative_to(bucket_root)
+        except ValueError:
+            raise StorageError(400, 'Invalid object key') from None
+        return target
+
+    def sign(self, space_id, key, exp, download_name=''):
+        payload = f'{space_id}\n{key}\n{exp}\n{download_name}'.encode('utf-8')
+        return hmac.new(self.signing_key, payload, hashlib.sha256).hexdigest()
+
+    def verify(self, space_id, key, exp, sig, download_name=''):
+        if not isinstance(sig, str) or not sig:
+            return False
+        if type(exp) is not int or exp < int(time.time()):
+            return False
+        expected = self.sign(space_id, key, exp, download_name)
+        return hmac.compare_digest(expected, sig)
+
+    def put(self, space, credentials, key, data, content_type):
+        if key.endswith('/'):
+            target = self._resolve(space, key, allow_dir=True)
+            target.mkdir(parents=True, exist_ok=True)
+            return
+        target = self._resolve(space, key)
+        if target.exists():
+            raise StorageError(409, 'Object already exists')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(dir=str(target.parent), prefix='.tmp-')
+        try:
+            with os.fdopen(fd, 'wb') as fh:
+                fh.write(data)
+            os.replace(tmp_path, target)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
+    def head(self, space, credentials, key):
+        target = self._resolve(space, key)
+        if not target.is_file():
+            raise StorageError(404, 'Object not found')
+        h = hashlib.sha256()
+        size = 0
+        with open(target, 'rb') as fh:
+            for chunk in iter(lambda: fh.read(65536), b''):
+                size += len(chunk)
+                h.update(chunk)
+        return {'size': size, 'sha256': h.hexdigest()}
+
+    def delete(self, space, credentials, key):
+        if key.endswith('/'):
+            target = self._resolve(space, key, allow_dir=True)
+            if target.is_dir():
+                try:
+                    target.rmdir()
+                except OSError:
+                    raise StorageError(409, 'Directory is not empty') from None
+            return
+        target = self._resolve(space, key)
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            pass
+
+    def url(self, space, credentials, key, name):
+        exp = int(time.time()) + 300
+        sig = self.sign(space['id'], key, exp, name)
+        base = space['download_endpoint'].rstrip('/')
+        return f"{base}/v1/local-media/{quote(space['id'], safe='')}/{quote(key, safe='/')}?exp={exp}&dl={quote(name, safe='')}&sig={sig}"
+
+    def inline_url(self, space, credentials, key, ttl):
+        exp = int(time.time()) + int(ttl)
+        sig = self.sign(space['id'], key, exp)
+        base = space['download_endpoint'].rstrip('/')
+        return f"{base}/v1/local-media/{quote(space['id'], safe='')}/{quote(key, safe='/')}?exp={exp}&sig={sig}"
+
+    def read_object(self, space, credentials, key, limit):
+        target = self._resolve(space, key)
+        if not target.is_file():
+            return None
+        size = target.stat().st_size
+        if size > limit:
+            raise StorageError(413, 'File size not allowed')
+        data = target.read_bytes()
+        content_type = mimetypes.guess_type(key)[0] or 'application/octet-stream'
+        return data, content_type
+
+    def objects(self, space, credentials, prefix, marker):
+        bucket_root = self._bucket_root(space)
+        bucket_root.mkdir(parents=True, exist_ok=True)
+        clean_prefix = prefix.lstrip('/') if prefix else ''
+        if clean_prefix and not clean_prefix.endswith('/'):
+            parent_rel = clean_prefix.rsplit('/', 1)[0] + '/' if '/' in clean_prefix else ''
+        else:
+            parent_rel = clean_prefix
+        base_dir = self._resolve(space, parent_rel, allow_dir=True) if parent_rel else bucket_root
+        directories, files = [], []
+        if base_dir.is_dir():
+            for entry in sorted(base_dir.iterdir(), key=lambda p: p.name):
+                if entry.name.startswith('.tmp-'):
+                    continue
+                rel = entry.relative_to(bucket_root).as_posix()
+                if entry.is_dir():
+                    rel_dir = rel + '/'
+                    if rel_dir.startswith(clean_prefix) and (not marker or rel_dir > marker):
+                        directories.append(rel_dir)
+                elif entry.is_file():
+                    if rel.startswith(clean_prefix) and (not marker or rel > marker):
+                        files.append({'objectKey': rel, 'size': entry.stat().st_size})
+        combined = [('d', d) for d in directories] + [('f', f) for f in files]
+        combined.sort(key=lambda item: item[1] if item[0] == 'd' else item[1]['objectKey'])
+        truncated = len(combined) > 100
+        page = combined[:100]
+        next_marker = None
+        if truncated and page:
+            last = page[-1]
+            next_marker = last[1] if last[0] == 'd' else last[1]['objectKey']
+        return {
+            'directories': [item[1] for item in page if item[0] == 'd'],
+            'objects': [item[1] for item in page if item[0] == 'f'],
+            'nextMarker': next_marker,
+        }
+
+
 class OssAdapter:
     def bucket(self, space, credentials, download=False):
         import oss2
@@ -119,7 +283,7 @@ class OssAdapter:
 
 
 class Store:
-    def __init__(self, path, key, adapter=None):
+    def __init__(self, path, key, adapter=None, local_root=None):
         self.path = path
         try:
             decoded_key = base64.b64decode(key, validate=True)
@@ -129,6 +293,10 @@ class Store:
             raise StorageError(503, 'Storage encryption is not configured')
         self.cipher = AESGCM(decoded_key)
         self.adapter = adapter or OssAdapter()
+        self.local_adapter = LocalDiskAdapter(local_root or os.environ.get('STORAGE_LOCAL_ROOT', '/data/local-spaces'), decoded_key)
+
+    def adapter_for(self, space):
+        return self.local_adapter if space.get('provider') == 'local_disk' else self.adapter
 
     @contextmanager
     def db(self):
@@ -148,12 +316,13 @@ class Store:
         self.migrate_credentials()
         self.migrate_rule_names()
         self.migrate_cloud_credentials()
+        self.migrate_local_disk()
 
     def migrate_credentials(self):
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version in (2, 3, 4):
+            if version in (2, 3, 4, 5):
                 return
             if version != 1:
                 raise StorageError(503, 'Unsupported storage schema')
@@ -171,7 +340,7 @@ class Store:
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version in (3, 4):
+            if version in (3, 4, 5):
                 return
             if version != 2:
                 raise StorageError(503, 'Unsupported storage schema')
@@ -189,7 +358,7 @@ class Store:
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version == 4:
+            if version in (4, 5):
                 return
             if version != 3:
                 raise StorageError(503, 'Unsupported storage schema')
@@ -201,6 +370,18 @@ class Store:
             )''')
             db.execute('PRAGMA user_version=4')
 
+    def migrate_local_disk(self):
+        """Explicit v4 -> v5 migration adding space provider (aliyun_oss | local_disk)."""
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version == 5:
+                return
+            if version != 4:
+                raise StorageError(503, 'Unsupported storage schema')
+            db.execute("ALTER TABLE spaces ADD COLUMN provider TEXT NOT NULL DEFAULT 'aliyun_oss'")
+            db.execute('PRAGMA user_version=5')
+
     def cloud_credentials(self):
         with self.db() as db:
             profiles = []
@@ -208,7 +389,7 @@ class Store:
                 item = dict(row)
                 item['provider'] = 'aliyun'
                 item['usages'] = [{'kind': 'space', 'id': s['id'], 'name': s['name']} for s in db.execute(
-                    "SELECT id,name FROM spaces WHERE credential_id=? OR (credential_id IS NULL AND COALESCE(credentials,'')='' AND ?=1)", (row['id'], row['is_default']))]
+                    "SELECT id,name FROM spaces WHERE COALESCE(provider,'aliyun_oss')='aliyun_oss' AND (credential_id=? OR (credential_id IS NULL AND COALESCE(credentials,'')='' AND ?=1))", (row['id'], row['is_default']))]
                 item['usages'] += [{'kind': 'phone-login', 'id': b['purpose']} for b in db.execute(
                     'SELECT purpose FROM credential_bindings WHERE credential_id=?', (row['id'],))]
                 profiles.append(item)
@@ -355,8 +536,10 @@ class Store:
             rows = [dict(row) for row in db.execute('SELECT * FROM ' + table + (' ORDER BY id DESC LIMIT 100' if table == 'audit' else ''))]
             if table == 'spaces':
                 for row in rows:
-                    row['hasCredentials'] = bool(self.effective_credentials(db, row))
-                    row['credentialSource'] = 'profile' if row['credential_id'] else 'inline' if row['credentials'] else 'default'
+                    is_local = row.get('provider') == 'local_disk'
+                    row['provider'] = 'local_disk' if is_local else 'aliyun_oss'
+                    row['hasCredentials'] = True if is_local else bool(self.effective_credentials(db, row))
+                    row['credentialSource'] = 'local' if is_local else ('profile' if row['credential_id'] else 'inline' if row['credentials'] else 'default')
         for row in rows:
             if table == 'spaces':
                 row.pop('credentials')
@@ -368,15 +551,36 @@ class Store:
     def save_space(self, identifier, payload, actor):
         if not re.fullmatch(r'[a-z0-9-]{1,48}', identifier):
             raise StorageError(400, 'Invalid space ID')
-        region, bucket = payload['region'], payload['bucket']
-        if not re.fullmatch(r'[a-z0-9-]{3,60}', region) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]', bucket):
-            raise StorageError(400, 'Invalid region or bucket')
-        endpoint(payload['endpoint'], region)
-        endpoint(payload['download_endpoint'], region, False)
-        if not 1 <= len(payload['name']) <= 100:
+        if not isinstance(payload.get('name'), str) or not 1 <= len(payload['name']) <= 100:
             raise StorageError(400, 'Invalid space name')
         with self.db() as db:
             old = db.execute('SELECT * FROM spaces WHERE id=?', (identifier,)).fetchone()
+            provider = payload.get('provider', old['provider'] if old else 'aliyun_oss')
+            if provider not in ('aliyun_oss', 'local_disk'):
+                raise StorageError(400, 'Invalid storage provider')
+            if old and old['provider'] != provider:
+                raise StorageError(409, 'Create a new space to change storage provider')
+            if provider == 'local_disk':
+                region = payload.get('region') or 'local'
+                bucket = payload['bucket']
+                if not re.fullmatch(r'[a-z0-9-]{3,60}', region) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]', bucket):
+                    raise StorageError(400, 'Invalid region or bucket')
+                if old and (old['bucket'] != bucket or old['region'] != region):
+                    raise StorageError(409, 'Create a new space to change bucket or region')
+                dl_endpoint = public_origin(payload.get('download_endpoint') or payload.get('endpoint'))
+                up_endpoint = public_origin(payload.get('endpoint') or dl_endpoint)
+                db.execute(
+                    'INSERT INTO spaces(id,name,region,bucket,endpoint,download_endpoint,credentials,credential_id,provider) VALUES(?,?,?,?,?,?,?,?,?) '
+                    'ON CONFLICT(id) DO UPDATE SET name=excluded.name, endpoint=excluded.endpoint, download_endpoint=excluded.download_endpoint',
+                    (identifier, payload['name'], region, bucket, up_endpoint, dl_endpoint, '', None, 'local_disk'),
+                )
+                self.audit(db, actor, 'space.save', identifier)
+                return
+            region, bucket = payload['region'], payload['bucket']
+            if not re.fullmatch(r'[a-z0-9-]{3,60}', region) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]', bucket):
+                raise StorageError(400, 'Invalid region or bucket')
+            endpoint(payload['endpoint'], region)
+            endpoint(payload['download_endpoint'], region, False)
             if old and (old['bucket'] != bucket or old['region'] != region):
                 raise StorageError(409, 'Create a new space to change bucket or region')
             credentials = payload.get('credentials')
@@ -393,8 +597,11 @@ class Store:
                 encrypted = ''
             if not encrypted and not old and 'credential_id' not in payload:
                 raise StorageError(400, 'Credentials required')
-            db.execute('INSERT INTO spaces VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, endpoint=excluded.endpoint, download_endpoint=excluded.download_endpoint, credentials=excluded.credentials, credential_id=excluded.credential_id',
-                       (identifier, payload['name'], region, bucket, payload['endpoint'], payload['download_endpoint'], encrypted or '', credential_id))
+            db.execute(
+                'INSERT INTO spaces(id,name,region,bucket,endpoint,download_endpoint,credentials,credential_id,provider) VALUES(?,?,?,?,?,?,?,?,?) '
+                'ON CONFLICT(id) DO UPDATE SET name=excluded.name, endpoint=excluded.endpoint, download_endpoint=excluded.download_endpoint, credentials=excluded.credentials, credential_id=excluded.credential_id',
+                (identifier, payload['name'], region, bucket, payload['endpoint'], payload['download_endpoint'], encrypted or '', credential_id, 'aliyun_oss'),
+            )
             self.audit(db, actor, 'space.save', identifier)
 
     def save_rule(self, purpose, payload, actor):
@@ -448,18 +655,20 @@ class Store:
                     raise StorageError(409, 'Historical bucket does not match space: ' + purpose)
                 prefix = entry['prefix'].strip('/')
                 try:
-                    self.adapter.objects(space, credentials, prefix + '/' if prefix else '', '')
+                    self.adapter_for(space).objects(space, credentials, prefix + '/' if prefix else '', '')
                 except Exception:
                     raise StorageError(503, 'Historical prefix cannot be listed: ' + purpose) from None
 
     def space(self, identifier):
         with self.db() as db:
             row = db.execute('SELECT * FROM spaces WHERE id=?', (identifier,)).fetchone()
-            encrypted = self.effective_credentials(db, row) if row else None
+            encrypted = self.effective_credentials(db, row) if row and row['provider'] != 'local_disk' else None
         if not row:
             raise StorageError(404, 'Space not found')
         space = dict(row)
         space.pop('credentials')
+        if space.get('provider') == 'local_disk':
+            return space, None
         if not encrypted:
             raise StorageError(409, 'OSS credentials required for this space')
         return space, self.decrypt(encrypted)
@@ -490,7 +699,7 @@ class Store:
             if not 0 < len(data) <= rule['max_bytes']:
                 raise StorageError(413, 'File size not allowed')
             space = db.execute('SELECT * FROM spaces WHERE id=?', (rule['space_id'],)).fetchone()
-            if not self.effective_credentials(db, space):
+            if space['provider'] != 'local_disk' and not self.effective_credentials(db, space):
                 raise StorageError(409, 'OSS credentials required for this space')
             identifier = str(uuid.uuid4())
             stamp = datetime.now(timezone.utc)
@@ -500,8 +709,9 @@ class Store:
                         name, content_type, len(data), digest, 'pending', request_key, now()))
         row = self.file(identifier)
         space, credentials = self.space(row['space_id'])
-        self.adapter.put(space, credentials, row['object_key'], data, content_type)
-        if self.adapter.head(space, credentials, row['object_key']) != {'size': len(data), 'sha256': digest}:
+        adapter = self.adapter_for(space)
+        adapter.put(space, credentials, row['object_key'], data, content_type)
+        if adapter.head(space, credentials, row['object_key']) != {'size': len(data), 'sha256': digest}:
             raise StorageError(502, 'Uploaded size verification failed')
         with self.db() as db:
             db.execute("UPDATE files SET status='ready' WHERE id=? AND status='pending'", (identifier,))
@@ -521,7 +731,7 @@ class Store:
         if row['status'] != 'pending':
             raise StorageError(409, 'File cannot be reconciled')
         space, credentials = self.space(row['space_id'])
-        if self.adapter.head(space, credentials, row['object_key']) != {'size': row['size'], 'sha256': row['sha256']}:
+        if self.adapter_for(space).head(space, credentials, row['object_key']) != {'size': row['size'], 'sha256': row['sha256']}:
             raise StorageError(409, 'Object checksum does not match')
         with self.db() as db:
             db.execute("UPDATE files SET status='ready' WHERE id=? AND status='pending'", (identifier,))
@@ -533,13 +743,14 @@ class Store:
         if len(prefix) > 240 or not re.fullmatch(r'[\w/-]+/', prefix) or '..' in prefix or '//' in prefix:
             raise StorageError(400, 'Invalid directory prefix')
         space, credentials = self.space(space_id)
+        adapter = self.adapter_for(space)
         if deleting:
-            listing = self.adapter.objects(space, credentials, prefix, '')
+            listing = adapter.objects(space, credentials, prefix, '')
             if listing['directories'] or listing['nextMarker'] or any(item['objectKey'] != prefix for item in listing['objects']):
                 raise StorageError(409, 'Directory is not empty')
-            self.adapter.delete(space, credentials, prefix)
+            adapter.delete(space, credentials, prefix)
         else:
-            self.adapter.put(space, credentials, prefix, b'', 'application/octet-stream')
+            adapter.put(space, credentials, prefix, b'', 'application/octet-stream')
         with self.db() as db:
             self.audit(db, actor, 'directory.delete' if deleting else 'directory.create', space_id + ':' + prefix)
 
@@ -555,7 +766,7 @@ class Store:
         if row['status'] != 'ready':
             raise StorageError(409, 'File unavailable')
         space, credentials = self.space(row['space_id'])
-        return {**row, 'url': self.adapter.url(space, credentials, row['object_key'], row['name'])}
+        return {**row, 'url': self.adapter_for(space).url(space, credentials, row['object_key'], row['name'])}
 
     def files(self, prefix='', space_id='', page=1):
         with self.db() as db:
@@ -579,7 +790,7 @@ class Store:
         if not changed:
             raise StorageError(409, 'File is not ready for deletion')
         space, credentials = self.space(row['space_id'])
-        self.adapter.delete(space, credentials, row['object_key'])
+        self.adapter_for(space).delete(space, credentials, row['object_key'])
         with self.db() as db:
             db.execute("UPDATE files SET status='deleted' WHERE id=? AND status='deleting'", (identifier,))
             self.audit(db, actor, 'file.delete', identifier)
@@ -599,6 +810,11 @@ if __name__ == '__main__':
         storage.migrate_credentials()
         storage.migrate_rule_names()
         storage.migrate_cloud_credentials()
+    elif sys.argv[1:] == ['migrate-local-disk']:
+        storage.migrate_credentials()
+        storage.migrate_rule_names()
+        storage.migrate_cloud_credentials()
+        storage.migrate_local_disk()
     elif len(sys.argv) == 3 and sys.argv[1] == 'seed-rules':
         storage.seed_rules(sys.argv[2])
     elif sys.argv[1:] == ['verify-cutover']:
@@ -608,4 +824,4 @@ if __name__ == '__main__':
             raise SystemExit(error.message) from None
         print('Storage rules and historical locations verified.')
     else:
-        raise SystemExit('Usage: python store.py init|migrate-credentials|migrate-rule-names|migrate-cloud-credentials|seed-rules SPACE|verify-cutover')
+        raise SystemExit('Usage: python store.py init|migrate-credentials|migrate-rule-names|migrate-cloud-credentials|migrate-local-disk|seed-rules SPACE|verify-cutover')

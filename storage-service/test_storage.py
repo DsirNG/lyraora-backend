@@ -155,10 +155,13 @@ class StorageTests(unittest.TestCase):
         with self.store.db() as db:
             db.execute('DROP TABLE credential_bindings')
             db.execute('ALTER TABLE credential_profiles DROP COLUMN revision')
+            db.execute('ALTER TABLE spaces DROP COLUMN provider')
             db.execute('PRAGMA user_version=3')
         self.assertEqual(503, self.client.get('/health').status_code)
         self.store.migrate_cloud_credentials()
         self.store.migrate_cloud_credentials()
+        self.store.migrate_local_disk()
+        self.store.migrate_local_disk()
         self.assertEqual(200, self.client.get('/health').status_code)
         self.assertEqual('original', self.store.cloud_credentials()['records'][0]['id'])
         with self.store.db() as db:
@@ -168,7 +171,12 @@ class StorageTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.oss = FakeOss()
-        self.store = Store(self.temp.name + '/storage.db', base64.b64encode(b'x' * 32).decode(), self.oss)
+        self.store = Store(
+            self.temp.name + '/storage.db',
+            base64.b64encode(b'x' * 32).decode(),
+            self.oss,
+            local_root=self.temp.name + '/local-spaces',
+        )
         self.store.init()
         self.space = {'name': 'Test', 'region': 'cn-beijing', 'bucket': 'test-bucket',
             'endpoint': 'https://oss-cn-beijing.aliyuncs.com', 'download_endpoint': 'https://oss-cn-beijing.aliyuncs.com',
@@ -348,6 +356,76 @@ class StorageTests(unittest.TestCase):
                     self.assertEqual(queued.status_code, 200, queued.text)
 
         asyncio.run(exercise_queue())
+
+    def test_local_disk_space_upload_read_signed_url_and_delete(self):
+        # Create local_disk space without any OSS credentials.
+        local_payload = {
+            'provider': 'local_disk',
+            'name': 'DXD Local Disk',
+            'region': 'local',
+            'bucket': 'dxd-media',
+            'download_endpoint': 'https://api-ppt.dsircity.top',
+        }
+        created = self.client.put('/v1/admin/spaces/local-dxd', headers=self.admin, json=local_payload)
+        self.assertEqual(200, created.status_code, created.text)
+        spaces = self.client.get('/v1/admin/spaces', headers=self.admin).json()['data']
+        local_space = next(s for s in spaces if s['id'] == 'local-dxd')
+        self.assertEqual('local_disk', local_space['provider'])
+        self.assertTrue(local_space['hasCredentials'])
+        self.assertEqual('local', local_space['credentialSource'])
+        self.assertEqual(200, self.client.post('/v1/admin/spaces/local-dxd/test', headers=self.admin).status_code)
+
+        # Point agent.image rule to local-dxd while keeping existing OSS space intact.
+        self.store.seed_rules('test')
+        self.store.save_rule('agent.image', {
+            'space_id': 'local-dxd',
+            'prefix': 'photos/agent/{owner}/{yyyy}/{mm}',
+            'max_bytes': 20 * 1024 * 1024,
+            'extensions': ['png', 'jpg', 'webp', 'gif'],
+            'enabled': True,
+        }, '1')
+
+        png_bytes = b'\x89PNG\r\n\x1a\nlocal-disk-image'
+        key = '42/2026/12/local-test.png'
+        put_res = self.client.put(
+            '/v1/objects/agent.image',
+            params={'key': key},
+            headers={**self.service, 'content-type': 'image/png'},
+            content=png_bytes,
+        )
+        self.assertEqual(200, put_res.status_code, put_res.text)
+        self.assertEqual('local-dxd', put_res.json()['data']['space_id'])
+        # Must not hit OSS adapter at all.
+        self.assertEqual(0, self.oss.puts)
+
+        # Read directly via internal object read endpoint.
+        read_res = self.client.get('/v1/objects/blog.media', params={'key': key}, headers=self.service)
+        self.assertEqual(200, read_res.status_code)
+        self.assertEqual(png_bytes, read_res.content)
+
+        # Resolve signed URL and fetch via public /v1/local-media/ endpoint (no bearer token).
+        url_res = self.client.get('/v1/objects/blog.media', params={'key': key, 'operation': 'url'}, headers=self.service)
+        self.assertEqual(200, url_res.status_code)
+        signed_url = url_res.json()['data']['url']
+        self.assertTrue(signed_url.startswith('https://api-ppt.dsircity.top/v1/local-media/local-dxd/'))
+        path_and_query = signed_url[len('https://api-ppt.dsircity.top'):]
+        media_res = self.client.get(path_and_query)
+        self.assertEqual(200, media_res.status_code, media_res.text)
+        self.assertEqual(png_bytes, media_res.content)
+        self.assertEqual('image/png', media_res.headers['content-type'])
+        self.assertIn('public', media_res.headers['cache-control'])
+
+        # Tampered signature or expired URL must be rejected with 403.
+        self.assertEqual(403, self.client.get(path_and_query + '0').status_code)
+        self.assertEqual(403, self.client.get('/v1/local-media/local-dxd/photos/agent/42/x.png?exp=1&sig=deadbeef').status_code)
+
+        # Directory listing works on local disk space.
+        listing = self.client.get('/v1/admin/spaces/local-dxd/objects', headers=self.admin).json()['data']
+        self.assertEqual(['photos/'], listing['directories'])
+
+        # Delete removes the physical file from disk.
+        self.assertEqual(200, self.client.delete('/v1/objects/agent.image', params={'key': key}, headers=self.service).status_code)
+        self.assertEqual(404, self.client.get(path_and_query).status_code)
 
 
 if __name__ == '__main__':
