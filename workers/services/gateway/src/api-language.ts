@@ -246,6 +246,21 @@ const chineseNotices: Record<string, string> = {
   "未配置 32 字节加密主密钥，无法安全存储 Cloudflare Token": "32-byte master encryption key is not configured to store the Cloudflare token securely",
   "Cloudflare Token 密文格式无效": "Invalid encrypted Cloudflare token format",
   "Cloudflare Token 密文损坏": "Encrypted Cloudflare token is corrupted",
+  "用户身份参数非法": "Invalid user identity parameter",
+  "会话编号无效": "Invalid conversation ID",
+  "项目名称须为 1 至 80 个有效字符": "Project name must contain 1 to 80 valid characters",
+  "项目已存在或创建失败": "Project already exists or could not be created",
+  "目标项目编号无效": "Invalid target project ID",
+  "会话正在运行、项目不存在或归属已变化": "Conversation is running, project does not exist, or ownership has changed",
+  "expectedVersion 须为非负整数（新建传 0，更新传当前版本号）": "expectedVersion must be a non-negative integer (0 for new documents, current version for updates)",
+  "文档已锁定，请先将状态改为 confirmed 或 proposal 后再编辑": "Document is locked; set status to confirmed or proposal before editing",
+  "文档版本已变化，请先重新读取最新版本号后再保存": "Document version has changed; read the latest version before saving",
+  "expectedVersion 须为正整数": "expectedVersion must be a positive integer",
+  "文档状态须为 proposal、confirmed 或 locked": "Document status must be proposal, confirmed, or locked",
+  "文档已锁定": "Document is locked",
+  "文档版本已变化，请先读取最新版本": "Document version has changed; read the latest version first",
+  "不支持的工作区 MCP 操作": "Unsupported workspace MCP operation",
+  "智能体工作区服务暂不可用": "Agent workspace service is temporarily unavailable",
 };
 
 // Repeated validation/service notices use a bounded subject dictionary, never arbitrary text substitution.
