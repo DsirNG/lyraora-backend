@@ -2,6 +2,7 @@ import {
   blobToBase64,
   closeTabIfCreated,
   crc32Hex,
+  delay,
   downloadImageBlob,
   ensureCreatorTab,
   fetchWithTimeout,
@@ -11,6 +12,7 @@ import {
   runInTab,
   shortText,
   signAwsV4,
+  waitForTabComplete,
   withHeaderRules,
 } from "./runtime.js";
 
@@ -138,7 +140,261 @@ async function uploadDouyinImage(tabId, sts, imgUrl, imageInfoCollector) {
   return { url: storeInfo.StoreUri };
 }
 
-export async function syncDouyin(article, { mode = "draft", onProgress } = {}) {
+const DOUYIN_IMAGE_UPLOAD_PAGE = "https://creator.douyin.com/creator-micro/content/upload?default-tab=3&enter_from=publish";
+
+function decodeHtmlEntitiesForDouyin(val = "") {
+  return String(val)
+    .replace(/&amp;|&#38;|&#x26;/gi, "&")
+    .replace(/&quot;|&#34;|&#x22;/gi, '"')
+    .replace(/&#39;|&#x27;|&apos;/gi, "'")
+    .replace(/&lt;|&#60;|&#x3c;/gi, "<")
+    .replace(/&gt;|&#62;|&#x3e;/gi, ">");
+}
+
+function extractArticleImageUrls(article = {}) {
+  const md = String(article.markdown || "");
+  const html = String(article.html || "");
+  const seen = new Set();
+  const urls = [];
+  const pushUrl = (raw) => {
+    const cleaned = decodeHtmlEntitiesForDouyin(raw || "").trim();
+    if (!cleaned || !/^(https?:\/\/|data:image\/)/i.test(cleaned)) return;
+    if (seen.has(cleaned)) return;
+    seen.add(cleaned);
+    urls.push(cleaned);
+  };
+
+  const mdImgRegex = /!\[[^\]]*\]\((https?:\/\/[^)\s]+|data:image\/[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\)/gi;
+  const htmlImgRegex = /<img\b[^>]*?\bsrc=(["'])(https?:\/\/[^"']+|data:image\/[^"']+)\1[^>]*>/gi;
+
+  for (const m of md.matchAll(mdImgRegex)) pushUrl(m[1]);
+  for (const m of md.matchAll(htmlImgRegex)) pushUrl(m[2]);
+  if (urls.length === 0) {
+    for (const m of html.matchAll(htmlImgRegex)) pushUrl(m[2]);
+  }
+  if (article.cover) {
+    const cover = decodeHtmlEntitiesForDouyin(article.cover).trim();
+    if (cover && /^(https?:\/\/|data:image\/)/i.test(cover) && !seen.has(cover)) {
+      seen.add(cover);
+      urls.unshift(cover);
+    }
+  }
+  return urls;
+}
+
+function buildDouyinImageTextDesc(article = {}) {
+  const title = String(article.title || "").trim();
+  const rawSummary = String(article.summary || "").trim();
+  const rawMd = String(article.markdown || "")
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
+    .replace(/<img\b[^>]*>/gi, "")
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[*_`>#]/g, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  let body = rawSummary || rawMd;
+  if (title && body.startsWith(title)) {
+    body = body.slice(title.length).trim();
+  }
+  const tags = Array.isArray(article.tags)
+    ? article.tags
+        .map((t) => String(t || "").trim().replace(/^#+/, ""))
+        .filter(Boolean)
+        .slice(0, 5)
+        .map((t) => `#${t}`)
+    : [];
+  const tagLine = tags.length > 0 ? `\n${tags.join(" ")}` : "";
+  const maxBodyLen = Math.max(0, 980 - tagLine.length);
+  return `${body.slice(0, maxBodyLen).trim()}${tagLine}`.trim();
+}
+
+function guessImageExt(mimeType = "") {
+  const lower = String(mimeType).toLowerCase();
+  if (lower.includes("png")) return "png";
+  if (lower.includes("webp")) return "webp";
+  if (lower.includes("gif")) return "gif";
+  return "jpg";
+}
+
+async function syncDouyinImageText(article, { onProgress } = {}) {
+  onProgress?.({ stage: "checking_auth", message: "正在验证抖音创作服务平台登录状态…" });
+  const assistCookie = await getCookieValue("douyin.com", "passport_assist_user");
+  const sessionCookie =
+    assistCookie ||
+    (await getCookieValue("douyin.com", "sessionid")) ||
+    (await getCookieValue("douyin.com", "sessionid_ss"));
+  if (!sessionCookie) throw new Error("LOCAL_SESSION_MISSING");
+
+  const imageUrls = extractArticleImageUrls(article);
+  if (imageUrls.length === 0) {
+    throw new Error("抖音图文模式需要文章至少包含 1 张图片，请切换为「长文」模式或先添加图片");
+  }
+
+  onProgress?.({ stage: "opening_editor", message: "正在打开抖音发布图文页面…" });
+  const createdTab = await chrome.tabs.create({ url: DOUYIN_IMAGE_UPLOAD_PAGE, active: true });
+  const tabId = createdTab.id;
+  await waitForTabComplete(tabId, 30000);
+
+  let uploadInputReady = false;
+  for (let i = 0; i < 30; i += 1) {
+    const check = await runInTab(tabId, () => {
+      const inputs = [...document.querySelectorAll('input[type="file"]')];
+      const imgInput = inputs.find((el) => /image/i.test(el.accept || "")) || inputs[0];
+      if (!imgInput) return { ready: false };
+      window.__dinqorPendingFiles = [];
+      return { ready: true };
+    }).catch(() => null);
+    if (check?.ready) {
+      uploadInputReady = true;
+      break;
+    }
+    await delay(500);
+  }
+  if (!uploadInputReady) {
+    throw new Error("未找到抖音图文上传控件，请确认已在抖音创作服务平台登录后重试");
+  }
+
+  // Download images concurrently (4 at a time), keep original order, then stream into tab one by one.
+  const downloaded = new Array(imageUrls.length).fill(null);
+  let nextIdx = 0;
+  let doneCount = 0;
+  const concurrency = Math.min(4, imageUrls.length);
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (nextIdx < imageUrls.length) {
+        const idx = nextIdx;
+        nextIdx += 1;
+        try {
+          const blob = await downloadImageBlob(imageUrls[idx]);
+          const mimeType = blob.type || "image/jpeg";
+          const base64 = await blobToBase64(blob);
+          downloaded[idx] = {
+            name: `slide-${String(idx + 1).padStart(2, "0")}.${guessImageExt(mimeType)}`,
+            mimeType,
+            base64,
+          };
+        } catch (err) {
+          console.warn("[dinqor-connector] douyin image download failed:", err?.message || err);
+        } finally {
+          doneCount += 1;
+          onProgress?.({
+            stage: "uploading_images",
+            current: doneCount,
+            total: imageUrls.length,
+            message: `准备抖音图文图片 ${doneCount}/${imageUrls.length}`,
+          });
+        }
+      }
+    }),
+  );
+
+  const validFiles = downloaded.filter(Boolean);
+  if (validFiles.length === 0) {
+    throw new Error("文章图片下载失败，无法上传到抖音图文");
+  }
+
+  onProgress?.({ stage: "uploading_images", message: `正在注入 ${validFiles.length} 张图片到抖音发布页…` });
+  for (let i = 0; i < validFiles.length; i += 1) {
+    const file = validFiles[i];
+    await runInTab(
+      tabId,
+      (name, mimeType, base64) => {
+        const bin = atob(base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let k = 0; k < bin.length; k += 1) bytes[k] = bin.charCodeAt(k);
+        if (!Array.isArray(window.__dinqorPendingFiles)) window.__dinqorPendingFiles = [];
+        window.__dinqorPendingFiles.push(new File([bytes], name, { type: mimeType }));
+      },
+      [file.name, file.mimeType, file.base64],
+    );
+  }
+
+  const triggered = await runInTab(tabId, () => {
+    const inputs = [...document.querySelectorAll('input[type="file"]')];
+    const imgInput = inputs.find((el) => /image/i.test(el.accept || "")) || inputs[0];
+    if (!imgInput || !Array.isArray(window.__dinqorPendingFiles) || window.__dinqorPendingFiles.length === 0) {
+      return { ok: false, error: "上传控件不可用" };
+    }
+    const dt = new DataTransfer();
+    for (const f of window.__dinqorPendingFiles) dt.items.add(f);
+    window.__dinqorPendingFiles = [];
+    imgInput.files = dt.files;
+    imgInput.dispatchEvent(new Event("input", { bubbles: true }));
+    imgInput.dispatchEvent(new Event("change", { bubbles: true }));
+    return { ok: true, count: dt.files.length };
+  });
+  if (!triggered?.ok) {
+    throw new Error(triggered?.error || "向抖音图文页注入图片失败");
+  }
+
+  onProgress?.({ stage: "saving_draft", message: "正在等待抖音图文编辑页就绪并填充标题与文案…" });
+  const title = String(article.title || "").trim().slice(0, 20);
+  const desc = buildDouyinImageTextDesc(article);
+
+  for (let i = 0; i < 40; i += 1) {
+    const filled = await runInTab(
+      tabId,
+      (postTitle, postDesc) => {
+        const titleInput =
+          document.querySelector('input[placeholder*="标题"]') ||
+          document.querySelector('input[placeholder*="作品标题"]') ||
+          document.querySelector('input[maxlength="20"]');
+        const descEditor =
+          document.querySelector('.zone-container[contenteditable="true"]') ||
+          document.querySelector('div[contenteditable="true"][data-placeholder]') ||
+          document.querySelector('div[contenteditable="true"]');
+        if (!titleInput && !descEditor) return { filled: false };
+
+        if (titleInput && postTitle) {
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+          titleInput.focus();
+          if (setter) setter.call(titleInput, postTitle);
+          else titleInput.value = postTitle;
+          titleInput.dispatchEvent(new Event("input", { bubbles: true }));
+          titleInput.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        if (descEditor && postDesc) {
+          descEditor.focus();
+          try {
+            document.execCommand("selectAll", false, null);
+            document.execCommand("insertText", false, postDesc);
+          } catch {
+            descEditor.textContent = postDesc;
+            descEditor.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        }
+        return { filled: true, url: window.location.href };
+      },
+      [title, desc],
+    ).catch(() => null);
+    if (filled?.filled) {
+      return {
+        ok: true,
+        deliveryMode: "editor_autofill",
+        draftOnly: true,
+        url: filled.url || DOUYIN_IMAGE_UPLOAD_PAGE,
+      };
+    }
+    await delay(500);
+  }
+
+  const finalTab = await chrome.tabs.get(tabId).catch(() => null);
+  return {
+    ok: true,
+    deliveryMode: "editor_autofill",
+    draftOnly: true,
+    url: finalTab?.url || DOUYIN_IMAGE_UPLOAD_PAGE,
+  };
+}
+
+export async function syncDouyin(article, { mode = "draft", format = "imageText", onProgress } = {}) {
+  if (format !== "longArticle") {
+    return syncDouyinImageText(article, { onProgress });
+  }
   return withHeaderRules(DOUYIN_RULES, async () => {
     onProgress?.({ stage: "checking_auth", message: "正在验证抖音创作服务平台登录状态…" });
     const assistCookie = await getCookieValue("douyin.com", "passport_assist_user");

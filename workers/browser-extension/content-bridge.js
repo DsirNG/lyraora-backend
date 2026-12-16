@@ -90,6 +90,22 @@
     }
   }
 
+  function postLocalSyncResult(origin, requestId, platform, reply, failed = false) {
+    const ok = !failed && reply?.ok === true;
+    window.postMessage({
+      channel,
+      type: "LOCAL_SYNC_RESULT",
+      requestId,
+      ok,
+      platform,
+      deliveryMode: typeof reply?.deliveryMode === "string" ? reply.deliveryMode : null,
+      draftOnly: reply?.draftOnly !== false,
+      url: typeof reply?.url === "string" && /^https?:\/\//i.test(reply.url) ? reply.url : null,
+      errorCode: ok ? null : (typeof reply?.errorCode === "string" ? reply.errorCode : "LOCAL_SYNC_FAILED"),
+      message: typeof reply?.message === "string" ? reply.message.slice(0, 240) : null,
+    }, origin);
+  }
+
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.type === "LOCAL_SYNC_PROGRESS"
       && typeof message.requestId === "string"
@@ -104,6 +120,13 @@
         total: Number.isInteger(message.total) ? message.total : null,
         message: typeof message.message === "string" ? message.message.slice(0, 160) : "",
       }, window.location.origin);
+      return false;
+    }
+
+    if (message?.type === "LOCAL_SYNC_RESULT"
+      && typeof message.requestId === "string"
+      && supportedPlatforms.includes(message.platform)) {
+      postLocalSyncResult(window.location.origin, message.requestId, message.platform, message, false);
       return false;
     }
 
@@ -241,20 +264,10 @@
         platform: message.platform,
         article,
         mode: message.mode === "publish" ? "publish" : "draft",
+        format: message.format === "longArticle" || message.format === "imageText" ? message.format : undefined,
       }, (reply, failed) => {
-        const ok = !failed && reply?.ok === true;
-        window.postMessage({
-          channel,
-          type: "LOCAL_SYNC_RESULT",
-          requestId: message.requestId,
-          ok,
-          platform: message.platform,
-          deliveryMode: typeof reply?.deliveryMode === "string" ? reply.deliveryMode : null,
-          draftOnly: reply?.draftOnly !== false,
-          url: typeof reply?.url === "string" && /^https?:\/\//i.test(reply.url) ? reply.url : null,
-          errorCode: ok ? null : (typeof reply?.errorCode === "string" ? reply.errorCode : "LOCAL_SYNC_FAILED"),
-          message: typeof reply?.message === "string" ? reply.message.slice(0, 240) : null,
-        }, event.origin);
+        if (!failed && reply?.accepted === true) return;
+        postLocalSyncResult(event.origin, message.requestId, message.platform, reply, failed);
       });
       return;
     }

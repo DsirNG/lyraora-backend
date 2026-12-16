@@ -91,12 +91,37 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: false, errorCode: "INVALID_SYNC_REQUEST" });
       return false;
     }
-    syncArticleLocally(message.platform, message.article, message.mode, {
-      senderTabId: sender.tab?.id,
-      requestId: message.requestId,
-    })
-      .then((result) => sendResponse(result))
-      .catch(() => sendResponse({ ok: false, errorCode: "LOCAL_SYNC_FAILED" }));
+    const senderTabId = sender.tab?.id;
+    const requestId = typeof message.requestId === "string" ? message.requestId : null;
+    const taskPromise = syncArticleLocally(message.platform, message.article, message.mode, {
+      senderTabId,
+      requestId,
+      format: message.format,
+    }).catch((err) => ({
+      ok: false,
+      errorCode: "LOCAL_SYNC_FAILED",
+      message: err instanceof Error ? err.message : String(err || "LOCAL_SYNC_FAILED"),
+    }));
+
+    if (Number.isInteger(senderTabId) && requestId) {
+      sendResponse({ ok: true, accepted: true });
+      taskPromise.then((result) => {
+        try {
+          const p = chrome.tabs.sendMessage(senderTabId, {
+            type: "LOCAL_SYNC_RESULT",
+            requestId,
+            platform: message.platform,
+            ...result,
+          });
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        } catch {
+          // Sender tab may have closed.
+        }
+      });
+      return false;
+    }
+
+    taskPromise.then((result) => sendResponse(result));
     return true;
   }
   if (message?.type === "CANCEL") {
@@ -788,7 +813,7 @@ async function checkLocalPlatformsAuth(platforms, forceRefresh = false) {
   return out;
 }
 
-async function syncArticleLocally(platform, article, mode = "draft", { senderTabId, requestId } = {}) {
+async function syncArticleLocally(platform, article, mode = "draft", { senderTabId, requestId, format } = {}) {
   const cookieMap = await getPlatformCookiesMap(platform);
   const required = SESSION_COOKIE_NAMES[platform] || [];
   const hasCookie = required.some((name) => Boolean(cookieMap.get(name)));
@@ -816,6 +841,7 @@ async function syncArticleLocally(platform, article, mode = "draft", { senderTab
 
   return runLocalPlatformAdapter(platform, article, {
     mode: mode === "publish" ? "publish" : "draft",
+    format: format === "longArticle" || format === "imageText" ? format : undefined,
     onProgress: notifyProgress,
   });
 }

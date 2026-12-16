@@ -153,3 +153,57 @@ test("forwards local auth checks and local article sync without leaking raw cook
   assert.equal(postedMessages.at(-1).deliveryMode, "api_draft");
   assert.equal(postedMessages.at(-1).url, "https://zhuanlan.zhihu.com/p/123/edit");
 });
+
+test("waits for pushed LOCAL_SYNC_RESULT when background acknowledges accepted=true", async () => {
+  const source = await readFile(new URL("../content-bridge.js", import.meta.url), "utf8");
+  const windowListeners = new Map();
+  const postedMessages = [];
+  const origin = "https://xiaod.dpdns.org";
+  let extensionListener;
+  const window = {
+    location: { origin },
+    addEventListener(type, listener) { windowListeners.set(type, listener); },
+    postMessage(message) { postedMessages.push(message); },
+  };
+  const chrome = {
+    runtime: {
+      id: "connector-extension",
+      onMessage: { addListener(listener) { extensionListener = listener; } },
+      sendMessage(message, callback) {
+        if (message.type === "LOCAL_SYNC_ARTICLE") {
+          callback({ ok: true, accepted: true });
+        }
+      },
+    },
+  };
+
+  runInNewContext(source, { chrome, window });
+  const receiveMessage = windowListeners.get("message");
+  receiveMessage({
+    source: window,
+    origin,
+    data: {
+      channel: "dinqorai-platform-connector",
+      type: "LOCAL_SYNC_ARTICLE",
+      requestId: "sync-async-1",
+      platform: "douyin",
+      article: { title: "抖音长文", markdown: "# Hi", html: "<h1>Hi</h1>" },
+    },
+  });
+  assert.equal(postedMessages.length, 0);
+
+  extensionListener({
+    type: "LOCAL_SYNC_RESULT",
+    requestId: "sync-async-1",
+    platform: "douyin",
+    ok: true,
+    deliveryMode: "api_draft",
+    draftOnly: true,
+    url: "https://creator.douyin.com/creator-micro/content/post/article?enter_from=draft&creation_id=abc",
+  });
+  assert.equal(postedMessages.length, 1);
+  assert.equal(postedMessages[0].type, "LOCAL_SYNC_RESULT");
+  assert.equal(postedMessages[0].requestId, "sync-async-1");
+  assert.equal(postedMessages[0].ok, true);
+  assert.equal(postedMessages[0].platform, "douyin");
+});
