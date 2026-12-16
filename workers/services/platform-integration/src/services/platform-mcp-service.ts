@@ -195,7 +195,7 @@ export class PlatformMcpService {
       }, ["title"]) },
     ];
     if (server.key === "unified") {
-      return [...workspaceTools, ...blogRead, ...blogWrite, ...csdnTools, ...juejinTools, ...wechatTools, ...dualTools];
+      return [...workspaceTools, ...blogRead, ...blogWrite, ...csdnTools, ...juejinTools, ...wechatTools];
     }
     if (server.key === "blog") return [...blogRead, ...blogWrite];
     if (server.key === "csdn") return csdnTools;
@@ -251,9 +251,6 @@ export class PlatformMcpService {
     }
     if (["get_wechat_mp_auth_status", "sync_post_to_wechat_mp", "publish_article_to_wechat_mp"].includes(name)) {
       return this.callWechatMp(principal, callId, name, args);
-    }
-    if (name === "publish_to_both") {
-      return this.callDual(principal, callId, name, args);
     }
     throw new McpToolError("UNKNOWN_TOOL", `Unknown tool: ${name}`);
   }

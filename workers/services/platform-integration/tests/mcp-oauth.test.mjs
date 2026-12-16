@@ -277,4 +277,31 @@ test("MCP OAuth redirects consent to the standalone frontend /oauth/authorize pa
   assert.ok(auth.scopes.includes("wechat_mp:publish"));
   assert.ok(auth.scopes.includes("juejin:publish"));
   assert.ok(auth.scopes.includes("csdn:publish"));
+  assert.equal(auth.scopes.includes("publish:dual"), false);
+});
+
+test("re-authorizing a dynamically re-registered client with the same name revokes older duplicate grants", async () => {
+  const { service } = serviceFixture({
+    MCP_OAUTH_PUBLIC_BASE_URL: "https://api.xiaodongding.dpdns.org",
+    MCP_OAUTH_FRONTEND_URL: "https://xiaod.dpdns.org",
+    MCP_OAUTH_RATE_LIMIT_MAX_REQUESTS: "20",
+  });
+  const firstClient = await service.registerClient("Codex", ["http://127.0.0.1:43001/cb"]);
+  const secondClient = await service.registerClient("Codex", ["http://127.0.0.1:43002/cb"]);
+  const auth1 = await service.startAuthorization({
+    responseType: "code", clientId: firstClient.clientId, redirectUri: "http://127.0.0.1:43001/cb",
+    scope: "blog:read", state: "s1", codeChallenge: await challenge("x".repeat(43)),
+    codeChallengeMethod: "S256", resource: "https://api.xiaodongding.dpdns.org/mcp",
+  });
+  await service.approveAuthorization(auth1.requestId, 905, ["blog:read"]);
+  const auth2 = await service.startAuthorization({
+    responseType: "code", clientId: secondClient.clientId, redirectUri: "http://127.0.0.1:43002/cb",
+    scope: "blog:read blog:write", state: "s2", codeChallenge: await challenge("y".repeat(43)),
+    codeChallengeMethod: "S256", resource: "https://api.xiaodongding.dpdns.org/mcp",
+  });
+  await service.approveAuthorization(auth2.requestId, 905, ["blog:read", "blog:write"]);
+  const grants = await service.listClientGrants(905);
+  assert.equal(grants.length, 1);
+  assert.equal(grants[0].clientId, secondClient.clientId);
+  assert.equal(grants[0].clientName, "Codex");
 });

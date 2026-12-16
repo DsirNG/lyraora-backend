@@ -38,7 +38,6 @@ export const MCP_SERVERS: readonly McpServerDefinition[] = [
       "juejin:publish",
       "wechat_mp:status",
       "wechat_mp:publish",
-      "publish:dual",
     ],
     serverName: "dinqorai-mcp",
   },

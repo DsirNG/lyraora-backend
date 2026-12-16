@@ -156,7 +156,19 @@ export class McpOAuthService {
     }
     const consumed = await this.repository.consumeState(requestId, "AUTHORIZATION_REQUEST", this.timestamp());
     if (!consumed) throw this.invalid("authorization request is invalid or expired");
-    const grantId = await this.repository.saveGrant(userId, client.clientId, selected, this.timestamp());
+    const now = this.timestamp();
+    const grantId = await this.repository.saveGrant(userId, client.clientId, selected, now);
+    // Dynamic client registration mints a new client_id on reconnect for the same app name (e.g. "Codex").
+    // Revoke superseded active grants with the same normalized clientName so the user never sees duplicate rows.
+    const normalizedName = client.clientName.trim().toLowerCase();
+    const existingGrants = await this.repository.listGrants(userId);
+    for (const existing of existingGrants) {
+      if (existing.status !== "ACTIVE" || existing.clientId === client.clientId) continue;
+      const otherClient = await this.repository.findClient(existing.clientId);
+      if (otherClient && otherClient.clientName.trim().toLowerCase() === normalizedName) {
+        await this.repository.revokeGrant(userId, existing.clientId, now);
+      }
+    }
     const code = this.randomToken(32);
     const codeState: AuthorizationCode = {
       grantId, clientId: client.clientId, redirectUri: request.redirectUri,
@@ -242,14 +254,27 @@ export class McpOAuthService {
   async listClientGrants(userId: number): Promise<Array<{ clientId: string; clientName: string; scopes: string[]; grantedAt: string }>> {
     this.requireOwner(userId);
     const grants = await this.repository.listGrants(userId);
-    const result = await Promise.all(grants.filter((grant) => grant.status === "ACTIVE").map(async (grant) => {
+    const active = await Promise.all(grants.filter((grant) => grant.status === "ACTIVE").map(async (grant) => {
       const client = await this.repository.findClient(grant.clientId);
       return {
         clientId: grant.clientId, clientName: client?.clientName ?? grant.clientId,
         scopes: grant.scopes, grantedAt: grant.grantedAt,
       };
     }));
-    return result;
+    active.sort((a, b) => b.grantedAt.localeCompare(a.grantedAt));
+    const seen = new Set<string>();
+    const deduped: typeof active = [];
+    const now = this.timestamp();
+    for (const item of active) {
+      const key = item.clientName.trim().toLowerCase();
+      if (seen.has(key)) {
+        await this.repository.revokeGrant(userId, item.clientId, now).catch(() => {});
+        continue;
+      }
+      seen.add(key);
+      deduped.push(item);
+    }
+    return deduped;
   }
 
   async revokeClientGrant(clientId: string, userId: number): Promise<void> {

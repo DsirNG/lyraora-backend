@@ -187,16 +187,17 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
 
   const listRes = await handleMcpTransportRequest(request("/mcp", "tools/list", 2, {}, "all"), oauth, service);
   const toolNames = (await listRes.json()).result.tools.map((t) => t.name);
-  assert.equal(toolNames.length, 25);
+  assert.equal(toolNames.length, 24);
   for (const expected of [
     "list_conversations", "get_conversation", "list_projects", "create_project",
     "bind_conversation_project", "get_project_knowledge", "read_project_document",
     "save_project_document", "review_project_document", "search_project_history",
     "list_posts", "publish_post", "sync_post_to_csdn", "sync_post_to_juejin",
-    "sync_post_to_wechat_mp", "publish_to_both",
+    "sync_post_to_wechat_mp",
   ]) {
     assert.ok(toolNames.includes(expected), `missing unified tool ${expected}`);
   }
+  assert.equal(toolNames.includes("publish_to_both"), false);
 
   const convsRes = await handleMcpTransportRequest(request("/mcp", "tools/call", 3, {
     name: "list_conversations", arguments: { projectId: 5 },
