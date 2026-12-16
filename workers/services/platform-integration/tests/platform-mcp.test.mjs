@@ -87,6 +87,19 @@ test("MCP blog tools use the OAuth owner and idempotent content request, never c
   assert.equal(create.userId, 22);
   assert.equal(create.publish, true);
   assert.match(create.idempotencyKey, /^mcp:/);
+
+  // Reusing the same JSON-RPC callId across reconnects with different content must produce distinct keys,
+  // while retrying identical content must remain idempotent even with a new callId.
+  await handleMcpTransportRequest(request("/mcp", "tools/call", "turn-1", {
+    name: "publish_post", arguments: { title: "Second Article", content: "completely different body" },
+  }, "full"), value.oauth, value.service);
+  await handleMcpTransportRequest(request("/mcp", "tools/call", "turn-2", {
+    name: "publish_post", arguments: { title: "Hello", content: "large enough article body" },
+  }, "full"), value.oauth, value.service);
+  const creates = value.calls.filter((call) => call[0] === "create").map((call) => call[1].idempotencyKey);
+  assert.equal(creates.length, 3);
+  assert.notEqual(creates[0], creates[1]);
+  assert.equal(creates[0], creates[2]);
 });
 
 test("MCP rejects invalid JSON-RPC ids before executing a tool", async () => {

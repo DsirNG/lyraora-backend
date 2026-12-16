@@ -402,7 +402,14 @@ export class PlatformMcpService {
         content,
         state,
         ...(conversationId !== undefined ? { conversationId } : {}),
-        requestId: await this.idempotencyKey(principal, callId),
+        requestId: await this.idempotencyKey(principal, name, {
+          projectId,
+          path: docPath,
+          expectedVersion,
+          content,
+          state,
+          conversationId: conversationId ?? 0,
+        }),
       });
       return result({ ok: true, ...(isRecord(saved) ? saved : { saved }) });
     }
@@ -421,7 +428,12 @@ export class PlatformMcpService {
         path: docPath,
         expectedVersion,
         state,
-        requestId: await this.idempotencyKey(principal, callId),
+        requestId: await this.idempotencyKey(principal, name, {
+          projectId,
+          path: docPath,
+          expectedVersion,
+          state,
+        }),
       });
       return result({ ok: true, ...(isRecord(reviewed) ? reviewed : { reviewed }) });
     }
@@ -533,12 +545,15 @@ export class PlatformMcpService {
     if (name === "create_draft" || name === "publish_post") {
       this.requireScope(principal, "blog:write");
       const content = readContent(args);
+      const title = stringArg(args.title, "", 300, true);
+      const summary = optionalString(args.summary, 2_000) ?? null;
+      const categoryId = stringArg(args.categoryId, "backend", 200);
+      const tags = stringArray(args.tags, 8, 100) ?? null;
+      const publish = name === "publish_post";
       const post = await this.blog.create({
-        userId: principal.userId, idempotencyKey: await this.idempotencyKey(principal, callId),
-        title: stringArg(args.title, "", 300, true), content,
-        summary: optionalString(args.summary, 2_000) ?? null,
-        categoryId: stringArg(args.categoryId, "backend", 200), tags: stringArray(args.tags, 8, 100) ?? null,
-        publish: name === "publish_post",
+        userId: principal.userId,
+        idempotencyKey: await this.idempotencyKey(principal, name, { title, content, summary, categoryId, tags, publish }),
+        title, content, summary, categoryId, tags, publish,
       });
       return result({ ok: true, postId: objectId(post), published: name === "publish_post" });
     }
@@ -601,9 +616,12 @@ export class PlatformMcpService {
       this.requireScope(principal, "juejin:publish");
       this.requireScope(principal, "blog:write");
       const content = readContent(args);
+      const title = stringArg(args.title, "", 300, true);
+      const summary = optionalString(args.summary, 2_000) ?? null;
       const draft = await this.blog.create({
-        userId: principal.userId, idempotencyKey: await this.idempotencyKey(principal, callId),
-        title: stringArg(args.title, "", 300, true), content, summary: optionalString(args.summary, 2_000) ?? null,
+        userId: principal.userId,
+        idempotencyKey: await this.idempotencyKey(principal, name, { title, content, summary }),
+        title, content, summary,
         categoryId: "backend", tags: [], publish: false,
       });
       const postId = objectId(draft);
@@ -652,9 +670,12 @@ export class PlatformMcpService {
       this.requireScope(principal, "wechat_mp:publish");
       this.requireScope(principal, "blog:write");
       const content = readContent(args);
+      const title = stringArg(args.title, "", 300, true);
+      const summary = optionalString(args.summary, 2_000) ?? null;
       const draft = await this.blog.create({
-        userId: principal.userId, idempotencyKey: await this.idempotencyKey(principal, callId),
-        title: stringArg(args.title, "", 300, true), content, summary: optionalString(args.summary, 2_000) ?? null,
+        userId: principal.userId,
+        idempotencyKey: await this.idempotencyKey(principal, name, { title, content, summary }),
+        title, content, summary,
         categoryId: "backend", tags: [], publish: false,
       });
       const postId = objectId(draft);
@@ -705,10 +726,14 @@ export class PlatformMcpService {
       this.requireScope(principal, "blog:write");
       this.requireScope(principal, "csdn:publish");
       const content = readContent(args);
+      const title = stringArg(args.title, "", 300, true);
+      const summary = optionalString(args.summary, 2_000) ?? null;
+      const categoryId = stringArg(args.categoryId, "backend", 200);
+      const tags = stringArray(args.tags, 8, 100) ?? null;
       const post = await this.blog.create({
-        userId: principal.userId, idempotencyKey: await this.idempotencyKey(principal, callId),
-        title: stringArg(args.title, "", 300, true), content, summary: optionalString(args.summary, 2_000) ?? null,
-        categoryId: stringArg(args.categoryId, "backend", 200), tags: stringArray(args.tags, 8, 100) ?? null, publish: true,
+        userId: principal.userId,
+        idempotencyKey: await this.idempotencyKey(principal, name, { title, content, summary, categoryId, tags }),
+        title, content, summary, categoryId, tags, publish: true,
       });
       const localPostId = objectId(post);
       try {
@@ -735,11 +760,12 @@ export class PlatformMcpService {
     if (!principal.scopes.includes(scope)) throw new McpToolError("INSUFFICIENT_SCOPE", `MCP scope is required: ${scope}`);
   }
 
-  private async idempotencyKey(principal: McpPrincipal, callId: string | number): Promise<string> {
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${principal.clientId}:${callId}`)));
+  private async idempotencyKey(principal: McpPrincipal, toolName: string, payload: Record<string, unknown>): Promise<string> {
+    const canonical = JSON.stringify({ userId: principal.userId, clientId: principal.clientId, toolName, payload });
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical)));
     let binary = "";
     for (const byte of digest) binary += String.fromCharCode(byte);
-    return `mcp:${btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")}`;
+    return `mcp:v2:${btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")}`;
   }
 }
 
