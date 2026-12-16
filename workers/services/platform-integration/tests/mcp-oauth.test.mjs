@@ -202,3 +202,30 @@ test("MCP OAuth approve endpoint honors scopes passed in form-urlencoded body", 
   });
   assert.equal(pair.scope, "blog:read");
 });
+
+test("MCP OAuth redirects consent to dedicated frontend /app URL and defaults omitted scope to unified /mcp scopes", async () => {
+  const { service } = serviceFixture({
+    MCP_OAUTH_PUBLIC_BASE_URL: "https://api.xiaodongding.dpdns.org",
+    MCP_OAUTH_FRONTEND_URL: "https://xiaod.dpdns.org",
+    MCP_OAUTH_RATE_LIMIT_MAX_REQUESTS: "10",
+  });
+  const client = await service.registerClient("Claude Code", ["http://127.0.0.1:43123/callback"]);
+  const verifier = "c".repeat(43);
+  const auth = await service.startAuthorization({
+    responseType: "code",
+    clientId: client.clientId,
+    redirectUri: "http://127.0.0.1:43123/callback",
+    scope: null,
+    state: "claude-state",
+    codeChallenge: await challenge(verifier),
+    codeChallengeMethod: "S256",
+    resource: "https://api.xiaodongding.dpdns.org/mcp",
+  });
+  assert.match(auth.consentUrl, /^https:\/\/xiaod\.dpdns\.org\/app\?mcpOAuthRequest=/);
+  assert.ok(auth.scopes.includes("workspace:read"));
+  assert.ok(auth.scopes.includes("workspace:write"));
+  assert.ok(auth.scopes.includes("blog:write"));
+  assert.ok(auth.scopes.includes("wechat_mp:publish"));
+  assert.ok(auth.scopes.includes("juejin:publish"));
+  assert.ok(auth.scopes.includes("csdn:publish"));
+});

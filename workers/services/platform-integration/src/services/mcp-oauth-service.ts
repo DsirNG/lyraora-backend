@@ -40,12 +40,21 @@ export class McpOAuthService {
   ) {}
 
   publicBaseUrl(): string {
-    const raw = this.env.MCP_OAUTH_PUBLIC_BASE_URL?.trim() || "http://localhost:8790";
+    return this.validateBaseUrl(this.env.MCP_OAUTH_PUBLIC_BASE_URL?.trim() || "http://localhost:8790", "MCP OAuth base URL is invalid");
+  }
+
+  frontendBaseUrl(): string {
+    const raw = this.env.MCP_OAUTH_FRONTEND_URL?.trim();
+    if (!raw) return this.publicBaseUrl();
+    return this.validateBaseUrl(raw, "MCP OAuth frontend URL is invalid");
+  }
+
+  private validateBaseUrl(raw: string, errorMessage: string): string {
     let url: URL;
-    try { url = new URL(raw); } catch { throw new McpOAuthError("temporarily_unavailable", 503, "MCP OAuth base URL is invalid"); }
+    try { url = new URL(raw); } catch { throw new McpOAuthError("temporarily_unavailable", 503, errorMessage); }
     if (!(["https:", "http:"].includes(url.protocol)) || url.username || url.password || url.search || url.hash
       || (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) {
-      throw new McpOAuthError("temporarily_unavailable", 503, "MCP OAuth base URL is invalid");
+      throw new McpOAuthError("temporarily_unavailable", 503, errorMessage);
     }
     return url.toString().replace(/\/$/, "");
   }
@@ -80,10 +89,18 @@ export class McpOAuthService {
     const client = await this.requireActiveClient(input.clientId);
     const redirectUri = this.validateRedirectUri(input.redirectUri);
     if (!client.redirectUris.includes(redirectUri)) throw this.invalid("redirect_uri is not registered");
-    const scopes = this.parseScopes(input.scope);
-    if (input.resource?.trim()) {
-      if (!this.isMcpResource(input.resource)) throw this.invalid("resource is not a DinQorAI MCP endpoint");
-      const resourceScopes = this.resourceScopes(input.resource) ?? [];
+    const normalizedResource = input.resource?.trim() || null;
+    if (normalizedResource && !this.isMcpResource(normalizedResource)) {
+      throw this.invalid("resource is not a DinQorAI MCP endpoint");
+    }
+    const defaultScopes = normalizedResource
+      ? (this.resourceScopes(normalizedResource) ?? McpOAuthService.supportedScopes())
+      : McpOAuthService.supportedScopes();
+    const scopes = input.scope?.trim()
+      ? this.parseScopes(input.scope)
+      : [...defaultScopes].sort();
+    if (normalizedResource) {
+      const resourceScopes = this.resourceScopes(normalizedResource) ?? [];
       if (!resourceScopes.includes("*") && !scopes.every((scope) => resourceScopes.includes(scope))) {
         throw new McpOAuthError("invalid_scope", 400, "requested scope is not available on the selected MCP endpoint");
       }
@@ -91,14 +108,16 @@ export class McpOAuthService {
     const requestId = this.randomToken(24);
     const request: AuthorizationRequest = {
       requestId, clientId: client.clientId, redirectUri, scopes, state: input.state,
-      codeChallenge: input.codeChallenge, resource: input.resource?.trim() || null,
+      codeChallenge: input.codeChallenge, resource: normalizedResource,
       createdAt: new Date(this.now()).toISOString(),
     };
     await this.repository.saveState(requestId, "AUTHORIZATION_REQUEST", JSON.stringify(request),
       this.expiry(this.ttl("MCP_OAUTH_AUTHORIZATION_REQUEST_TTL_SECONDS", 600)));
+    const hasDedicatedFrontend = Boolean(this.env.MCP_OAUTH_FRONTEND_URL?.trim());
+    const consentPath = hasDedicatedFrontend ? "/app" : "/profile";
     return {
       requestId, clientName: client.clientName, scopes,
-      consentUrl: `${this.publicBaseUrl()}/profile?mcpOAuthRequest=${encodeURIComponent(requestId)}`,
+      consentUrl: `${this.frontendBaseUrl()}${consentPath}?mcpOAuthRequest=${encodeURIComponent(requestId)}`,
     };
   }
 

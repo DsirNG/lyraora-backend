@@ -21,6 +21,35 @@ export interface PlatformMcpBillingPort {
   charge(input: { userId: number; bizType: string; bizKey: string; bizRef: string; points: number; remark: string }): Promise<void>;
 }
 
+export interface PlatformMcpWorkspacePort {
+  listConversations(input: { userId: number; page: number; size: number; search: string; projectId?: number }): Promise<unknown>;
+  getConversation(input: { userId: number; conversationId: number; limit?: number; offset?: number; includeTraces?: boolean }): Promise<unknown>;
+  listProjects(input: { userId: number; page: number }): Promise<unknown>;
+  createProject(input: { userId: number; name: string }): Promise<unknown>;
+  bindConversationProject(input: { userId: number; conversationId: number; projectId: number | null }): Promise<unknown>;
+  getProjectKnowledge(input: { userId: number; projectId: number }): Promise<unknown>;
+  readProjectDocument(input: { userId: number; projectId: number; path: string; version?: number }): Promise<unknown>;
+  saveProjectDocument(input: {
+    userId: number;
+    projectId: number;
+    path: string;
+    expectedVersion: number;
+    content: string;
+    state?: "proposal" | "confirmed";
+    conversationId?: number;
+    requestId: string;
+  }): Promise<unknown>;
+  reviewProjectDocument(input: {
+    userId: number;
+    projectId: number;
+    path: string;
+    expectedVersion: number;
+    state: "proposal" | "confirmed" | "locked";
+    requestId: string;
+  }): Promise<unknown>;
+  searchProjectHistory(input: { userId: number; projectId: number; query: string; conversationId?: number; limit?: number }): Promise<unknown>;
+}
+
 export class PlatformMcpPortError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);

@@ -31,7 +31,7 @@ import { handleTransactionalMailRequest } from "./controllers/transactional-mail
 import type { PlatformEnvironment } from "./interfaces/platform-environment.js";
 import { D1PlatformCredentialMapper } from "./mappers/d1-platform-credential-mapper.js";
 import { D1McpOAuthMapper } from "./mappers/d1-mcp-oauth-mapper.js";
-import { ContentMcpMapper, CoreMcpBillingMapper } from "./mappers/content-mcp-mapper.js";
+import { AgentMcpMapper, ContentMcpMapper, CoreMcpBillingMapper } from "./mappers/content-mcp-mapper.js";
 import { ContentBlogPublicationMapper } from "./mappers/content-blog-publication-mapper.js";
 import { D1JuejinCatalogMapper } from "./mappers/d1-juejin-catalog-mapper.js";
 import { D1PlatformFileMapper } from "./mappers/d1-platform-file-mapper.js";
@@ -105,12 +105,14 @@ const platformWorker = createBusinessService<PlatformEnvironment>("platform-inte
   );
   const mcpOAuthService = new McpOAuthService(new D1McpOAuthMapper(env.DB), env);
   const contentMcp = new ContentMcpMapper(env);
+  const agentMcp = new AgentMcpMapper(env);
   const mcpService = new PlatformMcpService(
     contentMcp,
     contentMcp,
     new CoreMcpBillingMapper(env),
     credentialService,
     mcpServerFlags(env as unknown as Record<string, unknown>),
+    agentMcp,
   );
   const mcpTransport = await handleMcpTransportRequest(request, mcpOAuthService, mcpService);
   if (mcpTransport) return mcpTransport;

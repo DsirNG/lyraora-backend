@@ -217,10 +217,11 @@ export const SETTINGS_FIELDS: Record<SettingsOwner, Field[]> = {
       ...field(`PLATFORM_${key}_PUBLISHING_ENABLED`, "boolean"),
       defaultValue: "true",
     })),
-    ...["BLOG", "CSDN", "DUAL", "JUEJIN", "WECHAT_MP", "OAUTH"].map((key) =>
+    ...["UNIFIED", "BLOG", "CSDN", "DUAL", "JUEJIN", "WECHAT_MP", "OAUTH"].map((key) =>
       field(`MCP_${key}_ENABLED`, "boolean"),
     ),
     field("MCP_OAUTH_PUBLIC_BASE_URL", "url"),
+    field("MCP_OAUTH_FRONTEND_URL", "url"),
     field("JUEJIN_API_BASE_URL", "url"),
     field("JUEJIN_DEFAULT_AID"),
     field("JUEJIN_CATALOG_FRESHNESS_HOURS", "integer", 8760, 1),

@@ -14,16 +14,18 @@
   "vars": {
     "MAIL_FROM": "noreply@mail.dinqor.cn",
     "JUEJIN_CATALOG_FRESHNESS_HOURS": "24",
-    "MCP_BLOG_ENABLED": "false",
-    "MCP_CSDN_ENABLED": "false",
-    "MCP_DUAL_ENABLED": "false",
-    "MCP_JUEJIN_ENABLED": "false",
-    "MCP_WECHAT_MP_ENABLED": "false",
-    "MCP_OAUTH_ENABLED": "false",
+    "MCP_UNIFIED_ENABLED": "true",
+    "MCP_BLOG_ENABLED": "true",
+    "MCP_CSDN_ENABLED": "true",
+    "MCP_DUAL_ENABLED": "true",
+    "MCP_JUEJIN_ENABLED": "true",
+    "MCP_WECHAT_MP_ENABLED": "true",
+    "MCP_OAUTH_ENABLED": "true",
     "PLATFORM_CSDN_PUBLISHING_ENABLED": "true",
     "PLATFORM_JUEJIN_PUBLISHING_ENABLED": "true",
     "PLATFORM_WECHAT_MP_PUBLISHING_ENABLED": "true",
     "MCP_OAUTH_PUBLIC_BASE_URL": "https://api.xiaodongding.dpdns.org",
+    "MCP_OAUTH_FRONTEND_URL": "https://xiaod.dpdns.org",
     "ALIYUN_OSS_BUCKET": "dinqor",
     "ALIYUN_OSS_ENDPOINT": "oss-cn-beijing.aliyuncs.com",
     "ALIYUN_OSS_REGION": "cn-beijing",
@@ -31,8 +33,9 @@
     "PLATFORM_OSS_PREFIX": "platform-files",
     "PLATFORM_FILE_ACCESS_URL": "/api/download",
     "PLATFORM_PUBLIC_BASE_URL": "https://api.xiaodongding.dpdns.org",
-    // Hosted on dinqor-web (profile: aural-target); core lives on the dinqor account.
-    "CORE_SERVICE_URL": "https://dinqor-core.dinqor.workers.dev"
+    // Hosted on dinqor-web (profile: aural-target); core and agent live on the dinqor account.
+    "CORE_SERVICE_URL": "https://dinqor-core.dinqor.workers.dev",
+    "AGENT_SERVICE_URL": "https://dinqor-agent.dinqor.workers.dev"
   },
   "services": [
     { "binding": "CONTENT_AUTOMATION_SERVICE", "service": "dinqor-content-automation" }

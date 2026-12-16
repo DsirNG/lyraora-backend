@@ -10,6 +10,10 @@ export interface PlatformEnvironment extends ServiceEnvironment, McpOAuthEnviron
   CORE_SERVICE_URL?: string;
   CORE_SERVICE_TOKEN?: string;
   CORE_SERVICE?: WorkerServiceBinding;
+  AGENT_SERVICE_URL?: string;
+  AGENT_SERVICE_TOKEN?: string;
+  AGENT_SERVICE?: WorkerServiceBinding;
+  MCP_UNIFIED_ENABLED?: string;
   MCP_BLOG_ENABLED?: string;
   MCP_CSDN_ENABLED?: string;
   MCP_DUAL_ENABLED?: string;

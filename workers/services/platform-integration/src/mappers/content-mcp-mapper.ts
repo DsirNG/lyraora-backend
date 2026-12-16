@@ -1,7 +1,7 @@
 import type { PlatformEnvironment } from "../interfaces/platform-environment.js";
-import type { PlatformMcpBlogPort, PlatformMcpPublicationPort } from "../interfaces/platform-mcp-ports.js";
+import type { PlatformMcpBlogPort, PlatformMcpPublicationPort, PlatformMcpWorkspacePort } from "../interfaces/platform-mcp-ports.js";
 import { PlatformMcpPortError } from "../interfaces/platform-mcp-ports.js";
-import { fetchWithServiceBinding } from "@dinqor/worker-runtime";
+import { fetchWithServiceBinding, resolveOutgoingServiceToken } from "@dinqor/worker-runtime";
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024 + 64 * 1024;
 
@@ -115,6 +115,91 @@ export class CoreMcpBillingMapper {
       throw new PlatformMcpPortError(response.status || 502, "Core billing operation failed");
     }
     return payload.data;
+  }
+}
+
+export class AgentMcpMapper implements PlatformMcpWorkspacePort {
+  constructor(private readonly env: PlatformEnvironment, private readonly fetcher: typeof fetch = fetch) {}
+
+  listConversations(input: { userId: number; page: number; size: number; search: string; projectId?: number }): Promise<unknown> {
+    return this.call({ operation: "list_conversations", ...input });
+  }
+  getConversation(input: { userId: number; conversationId: number; limit?: number; offset?: number; includeTraces?: boolean }): Promise<unknown> {
+    return this.call({ operation: "get_conversation", ...input });
+  }
+  listProjects(input: { userId: number; page: number }): Promise<unknown> {
+    return this.call({ operation: "list_projects", ...input });
+  }
+  createProject(input: { userId: number; name: string }): Promise<unknown> {
+    return this.call({ operation: "create_project", ...input });
+  }
+  bindConversationProject(input: { userId: number; conversationId: number; projectId: number | null }): Promise<unknown> {
+    return this.call({ operation: "bind_conversation_project", ...input });
+  }
+  getProjectKnowledge(input: { userId: number; projectId: number }): Promise<unknown> {
+    return this.call({ operation: "get_project_knowledge", ...input });
+  }
+  readProjectDocument(input: { userId: number; projectId: number; path: string; version?: number }): Promise<unknown> {
+    return this.call({ operation: "read_project_document", ...input });
+  }
+  saveProjectDocument(input: {
+    userId: number;
+    projectId: number;
+    path: string;
+    expectedVersion: number;
+    content: string;
+    state?: "proposal" | "confirmed";
+    conversationId?: number;
+    requestId: string;
+  }): Promise<unknown> {
+    return this.call({ operation: "save_project_document", ...input });
+  }
+  reviewProjectDocument(input: {
+    userId: number;
+    projectId: number;
+    path: string;
+    expectedVersion: number;
+    state: "proposal" | "confirmed" | "locked";
+    requestId: string;
+  }): Promise<unknown> {
+    return this.call({ operation: "review_project_document", ...input });
+  }
+  searchProjectHistory(input: { userId: number; projectId: number; query: string; conversationId?: number; limit?: number }): Promise<unknown> {
+    return this.call({ operation: "search_project_history", ...input });
+  }
+
+  private async call(body: Record<string, unknown>): Promise<unknown> {
+    const base = this.env.AGENT_SERVICE_URL?.trim();
+    const token = await resolveOutgoingServiceToken(this.env.AGENT_SERVICE_TOKEN, this.env.CLUSTER_INTERNAL_SECRET, "agent")
+      ?? this.env.INTERNAL_SERVICE_TOKEN;
+    if (!base || !token) throw new PlatformMcpPortError(503, "Agent workspace service is not configured");
+    let url: URL;
+    try { url = new URL("/internal/platform-integration/mcp/agent", base); }
+    catch { throw new PlatformMcpPortError(503, "Agent workspace service URL is invalid"); }
+    if (url.username || url.password || url.search || url.hash
+      || (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname)))) {
+      throw new PlatformMcpPortError(503, "Agent workspace service must use HTTPS");
+    }
+    let response: Response;
+    try {
+      response = await fetchWithServiceBinding(this.env.AGENT_SERVICE, url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-dinqor-service-token": token },
+        body: JSON.stringify(body),
+        redirect: "manual",
+        signal: AbortSignal.timeout(15_000),
+      }, this.fetcher);
+    } catch {
+      throw new PlatformMcpPortError(503, "Agent workspace service is temporarily unavailable");
+    }
+    const payload = await readJsonWithinLimit(response);
+    if (!response.ok) {
+      const message = isObject(payload) && typeof payload.message === "string" && payload.message.length <= 300
+        ? payload.message
+        : "Agent workspace service rejected the MCP operation";
+      throw new PlatformMcpPortError(response.status, message);
+    }
+    return payload;
   }
 }
 

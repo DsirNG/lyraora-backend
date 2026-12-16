@@ -137,3 +137,84 @@ test("MCP exposes the WeChat Official Account server with its own identity and s
   assert.deepEqual(value.calls.find((call) => call[0] === "sync")[1],
     { userId: 22, postId: 91, platform: "wechat_mp", force: true });
 });
+
+test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform publishing tools with per-scope isolation", async () => {
+  const workspaceCalls = [];
+  const principalByToken = new Map([
+    ["all", {
+      userId: 88,
+      clientId: "claude-code",
+      scopes: [
+        "workspace:read", "workspace:write",
+        "blog:read", "blog:write",
+        "csdn:status", "csdn:publish",
+        "juejin:status", "juejin:publish",
+        "wechat_mp:status", "wechat_mp:publish",
+        "publish:dual",
+      ],
+    }],
+    ["readOnly", { userId: 88, clientId: "reader", scopes: ["workspace:read"] }],
+  ]);
+  const oauth = {
+    async authenticateBearer(value) {
+      return value?.startsWith("Bearer ") ? principalByToken.get(value.slice(7)) ?? null : null;
+    },
+    publicBaseUrl() { return "https://api.xiaodongding.dpdns.org"; },
+  };
+  const workspace = {
+    async listConversations(input) { workspaceCalls.push(["listConversations", input]); return { items: [{ id: 12, title: "第一集分镜" }] }; },
+    async getConversation(input) { workspaceCalls.push(["getConversation", input]); return { conversation: { id: input.conversationId }, messages: [] }; },
+    async listProjects(input) { workspaceCalls.push(["listProjects", input]); return { items: [{ id: 5, name: "赛博山海经" }] }; },
+    async createProject(input) { workspaceCalls.push(["createProject", input]); return { id: 6, name: input.name }; },
+    async bindConversationProject(input) { workspaceCalls.push(["bindConversationProject", input]); return { id: input.conversationId, projectId: input.projectId }; },
+    async getProjectKnowledge(input) { workspaceCalls.push(["getProjectKnowledge", input]); return { project: { id: input.projectId }, documents: [], files: [], galleries: [] }; },
+    async readProjectDocument(input) { workspaceCalls.push(["readProjectDocument", input]); return { document: { path: input.path, version: 1, content: "# EP01" } }; },
+    async saveProjectDocument(input) { workspaceCalls.push(["saveProjectDocument", input]); return { revision: { path: input.path, version: input.expectedVersion + 1, state: input.state } }; },
+    async reviewProjectDocument(input) { workspaceCalls.push(["reviewProjectDocument", input]); return { revision: { path: input.path, version: input.expectedVersion, state: input.state } }; },
+    async searchProjectHistory(input) { workspaceCalls.push(["searchProjectHistory", input]); return { hits: [] }; },
+  };
+  const service = new PlatformMcpService(
+    { async list() { return { records: [] }; }, async get() { return { id: 1 }; }, async create() { return { id: 700 }; }, async update() { return { id: 1 }; }, async delete() {} },
+    { async sync(input) { return { ...input, externalId: "ext-1", url: "https://example.com/1" }; } },
+    { async flatPoints() { return 0; }, async charge() {} },
+    { async status() { return { status: "AUTHORIZED" }; } },
+    { unified: true },
+    workspace,
+  );
+
+  const initRes = await handleMcpTransportRequest(request("/mcp", "initialize", 1, {}, "all"), oauth, service);
+  assert.equal((await initRes.json()).result.serverInfo.name, "dinqorai-mcp");
+
+  const listRes = await handleMcpTransportRequest(request("/mcp", "tools/list", 2, {}, "all"), oauth, service);
+  const toolNames = (await listRes.json()).result.tools.map((t) => t.name);
+  assert.equal(toolNames.length, 25);
+  for (const expected of [
+    "list_conversations", "get_conversation", "list_projects", "create_project",
+    "bind_conversation_project", "get_project_knowledge", "read_project_document",
+    "save_project_document", "review_project_document", "search_project_history",
+    "list_posts", "publish_post", "sync_post_to_csdn", "sync_post_to_juejin",
+    "sync_post_to_wechat_mp", "publish_to_both",
+  ]) {
+    assert.ok(toolNames.includes(expected), `missing unified tool ${expected}`);
+  }
+
+  const convsRes = await handleMcpTransportRequest(request("/mcp", "tools/call", 3, {
+    name: "list_conversations", arguments: { projectId: 5 },
+  }, "readOnly"), oauth, service);
+  assert.equal((await convsRes.json()).result.structuredContent.ok, true);
+  assert.deepEqual(workspaceCalls[0], ["listConversations", { userId: 88, page: 1, size: 20, search: "", projectId: 5 }]);
+
+  const writeDenied = await handleMcpTransportRequest(request("/mcp", "tools/call", 4, {
+    name: "save_project_document",
+    arguments: { projectId: 5, path: "episodes/ep02.md", expectedVersion: 0, content: "# 第二集" },
+  }, "readOnly"), oauth, service);
+  assert.equal((await writeDenied.json()).result.isError, true);
+
+  const writeOk = await handleMcpTransportRequest(request("/mcp", "tools/call", 5, {
+    name: "save_project_document",
+    arguments: { projectId: 5, path: "episodes/ep02.md", expectedVersion: 0, content: "# 第二集完整剧本", state: "confirmed" },
+  }, "all"), oauth, service);
+  const writeBody = await writeOk.json();
+  assert.equal(writeBody.result.structuredContent.ok, true);
+  assert.equal(writeBody.result.structuredContent.revision.version, 1);
+});

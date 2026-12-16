@@ -27,6 +27,7 @@ import { handleAgentSkillRequest } from "./controllers/agent-skill-controller.js
 import { handleAgentPluginOAuthCallbackRequest, handleAgentPluginRequest } from "./controllers/agent-plugin-controller.js";
 import { handleAgentMemoryRequest } from "./controllers/agent-memory-controller.js";
 import { handleAgentMcpRequest } from "./controllers/agent-mcp-controller.js";
+import { handleAgentMcpWorkspaceRequest } from "./controllers/agent-mcp-workspace-controller.js";
 import { handleAgentWebSettingsRequest } from "./controllers/agent-web-settings-controller.js";
 import { CoreAuthMapper } from "./mappers/core-auth-mapper.js";
 import { D1AgentConversationMapper } from "./mappers/d1-agent-conversation-mapper.js";
@@ -112,10 +113,18 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   if (memoryResponse) return memoryResponse;
 
   const projectKnowledgeService = new ProjectKnowledgeService(new D1ProjectKnowledgeMapper(env.DB), graph.contentMedia);
+  const conversationService = new AgentConversationService(new D1AgentConversationMapper(env.DB, historyOnly), graph.attachmentService, env.AGENT_MEDIA_PUBLIC_BASE_URL, new OssAgentImageUrlMapper(env));
+  const internalMcpWorkspace = await handleAgentMcpWorkspaceRequest(
+    request,
+    env.DB,
+    conversationService,
+    projectKnowledgeService,
+  );
+  if (internalMcpWorkspace) return internalMcpWorkspace;
+
   const projectKnowledgeResponse = await handleAgentProjectKnowledgeRequest(request, projectKnowledgeService, resolveUser);
   if (projectKnowledgeResponse) return projectKnowledgeResponse;
 
-  const conversationService = new AgentConversationService(new D1AgentConversationMapper(env.DB, historyOnly), graph.attachmentService, env.AGENT_MEDIA_PUBLIC_BASE_URL, new OssAgentImageUrlMapper(env));
   return handleAgentConversationRequest(request, conversationService, resolveUser);
 });
 

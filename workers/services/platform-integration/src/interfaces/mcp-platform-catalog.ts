@@ -6,7 +6,7 @@
  * here plus its own tool list. Keeping the flag name next to the path prevents the two from drifting
  * apart, which is how a server ends up reachable but permanently disabled.</p>
  */
-export const MCP_SERVER_KEYS = ["blog", "csdn", "juejin", "wechat_mp", "dual"] as const;
+export const MCP_SERVER_KEYS = ["unified", "blog", "csdn", "juejin", "wechat_mp", "dual"] as const;
 
 export type McpServerKey = typeof MCP_SERVER_KEYS[number];
 
@@ -24,8 +24,27 @@ export interface McpServerDefinition {
 
 export const MCP_SERVERS: readonly McpServerDefinition[] = [
   {
+    key: "unified",
+    paths: ["/mcp"],
+    flag: "MCP_UNIFIED_ENABLED",
+    scopes: [
+      "workspace:read",
+      "workspace:write",
+      "blog:read",
+      "blog:write",
+      "csdn:status",
+      "csdn:publish",
+      "juejin:status",
+      "juejin:publish",
+      "wechat_mp:status",
+      "wechat_mp:publish",
+      "publish:dual",
+    ],
+    serverName: "dinqorai-mcp",
+  },
+  {
     key: "blog",
-    paths: ["/mcp", "/api/mcp"],
+    paths: ["/api/mcp"],
     flag: "MCP_BLOG_ENABLED",
     scopes: ["blog:read", "blog:write"],
     serverName: "xander-blog",

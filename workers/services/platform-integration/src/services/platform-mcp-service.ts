@@ -1,5 +1,10 @@
 import type { PublishingPlatform } from "../interfaces/platform-credential-repository.js";
-import type { PlatformMcpBillingPort, PlatformMcpBlogPort, PlatformMcpPublicationPort } from "../interfaces/platform-mcp-ports.js";
+import type {
+  PlatformMcpBillingPort,
+  PlatformMcpBlogPort,
+  PlatformMcpPublicationPort,
+  PlatformMcpWorkspacePort,
+} from "../interfaces/platform-mcp-ports.js";
 import { PlatformMcpPortError } from "../interfaces/platform-mcp-ports.js";
 import { mcpServerFor, type McpServerKey } from "../interfaces/mcp-platform-catalog.js";
 import type { PlatformCredentialService } from "./platform-credential-service.js";
@@ -29,17 +34,115 @@ export class PlatformMcpService {
     private readonly publication: PlatformMcpPublicationPort,
     private readonly billing: PlatformMcpBillingPort,
     private readonly credentials: PlatformCredentialService,
-    private readonly enabled: Record<McpServerKey, boolean>,
+    private readonly enabled: Partial<Record<McpServerKey, boolean>>,
+    private readonly workspace?: PlatformMcpWorkspacePort,
   ) {}
 
   isEnabled(path: string): boolean {
     const server = mcpServerFor(path);
-    return server ? this.enabled[server.key] : false;
+    if (!server) return false;
+    if (server.key === "unified") {
+      return this.enabled.unified === true || (this.enabled.unified === undefined && this.enabled.blog === true);
+    }
+    return Boolean(this.enabled[server.key]);
   }
 
   tools(path: string): McpToolDefinition[] {
     const server = mcpServerFor(path);
     if (!server) return [];
+    const workspaceTools: McpToolDefinition[] = [
+      {
+        name: "list_conversations",
+        description: "Lists the authorized user's DinQorAI Agent conversations (supports keyword search and filtering by projectId) so external agents can discover and continue prior work.",
+        inputSchema: schema({
+          page: { type: "integer", minimum: 1 },
+          size: { type: "integer", minimum: 1, maximum: 50 },
+          search: { type: "string" },
+          projectId: { type: "integer", minimum: 1 },
+        }),
+      },
+      {
+        name: "get_conversation",
+        description: "Reads messages, compaction handoff summary, and deliverables of one DinQorAI Agent conversation by conversationId.",
+        inputSchema: schema({
+          conversationId: { type: "integer", minimum: 1 },
+          limit: { type: "integer", minimum: 1, maximum: 80 },
+          offset: { type: "integer", minimum: 0 },
+          includeTraces: { type: "boolean" },
+        }, ["conversationId"]),
+      },
+      {
+        name: "list_projects",
+        description: "Lists the authorized user's creative/series projects in DinQorAI.",
+        inputSchema: schema({
+          page: { type: "integer", minimum: 1 },
+        }),
+      },
+      {
+        name: "create_project",
+        description: "Creates a new project folder in DinQorAI for organizing series episodes, knowledge documents, and related conversations.",
+        inputSchema: schema({
+          name: { type: "string" },
+        }, ["name"]),
+      },
+      {
+        name: "bind_conversation_project",
+        description: "Assigns a conversation into a project folder (or unbinds it when projectId is null) to organize episode chats.",
+        inputSchema: schema({
+          conversationId: { type: "integer", minimum: 1 },
+          projectId: { type: ["integer", "null"] },
+        }, ["conversationId"]),
+      },
+      {
+        name: "get_project_knowledge",
+        description: "Returns a project's complete knowledge base overview: document directory (paths, latest versions, proposal/confirmed/locked states, excerpts), uploaded/sandbox files, and episode image galleries.",
+        inputSchema: schema({
+          projectId: { type: "integer", minimum: 1 },
+        }, ["projectId"]),
+      },
+      {
+        name: "read_project_document",
+        description: "Reads the full Markdown content, version history, and referenced media assets of a project knowledge document (such as worldview settings, character sheets, or episode scripts).",
+        inputSchema: schema({
+          projectId: { type: "integer", minimum: 1 },
+          path: { type: "string" },
+          version: { type: "integer", minimum: 1 },
+        }, ["projectId", "path"]),
+      },
+      {
+        name: "save_project_document",
+        description: "Creates (expectedVersion=0) or updates (expectedVersion=current version) a Markdown document or episode script in a project's knowledge base (e.g. 'episodes/ep01.md').",
+        inputSchema: schema({
+          projectId: { type: "integer", minimum: 1 },
+          path: { type: "string" },
+          expectedVersion: { type: "integer", minimum: 0 },
+          content: { type: "string" },
+          contentBase64: { type: "string", description: "UTF-8 Markdown content encoded as Base64." },
+          state: { type: "string", enum: ["proposal", "confirmed"] },
+          conversationId: { type: "integer", minimum: 1 },
+        }, ["projectId", "path", "expectedVersion"]),
+      },
+      {
+        name: "review_project_document",
+        description: "Updates a project knowledge document version's state to proposal, confirmed, or locked to finalize an episode or setting.",
+        inputSchema: schema({
+          projectId: { type: "integer", minimum: 1 },
+          path: { type: "string" },
+          expectedVersion: { type: "integer", minimum: 1 },
+          state: { type: "string", enum: ["proposal", "confirmed", "locked"] },
+        }, ["projectId", "path", "expectedVersion", "state"]),
+      },
+      {
+        name: "search_project_history",
+        description: "Searches historical dialogue excerpts across all conversations bound to a project.",
+        inputSchema: schema({
+          projectId: { type: "integer", minimum: 1 },
+          query: { type: "string" },
+          conversationId: { type: "integer", minimum: 1 },
+          limit: { type: "integer", minimum: 1, maximum: 15 },
+        }, ["projectId"]),
+      },
+    ];
     const blogRead: McpToolDefinition[] = [
       { name: "list_posts", description: "Lists the authorized user's blog posts for topic deduplication and context selection.", inputSchema: schema({
         page: { type: "integer", minimum: 1 }, size: { type: "integer", minimum: 1, maximum: 10 }, search: { type: "string" },
@@ -59,12 +162,11 @@ export class PlatformMcpService {
         postId: { type: "integer" }, confirm: { type: "boolean" },
       }, ["postId", "confirm"]) },
     ];
-    if (server.key === "blog") return [...blogRead, ...blogWrite];
-    if (server.key === "csdn") return [
+    const csdnTools: McpToolDefinition[] = [
       { name: "get_csdn_auth_status", description: "Returns whether the current user has authorized CSDN sync.", inputSchema: schema({}) },
       { name: "sync_post_to_csdn", description: "Synchronizes one owned blog post to CSDN.", inputSchema: schema({ postId: { type: "integer" } }, ["postId"]) },
     ];
-    if (server.key === "juejin") return [
+    const juejinTools: McpToolDefinition[] = [
       { name: "get_juejin_auth_status", description: "Returns whether the current user has an active Juejin account binding.", inputSchema: schema({}) },
       { name: "publish_article_to_juejin", description: "Creates a local draft and publishes it to the bound Juejin account.", inputSchema: schema({
         title: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" },
@@ -76,7 +178,7 @@ export class PlatformMcpService {
         juejinTagIds: { type: "array", items: { type: "string" } },
       }, ["postId"]) },
     ];
-    if (server.key === "wechat_mp") return [
+    const wechatTools: McpToolDefinition[] = [
       { name: "get_wechat_mp_auth_status", description: "Returns whether the current user has bound a WeChat Official Account and how drafts are delivered.", inputSchema: schema({}) },
       { name: "sync_post_to_wechat_mp", description: "Synchronizes one owned blog post into the bound WeChat Official Account draft box. Set force=true to update an existing draft instead of skipping.", inputSchema: schema({
         postId: { type: "integer" }, force: { type: "boolean" },
@@ -86,18 +188,28 @@ export class PlatformMcpService {
         summary: { type: "string" }, force: { type: "boolean" },
       }, ["title"]) },
     ];
-    if (server.key === "dual") return [
+    const dualTools: McpToolDefinition[] = [
       { name: "publish_to_both", description: "Publishes one article to the local blog and its bound CSDN account.", inputSchema: schema({
         title: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" },
         summary: { type: "string" }, categoryId: { type: "string" }, tags: { type: "array", items: { type: "string" } },
       }, ["title"]) },
     ];
+    if (server.key === "unified") {
+      return [...workspaceTools, ...blogRead, ...blogWrite, ...csdnTools, ...juejinTools, ...wechatTools, ...dualTools];
+    }
+    if (server.key === "blog") return [...blogRead, ...blogWrite];
+    if (server.key === "csdn") return csdnTools;
+    if (server.key === "juejin") return juejinTools;
+    if (server.key === "wechat_mp") return wechatTools;
+    if (server.key === "dual") return dualTools;
     return [];
   }
 
   async call(path: string, principal: McpPrincipal, callId: string | number, name: string, args: Record<string, unknown>) {
     if (!this.isEnabled(path)) throw new McpToolError("MCP_DISABLED", "This MCP server is disabled");
     switch (mcpServerFor(path)?.key) {
+      case "unified":
+        return this.callUnified(principal, callId, name, args);
       case "blog":
         return this.callBlog(principal, callId, name, args);
       case "csdn":
@@ -111,6 +223,183 @@ export class PlatformMcpService {
       default:
         throw new McpToolError("UNKNOWN_SERVER", "Unknown MCP server");
     }
+  }
+
+  private callUnified(principal: McpPrincipal, callId: string | number, name: string, args: Record<string, unknown>) {
+    if ([
+      "list_conversations",
+      "get_conversation",
+      "list_projects",
+      "create_project",
+      "bind_conversation_project",
+      "get_project_knowledge",
+      "read_project_document",
+      "save_project_document",
+      "review_project_document",
+      "search_project_history",
+    ].includes(name)) {
+      return this.callWorkspace(principal, callId, name, args);
+    }
+    if (["list_posts", "get_post", "create_draft", "publish_post", "update_post", "delete_post"].includes(name)) {
+      return this.callBlog(principal, callId, name, args);
+    }
+    if (["get_csdn_auth_status", "sync_post_to_csdn"].includes(name)) {
+      return this.callCsdn(principal, callId, name, args);
+    }
+    if (["get_juejin_auth_status", "publish_article_to_juejin", "sync_post_to_juejin"].includes(name)) {
+      return this.callJuejin(principal, callId, name, args);
+    }
+    if (["get_wechat_mp_auth_status", "sync_post_to_wechat_mp", "publish_article_to_wechat_mp"].includes(name)) {
+      return this.callWechatMp(principal, callId, name, args);
+    }
+    if (name === "publish_to_both") {
+      return this.callDual(principal, callId, name, args);
+    }
+    throw new McpToolError("UNKNOWN_TOOL", `Unknown tool: ${name}`);
+  }
+
+  private async callWorkspace(principal: McpPrincipal, callId: string | number, name: string, args: Record<string, unknown>) {
+    if (!this.workspace || typeof this.workspace.listConversations !== "function") {
+      throw new McpToolError("WORKSPACE_UNAVAILABLE", "Agent workspace service is not configured");
+    }
+    if (name === "list_conversations") {
+      this.requireScope(principal, "workspace:read");
+      const projectId = args.projectId === undefined || args.projectId === null
+        ? undefined
+        : positiveIdArg(args.projectId, "projectId");
+      const data = await this.workspace.listConversations({
+        userId: principal.userId,
+        page: integerArg(args.page, 1, 1_000),
+        size: integerArg(args.size, 20, 50),
+        search: stringArg(args.search, "", 100),
+        ...(projectId ? { projectId } : {}),
+      });
+      return result({ ok: true, ...(isRecord(data) ? data : { data }) });
+    }
+    if (name === "get_conversation") {
+      this.requireScope(principal, "workspace:read");
+      const conversationId = positiveIdArg(args.conversationId, "conversationId");
+      const limit = args.limit === undefined ? undefined : integerArg(args.limit, 40, 80);
+      const offset = args.offset === undefined ? undefined : nonNegativeIntegerArg(args.offset, "offset");
+      const data = await this.workspace.getConversation({
+        userId: principal.userId,
+        conversationId,
+        ...(limit !== undefined ? { limit } : {}),
+        ...(offset !== undefined ? { offset } : {}),
+        ...(args.includeTraces === true ? { includeTraces: true } : {}),
+      });
+      return result({ ok: true, ...(isRecord(data) ? data : { data }) });
+    }
+    if (name === "list_projects") {
+      this.requireScope(principal, "workspace:read");
+      const data = await this.workspace.listProjects({
+        userId: principal.userId,
+        page: integerArg(args.page, 1, 1_000),
+      });
+      return result({ ok: true, ...(isRecord(data) ? data : { data }) });
+    }
+    if (name === "create_project") {
+      this.requireScope(principal, "workspace:write");
+      const projectName = stringArg(args.name, "", 80, true).trim();
+      const project = await this.workspace.createProject({ userId: principal.userId, name: projectName });
+      return result({ ok: true, project });
+    }
+    if (name === "bind_conversation_project") {
+      this.requireScope(principal, "workspace:write");
+      const conversationId = positiveIdArg(args.conversationId, "conversationId");
+      const projectId = args.projectId === null || args.projectId === undefined || args.projectId === 0
+        ? null
+        : positiveIdArg(args.projectId, "projectId");
+      const binding = await this.workspace.bindConversationProject({
+        userId: principal.userId,
+        conversationId,
+        projectId,
+      });
+      return result({ ok: true, ...(isRecord(binding) ? binding : { binding }) });
+    }
+    if (name === "get_project_knowledge") {
+      this.requireScope(principal, "workspace:read");
+      const projectId = positiveIdArg(args.projectId, "projectId");
+      const overview = await this.workspace.getProjectKnowledge({ userId: principal.userId, projectId });
+      return result({ ok: true, ...(isRecord(overview) ? overview : { overview }) });
+    }
+    if (name === "read_project_document") {
+      this.requireScope(principal, "workspace:read");
+      const projectId = positiveIdArg(args.projectId, "projectId");
+      const docPath = stringArg(args.path, "", 160, true).trim();
+      const version = args.version === undefined || args.version === null
+        ? undefined
+        : positiveIdArg(args.version, "version");
+      const doc = await this.workspace.readProjectDocument({
+        userId: principal.userId,
+        projectId,
+        path: docPath,
+        ...(version !== undefined ? { version } : {}),
+      });
+      return result({ ok: true, ...(isRecord(doc) ? doc : { document: doc }) });
+    }
+    if (name === "save_project_document") {
+      this.requireScope(principal, "workspace:write");
+      const projectId = positiveIdArg(args.projectId, "projectId");
+      const docPath = stringArg(args.path, "", 160, true).trim();
+      const expectedVersion = nonNegativeIntegerArg(args.expectedVersion, "expectedVersion");
+      const content = readContent(args);
+      if (content.length > 32_000) {
+        throw new McpToolError("INVALID_ARGUMENT", "project document content must be at most 32000 characters");
+      }
+      const state = args.state === "confirmed" ? "confirmed" : "proposal";
+      const conversationId = args.conversationId === undefined || args.conversationId === null
+        ? undefined
+        : positiveIdArg(args.conversationId, "conversationId");
+      const saved = await this.workspace.saveProjectDocument({
+        userId: principal.userId,
+        projectId,
+        path: docPath,
+        expectedVersion,
+        content,
+        state,
+        ...(conversationId !== undefined ? { conversationId } : {}),
+        requestId: await this.idempotencyKey(principal, callId),
+      });
+      return result({ ok: true, ...(isRecord(saved) ? saved : { saved }) });
+    }
+    if (name === "review_project_document") {
+      this.requireScope(principal, "workspace:write");
+      const projectId = positiveIdArg(args.projectId, "projectId");
+      const docPath = stringArg(args.path, "", 160, true).trim();
+      const expectedVersion = positiveIdArg(args.expectedVersion, "expectedVersion");
+      const state = args.state;
+      if (state !== "proposal" && state !== "confirmed" && state !== "locked") {
+        throw new McpToolError("INVALID_ARGUMENT", "state must be proposal, confirmed, or locked");
+      }
+      const reviewed = await this.workspace.reviewProjectDocument({
+        userId: principal.userId,
+        projectId,
+        path: docPath,
+        expectedVersion,
+        state,
+        requestId: await this.idempotencyKey(principal, callId),
+      });
+      return result({ ok: true, ...(isRecord(reviewed) ? reviewed : { reviewed }) });
+    }
+    if (name === "search_project_history") {
+      this.requireScope(principal, "workspace:read");
+      const projectId = positiveIdArg(args.projectId, "projectId");
+      const query = stringArg(args.query, "", 120);
+      const conversationId = args.conversationId === undefined || args.conversationId === null
+        ? undefined
+        : positiveIdArg(args.conversationId, "conversationId");
+      const limit = args.limit === undefined ? undefined : integerArg(args.limit, 8, 15);
+      const hits = await this.workspace.searchProjectHistory({
+        userId: principal.userId,
+        projectId,
+        query,
+        ...(conversationId !== undefined ? { conversationId } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      });
+      return result({ ok: true, ...(isRecord(hits) ? hits : { hits }) });
+    }
+    throw new McpToolError("UNKNOWN_TOOL", `Unknown workspace tool: ${name}`);
   }
 
   private async callBlog(principal: McpPrincipal, callId: string | number, name: string, args: Record<string, unknown>) {
@@ -319,8 +608,18 @@ function result(data: Record<string, unknown>, isError = false) {
   return { structuredContent: data, content: [{ type: "text" as const, text: JSON.stringify(data) }], ...(isError ? { isError: true } : {}) };
 }
 function positiveIntegerArg(value: unknown): number {
+  return positiveIdArg(value, "postId");
+}
+function positiveIdArg(value: unknown, field: string): number {
   if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return value;
-  throw new McpToolError("INVALID_ARGUMENT", "postId must be a positive integer");
+  throw new McpToolError("INVALID_ARGUMENT", `${field} must be a positive integer`);
+}
+function nonNegativeIntegerArg(value: unknown, field: string): number {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  throw new McpToolError("INVALID_ARGUMENT", `${field} must be a non-negative integer`);
+}
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function integerArg(value: unknown, fallback: number, maximum = 50): number {
   if (value === undefined) return fallback;
