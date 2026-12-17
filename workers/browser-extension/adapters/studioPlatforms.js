@@ -220,7 +220,40 @@ function guessImageExt(mimeType = "") {
   return "jpg";
 }
 
-async function syncDouyinImageText(article, { onProgress } = {}) {
+function checkDouyinAbort(signal) {
+  if (signal?.aborted) throw new Error("LOCAL_SYNC_CANCELLED");
+}
+
+async function clickDouyinActionButton(tabId, buttonText, { maxAttempts = 40, signal } = {}) {
+  for (let i = 0; i < maxAttempts; i += 1) {
+    checkDouyinAbort(signal);
+    const clicked = await runInTab(
+      tabId,
+      (targetText) => {
+        const buttons = [...document.querySelectorAll("button")];
+        const btn = buttons.find((el) => {
+          const text = (el.textContent || "").trim();
+          if (text !== targetText) return false;
+          const style = window.getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden") return false;
+          if (el.disabled || el.getAttribute("aria-disabled") === "true") return false;
+          if (el.className && /disabled/i.test(String(el.className))) return false;
+          return true;
+        });
+        if (!btn) return { clicked: false };
+        btn.click();
+        return { clicked: true, url: window.location.href };
+      },
+      [buttonText],
+    ).catch(() => null);
+    if (clicked?.clicked) return clicked;
+    await delay(500);
+  }
+  return { clicked: false };
+}
+
+async function syncDouyinImageText(article, { mode = "draft", onProgress, signal } = {}) {
+  checkDouyinAbort(signal);
   onProgress?.({ stage: "checking_auth", message: "正在验证抖音创作服务平台登录状态…" });
   const assistCookie = await getCookieValue("douyin.com", "passport_assist_user");
   const sessionCookie =
@@ -228,6 +261,7 @@ async function syncDouyinImageText(article, { onProgress } = {}) {
     (await getCookieValue("douyin.com", "sessionid")) ||
     (await getCookieValue("douyin.com", "sessionid_ss"));
   if (!sessionCookie) throw new Error("LOCAL_SESSION_MISSING");
+  checkDouyinAbort(signal);
 
   const imageUrls = extractArticleImageUrls(article);
   if (imageUrls.length === 0) {
@@ -237,165 +271,209 @@ async function syncDouyinImageText(article, { onProgress } = {}) {
   onProgress?.({ stage: "opening_editor", message: "正在打开抖音发布图文页面…" });
   const createdTab = await chrome.tabs.create({ url: DOUYIN_IMAGE_UPLOAD_PAGE, active: true });
   const tabId = createdTab.id;
-  await waitForTabComplete(tabId, 30000);
+  try {
+    await waitForTabComplete(tabId, 30000);
+    checkDouyinAbort(signal);
 
-  let uploadInputReady = false;
-  for (let i = 0; i < 30; i += 1) {
-    const check = await runInTab(tabId, () => {
-      const inputs = [...document.querySelectorAll('input[type="file"]')];
-      const imgInput = inputs.find((el) => /image/i.test(el.accept || "")) || inputs[0];
-      if (!imgInput) return { ready: false };
-      window.__dinqorPendingFiles = [];
-      return { ready: true };
-    }).catch(() => null);
-    if (check?.ready) {
-      uploadInputReady = true;
-      break;
-    }
-    await delay(500);
-  }
-  if (!uploadInputReady) {
-    throw new Error("未找到抖音图文上传控件，请确认已在抖音创作服务平台登录后重试");
-  }
-
-  // Download images concurrently (4 at a time), keep original order, then stream into tab one by one.
-  const downloaded = new Array(imageUrls.length).fill(null);
-  let nextIdx = 0;
-  let doneCount = 0;
-  const concurrency = Math.min(4, imageUrls.length);
-  await Promise.all(
-    Array.from({ length: concurrency }, async () => {
-      while (nextIdx < imageUrls.length) {
-        const idx = nextIdx;
-        nextIdx += 1;
-        try {
-          const blob = await downloadImageBlob(imageUrls[idx]);
-          const mimeType = blob.type || "image/jpeg";
-          const base64 = await blobToBase64(blob);
-          downloaded[idx] = {
-            name: `slide-${String(idx + 1).padStart(2, "0")}.${guessImageExt(mimeType)}`,
-            mimeType,
-            base64,
-          };
-        } catch (err) {
-          console.warn("[dinqor-connector] douyin image download failed:", err?.message || err);
-        } finally {
-          doneCount += 1;
-          onProgress?.({
-            stage: "uploading_images",
-            current: doneCount,
-            total: imageUrls.length,
-            message: `准备抖音图文图片 ${doneCount}/${imageUrls.length}`,
-          });
-        }
+    let uploadInputReady = false;
+    for (let i = 0; i < 30; i += 1) {
+      checkDouyinAbort(signal);
+      const check = await runInTab(tabId, () => {
+        const inputs = [...document.querySelectorAll('input[type="file"]')];
+        const imgInput = inputs.find((el) => /image/i.test(el.accept || "")) || inputs[0];
+        if (!imgInput) return { ready: false };
+        window.__dinqorPendingFiles = [];
+        return { ready: true };
+      }).catch(() => null);
+      if (check?.ready) {
+        uploadInputReady = true;
+        break;
       }
-    }),
-  );
-
-  const validFiles = downloaded.filter(Boolean);
-  if (validFiles.length === 0) {
-    throw new Error("文章图片下载失败，无法上传到抖音图文");
-  }
-
-  onProgress?.({ stage: "uploading_images", message: `正在注入 ${validFiles.length} 张图片到抖音发布页…` });
-  for (let i = 0; i < validFiles.length; i += 1) {
-    const file = validFiles[i];
-    await runInTab(
-      tabId,
-      (name, mimeType, base64) => {
-        const bin = atob(base64);
-        const bytes = new Uint8Array(bin.length);
-        for (let k = 0; k < bin.length; k += 1) bytes[k] = bin.charCodeAt(k);
-        if (!Array.isArray(window.__dinqorPendingFiles)) window.__dinqorPendingFiles = [];
-        window.__dinqorPendingFiles.push(new File([bytes], name, { type: mimeType }));
-      },
-      [file.name, file.mimeType, file.base64],
-    );
-  }
-
-  const triggered = await runInTab(tabId, () => {
-    const inputs = [...document.querySelectorAll('input[type="file"]')];
-    const imgInput = inputs.find((el) => /image/i.test(el.accept || "")) || inputs[0];
-    if (!imgInput || !Array.isArray(window.__dinqorPendingFiles) || window.__dinqorPendingFiles.length === 0) {
-      return { ok: false, error: "上传控件不可用" };
+      await delay(500);
     }
-    const dt = new DataTransfer();
-    for (const f of window.__dinqorPendingFiles) dt.items.add(f);
-    window.__dinqorPendingFiles = [];
-    imgInput.files = dt.files;
-    imgInput.dispatchEvent(new Event("input", { bubbles: true }));
-    imgInput.dispatchEvent(new Event("change", { bubbles: true }));
-    return { ok: true, count: dt.files.length };
-  });
-  if (!triggered?.ok) {
-    throw new Error(triggered?.error || "向抖音图文页注入图片失败");
-  }
+    if (!uploadInputReady) {
+      throw new Error("未找到抖音图文上传控件，请确认已在抖音创作服务平台登录后重试");
+    }
 
-  onProgress?.({ stage: "saving_draft", message: "正在等待抖音图文编辑页就绪并填充标题与文案…" });
-  const title = String(article.title || "").trim().slice(0, 20);
-  const desc = buildDouyinImageTextDesc(article);
-
-  for (let i = 0; i < 40; i += 1) {
-    const filled = await runInTab(
-      tabId,
-      (postTitle, postDesc) => {
-        const titleInput =
-          document.querySelector('input[placeholder*="标题"]') ||
-          document.querySelector('input[placeholder*="作品标题"]') ||
-          document.querySelector('input[maxlength="20"]');
-        const descEditor =
-          document.querySelector('.zone-container[contenteditable="true"]') ||
-          document.querySelector('div[contenteditable="true"][data-placeholder]') ||
-          document.querySelector('div[contenteditable="true"]');
-        if (!titleInput && !descEditor) return { filled: false };
-
-        if (titleInput && postTitle) {
-          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-          titleInput.focus();
-          if (setter) setter.call(titleInput, postTitle);
-          else titleInput.value = postTitle;
-          titleInput.dispatchEvent(new Event("input", { bubbles: true }));
-          titleInput.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-        if (descEditor && postDesc) {
-          descEditor.focus();
+    // Download images concurrently (4 at a time), keep original order, then stream into tab one by one.
+    const downloaded = new Array(imageUrls.length).fill(null);
+    let nextIdx = 0;
+    let doneCount = 0;
+    const concurrency = Math.min(4, imageUrls.length);
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        while (nextIdx < imageUrls.length) {
+          checkDouyinAbort(signal);
+          const idx = nextIdx;
+          nextIdx += 1;
           try {
-            document.execCommand("selectAll", false, null);
-            document.execCommand("insertText", false, postDesc);
-          } catch {
-            descEditor.textContent = postDesc;
-            descEditor.dispatchEvent(new Event("input", { bubbles: true }));
+            const blob = await downloadImageBlob(imageUrls[idx]);
+            checkDouyinAbort(signal);
+            const mimeType = blob.type || "image/jpeg";
+            const base64 = await blobToBase64(blob);
+            downloaded[idx] = {
+              name: `slide-${String(idx + 1).padStart(2, "0")}.${guessImageExt(mimeType)}`,
+              mimeType,
+              base64,
+            };
+          } catch (err) {
+            if (err?.message === "LOCAL_SYNC_CANCELLED" || signal?.aborted) {
+              throw new Error("LOCAL_SYNC_CANCELLED");
+            }
+            console.warn("[dinqor-connector] douyin image download failed:", err?.message || err);
+          } finally {
+            doneCount += 1;
+            if (!signal?.aborted) {
+              onProgress?.({
+                stage: "uploading_images",
+                current: doneCount,
+                total: imageUrls.length,
+                message: `准备抖音图文图片 ${doneCount}/${imageUrls.length}`,
+              });
+            }
           }
         }
-        return { filled: true, url: window.location.href };
-      },
-      [title, desc],
-    ).catch(() => null);
-    if (filled?.filled) {
-      return {
-        ok: true,
-        deliveryMode: "editor_autofill",
-        draftOnly: true,
-        url: filled.url || DOUYIN_IMAGE_UPLOAD_PAGE,
-      };
-    }
-    await delay(500);
-  }
+      }),
+    );
+    checkDouyinAbort(signal);
 
-  const finalTab = await chrome.tabs.get(tabId).catch(() => null);
-  return {
-    ok: true,
-    deliveryMode: "editor_autofill",
-    draftOnly: true,
-    url: finalTab?.url || DOUYIN_IMAGE_UPLOAD_PAGE,
-  };
+    const validFiles = downloaded.filter(Boolean);
+    if (validFiles.length === 0) {
+      throw new Error("文章图片下载失败，无法上传到抖音图文");
+    }
+
+    onProgress?.({ stage: "uploading_images", message: `正在注入 ${validFiles.length} 张图片到抖音发布页…` });
+    for (let i = 0; i < validFiles.length; i += 1) {
+      checkDouyinAbort(signal);
+      const file = validFiles[i];
+      await runInTab(
+        tabId,
+        (name, mimeType, base64) => {
+          const bin = atob(base64);
+          const bytes = new Uint8Array(bin.length);
+          for (let k = 0; k < bin.length; k += 1) bytes[k] = bin.charCodeAt(k);
+          if (!Array.isArray(window.__dinqorPendingFiles)) window.__dinqorPendingFiles = [];
+          window.__dinqorPendingFiles.push(new File([bytes], name, { type: mimeType }));
+        },
+        [file.name, file.mimeType, file.base64],
+      );
+    }
+
+    checkDouyinAbort(signal);
+    const triggered = await runInTab(tabId, () => {
+      const inputs = [...document.querySelectorAll('input[type="file"]')];
+      const imgInput = inputs.find((el) => /image/i.test(el.accept || "")) || inputs[0];
+      if (!imgInput || !Array.isArray(window.__dinqorPendingFiles) || window.__dinqorPendingFiles.length === 0) {
+        return { ok: false, error: "上传控件不可用" };
+      }
+      const dt = new DataTransfer();
+      for (const f of window.__dinqorPendingFiles) dt.items.add(f);
+      window.__dinqorPendingFiles = [];
+      imgInput.files = dt.files;
+      imgInput.dispatchEvent(new Event("input", { bubbles: true }));
+      imgInput.dispatchEvent(new Event("change", { bubbles: true }));
+      return { ok: true, count: dt.files.length };
+    });
+    if (!triggered?.ok) {
+      throw new Error(triggered?.error || "向抖音图文页注入图片失败");
+    }
+
+    onProgress?.({ stage: "saving_draft", message: "正在等待抖音图文编辑页就绪并填充标题与文案…" });
+    const title = String(article.title || "").trim().slice(0, 20);
+    const desc = buildDouyinImageTextDesc(article);
+
+    let editorUrl = DOUYIN_IMAGE_UPLOAD_PAGE;
+    for (let i = 0; i < 60; i += 1) {
+      checkDouyinAbort(signal);
+      const filled = await runInTab(
+        tabId,
+        (postTitle, postDesc) => {
+          const titleInput =
+            document.querySelector('input[placeholder*="标题"]') ||
+            document.querySelector('input[placeholder*="作品标题"]') ||
+            document.querySelector('input[maxlength="20"]');
+          const descEditor =
+            document.querySelector('.zone-container[contenteditable="true"]') ||
+            document.querySelector('div[contenteditable="true"][data-placeholder]') ||
+            document.querySelector('div[contenteditable="true"]');
+          if (!titleInput && !descEditor) return { filled: false };
+
+          if (titleInput && postTitle) {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+            titleInput.focus();
+            if (setter) setter.call(titleInput, postTitle);
+            else titleInput.value = postTitle;
+            titleInput.dispatchEvent(new Event("input", { bubbles: true }));
+            titleInput.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          if (descEditor && postDesc) {
+            descEditor.focus();
+            try {
+              document.execCommand("selectAll", false, null);
+              document.execCommand("insertText", false, postDesc);
+            } catch {
+              descEditor.textContent = postDesc;
+              descEditor.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+          }
+          return { filled: true, url: window.location.href };
+        },
+        [title, desc],
+      ).catch(() => null);
+      if (filled?.filled) {
+        editorUrl = filled.url || editorUrl;
+        break;
+      }
+      await delay(500);
+    }
+
+    if (mode === "publish") {
+      onProgress?.({ stage: "publishing", message: "正在等待图片上传完成并自动发布抖音图文…" });
+      await delay(1500);
+      const res = await clickDouyinActionButton(tabId, "发布", { maxAttempts: 60, signal });
+      if (res.clicked) {
+        return {
+          ok: true,
+          deliveryMode: "editor_published",
+          draftOnly: false,
+          url: res.url || editorUrl,
+        };
+      }
+    } else {
+      onProgress?.({ stage: "saving_draft", message: "正在暂存抖音图文草稿…" });
+      await delay(1200);
+      const res = await clickDouyinActionButton(tabId, "暂存离开", { maxAttempts: 40, signal });
+      if (res.clicked) {
+        return {
+          ok: true,
+          deliveryMode: "editor_draft",
+          draftOnly: true,
+          url: res.url || editorUrl,
+        };
+      }
+    }
+
+    const finalTab = await chrome.tabs.get(tabId).catch(() => null);
+    return {
+      ok: true,
+      deliveryMode: "editor_autofill",
+      draftOnly: true,
+      url: finalTab?.url || editorUrl,
+    };
+  } catch (err) {
+    if (err?.message === "LOCAL_SYNC_CANCELLED" || signal?.aborted) {
+      await chrome.tabs.remove(tabId).catch(() => {});
+    }
+    throw err;
+  }
 }
 
-export async function syncDouyin(article, { mode = "draft", format = "imageText", onProgress } = {}) {
+export async function syncDouyin(article, { mode = "draft", format = "imageText", onProgress, signal } = {}) {
   if (format !== "longArticle") {
-    return syncDouyinImageText(article, { onProgress });
+    return syncDouyinImageText(article, { mode, onProgress, signal });
   }
   return withHeaderRules(DOUYIN_RULES, async () => {
+    checkDouyinAbort(signal);
     onProgress?.({ stage: "checking_auth", message: "正在验证抖音创作服务平台登录状态…" });
     const assistCookie = await getCookieValue("douyin.com", "passport_assist_user");
     const sessionCookie =
@@ -403,6 +481,7 @@ export async function syncDouyin(article, { mode = "draft", format = "imageText"
       (await getCookieValue("douyin.com", "sessionid")) ||
       (await getCookieValue("douyin.com", "sessionid_ss"));
     if (!sessionCookie) throw new Error("LOCAL_SESSION_MISSING");
+    checkDouyinAbort(signal);
 
     const tabHandle = await ensureCreatorTab("https://creator.douyin.com/*", "https://creator.douyin.com/", {
       reuseFilter: (t) => !String(t.url || "").includes("/creator-micro/content/post/"),
@@ -412,8 +491,11 @@ export async function syncDouyin(article, { mode = "draft", format = "imageText"
       let sts = null;
       const imageInfoList = [];
       let md = article.markdown || article.html || "";
+      const hasBodyImages = /!\[[^\]]*\]\((https?:\/\/|data:image\/)|<img\b/i.test(md);
+      const hasExplicitCover = Boolean(article.cover && /^(https?:\/\/|data:image\/)/i.test(article.cover));
 
-      if (/!\[[^\]]*\]\((https?:\/\/|data:image\/)|<img\b/i.test(md)) {
+      if (hasBodyImages || hasExplicitCover) {
+        checkDouyinAbort(signal);
         onProgress?.({ stage: "uploading_images", message: "正在申请抖音图片上传凭证…" });
         const authData = await callInDouyinTab(
           tabHandle.tabId,
@@ -423,12 +505,24 @@ export async function syncDouyin(article, { mode = "draft", format = "imageText"
         if (authData?.status_code === 0 && authData?.auth) {
           sts = JSON.parse(authData.auth);
         }
-        if (sts?.AccessKeyID) {
+        if (sts?.AccessKeyID && hasBodyImages) {
           md = await rehostMarkdownImages(md, (u) => uploadDouyinImage(tabHandle.tabId, sts, u, imageInfoList), {
             skipPatterns: ["douyin.com", "snssdk.com", "byteimg.com", "bytedanceapi.com", DOUYIN_SERVICE_ID],
+            signal,
             onImageProgress: (cur, tot) =>
               onProgress?.({ stage: "uploading_images", current: cur, total: tot, message: `上传抖音图片 ${cur}/${tot}` }),
           });
+        }
+      }
+
+      checkDouyinAbort(signal);
+      let coverUri = imageInfoList[0]?.key || "";
+      if (sts?.AccessKeyID && hasExplicitCover) {
+        try {
+          const uploadedCover = await uploadDouyinImage(tabHandle.tabId, sts, article.cover, imageInfoList);
+          if (uploadedCover?.url) coverUri = uploadedCover.url;
+        } catch {
+          // Fall back to first body image if explicit cover fails to upload.
         }
       }
 
@@ -436,6 +530,7 @@ export async function syncDouyin(article, { mode = "draft", format = "imageText"
       const initTimestamp = Math.floor(Date.now() / 1000);
       const title = (article.title || "未命名文章").slice(0, 30);
 
+      checkDouyinAbort(signal);
       onProgress?.({ stage: "saving_draft", message: "正在写入抖音长文草稿箱…" });
       const draftResp = await callInDouyinTab(
         tabHandle.tabId,
@@ -446,11 +541,11 @@ export async function syncDouyin(article, { mode = "draft", format = "imageText"
             common: {
               draft: {
                 title,
-                description: "",
+                description: (article.summary || "").slice(0, 30),
                 long_article: md,
                 image_info: imageInfoList,
-                head_poster: "",
-                poster: "",
+                head_poster: coverUri,
+                poster: coverUri,
                 text_extra: "[]",
                 visibility_type: 0,
                 timing: 0,
@@ -459,7 +554,7 @@ export async function syncDouyin(article, { mode = "draft", format = "imageText"
                 req_type: 0,
               },
             },
-            cover: {},
+            cover: coverUri ? { poster: coverUri } : {},
           },
         },
       );
@@ -468,7 +563,16 @@ export async function syncDouyin(article, { mode = "draft", format = "imageText"
       }
       const draftUrl = `https://creator.douyin.com/creator-micro/content/post/article?enter_from=draft&creation_id=${encodeURIComponent(creationId)}&init_timestamp=${initTimestamp}`;
       if (mode === "publish") {
-        await chrome.tabs.create({ url: draftUrl, active: true }).catch(() => {});
+        onProgress?.({ stage: "publishing", message: "正在打开抖音长文并自动发布…" });
+        const pubTab = await chrome.tabs.create({ url: draftUrl, active: true }).catch(() => null);
+        if (pubTab?.id) {
+          await waitForTabComplete(pubTab.id, 30000);
+          await delay(1500);
+          const pubRes = await clickDouyinActionButton(pubTab.id, "发布", { maxAttempts: 30, signal });
+          if (pubRes.clicked) {
+            return { ok: true, deliveryMode: "editor_published", draftOnly: false, draftId: creationId, url: draftUrl };
+          }
+        }
       }
       return { ok: true, deliveryMode: "api_draft", draftOnly: true, draftId: creationId, url: draftUrl };
     } finally {

@@ -175,7 +175,13 @@ function decodeHtmlEntities(val = "") {
     .replace(/&gt;|&#62;|&#x3e;/gi, ">");
 }
 
-async function runConcurrentUploads(targets, uploadFn, { concurrency = 4, onImageProgress, label = "rehostImages" } = {}) {
+function throwIfAborted(signal) {
+  if (signal?.aborted) {
+    throw new Error("LOCAL_SYNC_CANCELLED");
+  }
+}
+
+async function runConcurrentUploads(targets, uploadFn, { concurrency = 4, onImageProgress, signal, label = "rehostImages" } = {}) {
   const uploadedMap = new Map();
   let nextIndex = 0;
   let completed = 0;
@@ -183,27 +189,33 @@ async function runConcurrentUploads(targets, uploadFn, { concurrency = 4, onImag
 
   const workers = Array.from({ length: workerCount }, async () => {
     while (nextIndex < targets.length) {
+      throwIfAborted(signal);
       const idx = nextIndex;
       nextIndex += 1;
       const src = targets[idx];
       try {
         const res = await uploadFn(src);
+        throwIfAborted(signal);
         if (res?.url) uploadedMap.set(src, res);
       } catch (error) {
+        if (error?.message === "LOCAL_SYNC_CANCELLED" || signal?.aborted) {
+          throw new Error("LOCAL_SYNC_CANCELLED");
+        }
         console.warn(`[dinqor-connector] ${label} failed:`, error?.message || error);
       } finally {
         completed += 1;
-        onImageProgress?.(completed, targets.length);
+        if (!signal?.aborted) onImageProgress?.(completed, targets.length);
       }
     }
   });
 
   await Promise.all(workers);
+  throwIfAborted(signal);
   return uploadedMap;
 }
 
 /** Rehosts all <img src="..."> images inside an HTML string. */
-export async function rehostHtmlImages(html, uploadFn, { skipPatterns = [], onImageProgress, concurrency = 4 } = {}) {
+export async function rehostHtmlImages(html, uploadFn, { skipPatterns = [], onImageProgress, concurrency = 4, signal } = {}) {
   if (!html) return "";
   const imgRegex = /<img\b([^>]*?)\bsrc=(["'])([^"']+)\2([^>]*)>/gi;
   const matches = [...html.matchAll(imgRegex)];
@@ -219,6 +231,7 @@ export async function rehostHtmlImages(html, uploadFn, { skipPatterns = [], onIm
   const uploadedMap = await runConcurrentUploads(targets, uploadFn, {
     concurrency,
     onImageProgress,
+    signal,
     label: "rehostHtmlImages",
   });
 
@@ -237,7 +250,7 @@ export async function rehostHtmlImages(html, uploadFn, { skipPatterns = [], onIm
 }
 
 /** Rehosts all ![alt](url) and inline <img src="url"> images inside a Markdown string. */
-export async function rehostMarkdownImages(markdown, uploadFn, { skipPatterns = [], onImageProgress, concurrency = 4 } = {}) {
+export async function rehostMarkdownImages(markdown, uploadFn, { skipPatterns = [], onImageProgress, concurrency = 4, signal } = {}) {
   if (!markdown) return "";
   const mdImgRegex = /!\[([^\]]*)\]\((https?:\/\/[^)\s]+|data:image\/[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\)/gi;
   const htmlImgRegex = /<img\b[^>]*?\bsrc=["'](https?:\/\/[^"']+|data:image\/[^"']+)["'][^>]*>/gi;
@@ -256,6 +269,7 @@ export async function rehostMarkdownImages(markdown, uploadFn, { skipPatterns = 
   const uploadedMap = await runConcurrentUploads(targets, uploadFn, {
     concurrency,
     onImageProgress,
+    signal,
     label: "rehostMarkdownImages",
   });
 

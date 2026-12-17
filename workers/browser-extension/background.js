@@ -8,13 +8,24 @@ import {
 } from "./config.js";
 import { runLocalPlatformAdapter } from "./adapters/index.js";
 
-const EXTENSION_VERSION = "0.5.4";
+const EXTENSION_VERSION = "0.5.7";
 const TASKS_KEY = "authorizationTasks";
 const LOCAL_AUTH_CACHE_KEY = "localPlatformAuthCache";
 const LOCAL_AUTH_TTL_MS = 3 * 60_000;
 const inFlightTasks = new Set();
+const activeLocalSyncs = new Map();
 const SUPPORTED_PLATFORMS = Object.keys(PLATFORM_URLS);
 let dynamicRuleCounter = 9000;
+
+function cancelLocalSyncTask(requestId) {
+  const controller = activeLocalSyncs.get(requestId);
+  if (controller) {
+    activeLocalSyncs.delete(requestId);
+    controller.abort();
+    return true;
+  }
+  return false;
+}
 
 function isTrustedExtensionOrConnectorSender(sender) {
   const pageUrl = sender?.url ? new URL(sender.url) : null;
@@ -83,6 +94,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch(() => sendResponse({ ok: false }));
     return true;
   }
+  if (message?.type === "CANCEL_LOCAL_SYNC") {
+    const pageUrl = sender.url ? new URL(sender.url) : null;
+    if (pageUrl && isAllowedConnectorOrigin(pageUrl.origin) && typeof message.requestId === "string") {
+      cancelLocalSyncTask(message.requestId);
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
   if (message?.type === "LOCAL_SYNC_ARTICLE") {
     const pageUrl = sender.url ? new URL(sender.url) : null;
     if (!pageUrl || !isAllowedConnectorOrigin(pageUrl.origin)
@@ -93,15 +112,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     const senderTabId = sender.tab?.id;
     const requestId = typeof message.requestId === "string" ? message.requestId : null;
+    const controller = new AbortController();
+    if (requestId) activeLocalSyncs.set(requestId, controller);
     const taskPromise = syncArticleLocally(message.platform, message.article, message.mode, {
       senderTabId,
       requestId,
       format: message.format,
+      signal: controller.signal,
     }).catch((err) => ({
       ok: false,
-      errorCode: "LOCAL_SYNC_FAILED",
-      message: err instanceof Error ? err.message : String(err || "LOCAL_SYNC_FAILED"),
-    }));
+      errorCode: controller.signal.aborted ? "LOCAL_SYNC_CANCELLED" : "LOCAL_SYNC_FAILED",
+      message: controller.signal.aborted
+        ? "已取消同步"
+        : (err instanceof Error ? err.message : String(err || "LOCAL_SYNC_FAILED")),
+    })).finally(() => {
+      if (requestId && activeLocalSyncs.get(requestId) === controller) {
+        activeLocalSyncs.delete(requestId);
+      }
+    });
 
     if (Number.isInteger(senderTabId) && requestId) {
       sendResponse({ ok: true, accepted: true });
@@ -813,7 +841,7 @@ async function checkLocalPlatformsAuth(platforms, forceRefresh = false) {
   return out;
 }
 
-async function syncArticleLocally(platform, article, mode = "draft", { senderTabId, requestId, format } = {}) {
+async function syncArticleLocally(platform, article, mode = "draft", { senderTabId, requestId, format, signal } = {}) {
   const cookieMap = await getPlatformCookiesMap(platform);
   const required = SESSION_COOKIE_NAMES[platform] || [];
   const hasCookie = required.some((name) => Boolean(cookieMap.get(name)));
@@ -842,6 +870,7 @@ async function syncArticleLocally(platform, article, mode = "draft", { senderTab
   return runLocalPlatformAdapter(platform, article, {
     mode: mode === "publish" ? "publish" : "draft",
     format: format === "longArticle" || format === "imageText" ? format : undefined,
+    signal,
     onProgress: notifyProgress,
   });
 }

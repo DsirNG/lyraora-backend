@@ -198,6 +198,10 @@
       sendRuntimeMessage({ type: "CANCEL", taskId: message.taskId });
       return;
     }
+    if (message.type === "CANCEL_LOCAL_SYNC" && typeof message.requestId === "string") {
+      sendRuntimeMessage({ type: "CANCEL_LOCAL_SYNC", requestId: message.requestId });
+      return;
+    }
     if (message.type === "READ_PROFILE" && typeof message.requestId === "string") {
       sendRuntimeMessage({ type: "READ_WECHAT_PROFILE" }, (reply, failed) => {
         const profile = reply?.profile;

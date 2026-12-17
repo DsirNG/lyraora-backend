@@ -42,6 +42,9 @@ export async function runLocalPlatformAdapter(platform, article, options = {}) {
     return await adapter(article, options);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err || "同步失败");
+    if (msg === "LOCAL_SYNC_CANCELLED" || msg.includes("LOCAL_SYNC_CANCELLED") || options?.signal?.aborted) {
+      return { ok: false, errorCode: "LOCAL_SYNC_CANCELLED", message: "已取消同步" };
+    }
     if (msg === "LOCAL_SESSION_MISSING" || msg.includes("LOCAL_SESSION_MISSING")) {
       return { ok: false, errorCode: "LOCAL_SESSION_MISSING", message: "当前浏览器未登录该平台" };
     }
