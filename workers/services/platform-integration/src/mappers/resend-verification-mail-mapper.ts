@@ -18,11 +18,28 @@ function escapeHtml(value: string): string {
   });
 }
 
-function buildPlainText(code: string): string {
-  return `Lyraora 登录验证码\n\n您正在登录 Lyraora，请在登录页面输入以下验证码：\n\n${code}\n\n验证码 ${CODE_EXPIRE_MINUTES} 分钟内有效。\n\n安全提醒：\n· 验证码仅用于本次登录，请勿告诉他人。\n· 请只在 Lyraora 登录页面输入验证码，任何人都不应向您索取这组数字。\n· 如果这不是您发起的操作，请忽略本邮件。\n\n本邮件由 Lyraora 自动发送，请勿直接回复。`;
+const messages = new Map([
+  ["login", { title: "登录验证码", action: "登录 Lyraora", page: "登录" }],
+  ["reset", { title: "重置密码验证码", action: "重置 Lyraora 账号密码", page: "重置密码" }],
+  ["bind", { title: "绑定邮箱验证码", action: "为 Lyraora 账号绑定邮箱", page: "邮箱绑定" }],
+  ["task", { title: "任务通知邮箱验证码", action: "设置 Lyraora 任务通知邮箱", page: "任务通知设置" }],
+]);
+
+function mailCopy(purpose: string) {
+  const { title, action, page } = messages.get(purpose) ??
+    { title: "身份验证码", action: "使用 Lyraora", page: "发起本次验证的" };
+  return {
+    title,
+    intro: `您正在${action}，请输入以下验证码完成身份验证。`,
+    warning: `请勿将验证码告诉任何人，只在${page}页面输入。`,
+  };
 }
 
-function buildHtml(code: string): string {
+function buildPlainText(code: string, copy: ReturnType<typeof mailCopy>): string {
+  return `Lyraora ${copy.title}\n\n${copy.intro}\n\n${code}\n\n验证码 ${CODE_EXPIRE_MINUTES} 分钟内有效。\n\n安全提醒：${copy.warning}若非本人操作，请忽略本邮件。\n\n本邮件由 Lyraora 自动发送，请勿直接回复。`;
+}
+
+function buildHtml(code: string, copy: ReturnType<typeof mailCopy>): string {
   const safeCode = escapeHtml(code);
   return `<!doctype html>
 <html lang="zh-CN">
@@ -30,10 +47,10 @@ function buildHtml(code: string): string {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>Lyraora 登录验证码</title>
+  <title>Lyraora ${copy.title}</title>
 </head>
 <body style="margin:0;padding:0;background:#f5f5f7;color:#1d1d1f;font-family:${FONT};">
-  <div style="display:none;max-height:0;overflow:hidden;">您的 Lyraora 登录验证码是 ${safeCode}，${CODE_EXPIRE_MINUTES} 分钟内有效。</div>
+  <div style="display:none;max-height:0;overflow:hidden;">您的 Lyraora ${copy.title}是 ${safeCode}，${CODE_EXPIRE_MINUTES} 分钟内有效。</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;background:#f5f5f7;">
     <tr><td align="center" style="padding:48px 16px 56px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;border-collapse:collapse;">
@@ -46,12 +63,12 @@ function buildHtml(code: string): string {
           </table>
         </td></tr>
         <tr><td style="border-radius:20px;background:#ffffff;padding:44px 40px 40px;">
-          <h1 style="margin:0;font-size:22px;line-height:30px;font-weight:600;letter-spacing:-.3px;color:#1d1d1f;text-align:center;">登录验证码</h1>
-          <p style="margin:12px 0 0;font-size:14px;line-height:22px;color:#6e6e73;text-align:center;">您正在登录 Lyraora，请输入以下验证码完成身份验证。</p>
+          <h1 style="margin:0;font-size:22px;line-height:30px;font-weight:600;letter-spacing:-.3px;color:#1d1d1f;text-align:center;">${copy.title}</h1>
+          <p style="margin:12px 0 0;font-size:14px;line-height:22px;color:#6e6e73;text-align:center;">${copy.intro}</p>
           <div style="margin:36px 0 0;text-align:center;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:36px;line-height:44px;font-weight:600;letter-spacing:6px;text-indent:6px;color:#1d1d1f;">${safeCode}</div>
           <p style="margin:20px 0 0;font-size:13px;line-height:20px;color:#86868b;text-align:center;">验证码 ${CODE_EXPIRE_MINUTES} 分钟内有效</p>
           <div style="margin:36px 0 0;border-top:1px solid #e8e8ed;padding-top:24px;">
-            <p style="margin:0;font-size:12px;line-height:20px;color:#86868b;text-align:center;">请勿将验证码告诉任何人，只在 Lyraora 登录页面输入。<br>若非本人操作，请忽略本邮件。</p>
+            <p style="margin:0;font-size:12px;line-height:20px;color:#86868b;text-align:center;">${copy.warning}<br>若非本人操作，请忽略本邮件。</p>
           </div>
         </td></tr>
         <tr><td align="center" style="padding:28px 16px 0;font-size:12px;line-height:18px;color:#aeaeb2;">
@@ -72,8 +89,9 @@ export class ResendVerificationMailMapper implements VerificationMailPort {
     return Boolean(this.env.RESEND_API_KEY && this.env.MAIL_FROM);
   }
 
-  async send(email: string, code: string): Promise<boolean> {
+  async send(email: string, code: string, purpose: string): Promise<boolean> {
     if (!this.isConfigured()) return false;
+    const copy = mailCopy(purpose);
     const send = () => fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
@@ -83,9 +101,9 @@ export class ResendVerificationMailMapper implements VerificationMailPort {
       body: JSON.stringify({
         from: this.env.MAIL_FROM,
         to: [email],
-        subject: "【Lyraora】登录验证码",
-        text: buildPlainText(code),
-        html: buildHtml(code),
+        subject: `【Lyraora】${copy.title}`,
+        text: buildPlainText(code, copy),
+        html: buildHtml(code, copy),
       }),
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),

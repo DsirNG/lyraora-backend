@@ -36,7 +36,7 @@ export class TaskEmailService {
     // Notification codes cannot authorize login, another user, or another address.
     const key = "task-email:" + owner.id + ":" + email;
     if (body.action === "code" && email) {
-      if (await this.codes.send(email, key) !== "sent") throw new TaskEmailError(503, "Verification delivery unavailable");
+      if (await this.codes.send(email, key, "task") !== "sent") throw new TaskEmailError(503, "Verification delivery unavailable");
       return { sent: true };
     }
     if (body.action !== "save" || typeof body.completed !== "boolean" || typeof body.failed !== "boolean"

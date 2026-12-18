@@ -64,7 +64,9 @@ async function sendVerificationCode(
     { namespace: "auth-code-ip", identifier: requestIp(request), limit: 20 },
   ]);
   if (limited) return limited;
-  const result = await dependencies.verificationCodes.send(email);
+  const purpose = new URL(request.url).searchParams.get("purpose");
+  const result = await dependencies.verificationCodes.send(email, email,
+    purpose === "login" || purpose === "reset" || purpose === "bind" ? purpose : "identity");
   if (result === "sent") return success(null);
   if (result === "unconfigured") return apiError(503, "邮件服务尚未配置");
   return apiError(503, "验证码发送失败，请稍后重试");

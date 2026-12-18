@@ -17,8 +17,8 @@ export class PlatformIntegrationMailMapper implements VerificationMailRepository
     }) === "sent";
   }
 
-  deliver(email: string, code: string): Promise<VerificationMailResult> {
-    return this.send("/internal/mail/verification-code", { email, code });
+  deliver(email: string, code: string, purpose: string): Promise<VerificationMailResult> {
+    return this.send("/internal/mail/verification-code", { email, code, purpose });
   }
 
   private async send(path: string, body: Record<string, string>): Promise<VerificationMailResult> {

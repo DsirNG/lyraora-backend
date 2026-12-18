@@ -9,10 +9,10 @@ export class VerificationCodeService {
     private readonly mail: VerificationMailRepository,
   ) {}
 
-  async send(email: string, storageKey = email): Promise<SendVerificationCodeResult> {
+  async send(email: string, storageKey = email, purpose = "identity"): Promise<SendVerificationCodeResult> {
     const code = String(100_000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900_000);
     await this.codes.save(storageKey, code);
-    const delivery = await this.mail.deliver(email, code);
+    const delivery = await this.mail.deliver(email, code, purpose);
     if (delivery !== "sent") await this.codes.delete(storageKey);
     return delivery;
   }

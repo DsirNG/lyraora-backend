@@ -12,7 +12,7 @@ export class VerificationMailError extends Error {
 export class VerificationMailService {
   constructor(private readonly mail: VerificationMailPort) {}
 
-  async send(emailValue: unknown, codeValue: unknown): Promise<void> {
+  async send(emailValue: unknown, codeValue: unknown, purpose: unknown): Promise<void> {
     const email = typeof emailValue === "string" ? emailValue.trim() : "";
     const code = typeof codeValue === "string" ? codeValue.trim() : "";
     if (email.length > 254 || !EMAIL_PATTERN.test(email) || !/^\d{6}$/.test(code)) {
@@ -20,7 +20,7 @@ export class VerificationMailService {
     }
     if (!this.mail.isConfigured()) throw new VerificationMailError(503, "邮件服务尚未配置");
     try {
-      if (!await this.mail.send(email, code)) throw new Error("mail provider rejected delivery");
+      if (!await this.mail.send(email, code, typeof purpose === "string" ? purpose : "identity")) throw new Error("mail provider rejected delivery");
     } catch {
       throw new VerificationMailError(503, "邮件投递暂时失败");
     }

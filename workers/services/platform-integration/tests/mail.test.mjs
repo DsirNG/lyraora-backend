@@ -58,7 +58,7 @@ test("verification mail sends through Resend without logging delivery contents",
   });
 
   const response = await integrationWorker.fetch(
-    request({ email: "alice@example.com", code: "805192" }),
+    request({ email: "alice@example.com", code: "805192", purpose: "login" }),
     environment(),
   );
   assert.equal(response.status, 200);
@@ -71,7 +71,7 @@ test("verification mail sends through Resend without logging delivery contents",
   assert.equal(mail.subject, "【Lyraora】登录验证码");
   assert.match(mail.text, /805192/);
   assert.match(mail.text, /验证码 5 分钟内有效/);
-  assert.match(mail.text, /请勿告诉他人/);
+  assert.match(mail.text, /请勿将验证码告诉任何人/);
   assert.match(mail.html, /<title>Lyraora 登录验证码<\/title>/);
   assert.ok(mail.html.includes('src="https://www.lyraora.com/logo-512.png?v=lyraora2"'));
   assert.match(mail.html, />Lyraora<\/td>/);
@@ -81,6 +81,30 @@ test("verification mail sends through Resend without logging delivery contents",
   assert.match(mail.html, /验证码 5 分钟内有效/);
   assert.match(mail.html, /请勿将验证码告诉任何人/);
   assert.ok(mail.html.includes('href="https://www.lyraora.com"'));
+});
+
+test("verification mail matches the purpose in both formats and falls back safely", async () => {
+  let mail;
+  mock.method(globalThis, "fetch", async (_, init) => {
+    mail = JSON.parse(init.body);
+    return Response.json({ id: "mail" });
+  });
+  const env = environment();
+  for (const [purpose, title, page] of [
+    ["reset", "重置密码验证码", "重置密码"],
+    ["bind", "绑定邮箱验证码", "邮箱绑定"],
+    ["task", "任务通知邮箱验证码", "任务通知设置"],
+    [undefined, "身份验证码", "发起本次验证的"],
+    ["<bad>", "身份验证码", "发起本次验证的"],
+  ]) {
+    const res = await integrationWorker.fetch(request({ email: "alice@example.com", code: "805192", purpose }), env);
+    assert.equal(res.status, 200);
+    assert.equal(mail.subject, `【Lyraora】${title}`);
+    for (const body of [mail.html, mail.text]) {
+      assert.ok(body.includes(title) && body.includes(page + "页面") && body.includes("805192"));
+      assert.doesNotMatch(body, /登录|<bad>/);
+    }
+  }
 });
 
 test("verification mail reports missing configuration and Resend failures safely", async () => {

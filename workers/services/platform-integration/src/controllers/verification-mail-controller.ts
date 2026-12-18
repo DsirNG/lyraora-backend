@@ -22,7 +22,7 @@ export async function handleVerificationMailRequest(
   if (!body || typeof body !== "object" || Array.isArray(body)) return apiError(400, "请求内容格式不正确");
   const data = body as Record<string, unknown>;
   try {
-    await service.send(data.email, data.code);
+    await service.send(data.email, data.code, data.purpose);
     return jsonResponse({ sent: true });
   } catch (error) {
     return error instanceof VerificationMailError
