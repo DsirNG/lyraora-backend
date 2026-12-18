@@ -30,6 +30,7 @@ export const MCP_SERVERS: readonly McpServerDefinition[] = [
     scopes: [
       "workspace:read",
       "workspace:write",
+      "mail:notify",
       "blog:read",
       "blog:write",
       "csdn:status",

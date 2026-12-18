@@ -240,7 +240,9 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
 
   const listRes = await handleMcpTransportRequest(request("/mcp", "tools/list", 2, {}, "all"), oauth, service);
   const toolNames = (await listRes.json()).result.tools.map((t) => t.name);
-  assert.equal(toolNames.length, 27);
+  assert.equal(toolNames.length, 29);
+  assert.ok(toolNames.includes("notify_task_failed"));
+  assert.ok(toolNames.includes("notify_task_completed"));
   for (const expected of [
     "list_conversations", "get_conversation", "list_projects", "create_project",
     "bind_conversation_project", "get_project_knowledge", "read_project_document",
@@ -335,4 +337,60 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
   assert.equal(uploadBody.result.structuredContent.ok, true);
   assert.equal(uploadBody.result.structuredContent.assetId, 501);
   assert.deepEqual(uploadCalls, [{ userId: 88, fileName: "slide-01.png", contentType: "image/png", size: 8 }]);
+});
+
+test("completion notifications require consent, restrict recipients and reuse the delivery key", async () => {
+  const calls = [];
+  let status = "SENT";
+  const service = new PlatformMcpService({}, {}, {}, {}, { unified: true }, undefined, undefined, undefined, {
+    async recipient(id, event) { return { enabled: event === "completed", email: id === 42 ? "owner@example.test" : null }; },
+    async send(id, body) { calls.push({ id, body }); return status; },
+  });
+  const owner = { userId: 42, clientId: "agent", scopes: ["mail:notify"] };
+  const args = { taskId: "run-42", title: "Report", summary: "Done" };
+  const invoke = (user, input = args, id = 1) => service.call("/mcp", user, id, "notify_task_completed", input);
+  await assert.rejects(invoke({ ...owner, scopes: ["workspace:write"] }), { code: "INSUFFICIENT_SCOPE" });
+  await assert.rejects(service.call("/mcp", owner, 3, "notify_task_failed", args), { code: "NOTIFICATIONS_DISABLED" });
+  await assert.rejects(invoke({ ...owner, userId: 43 }), { code: "EMAIL_REQUIRED" });
+  for (const extra of [{ recipientEmail: "other@example.test" }, { title: "Hi\nBcc: other" }, { summary: " " }]) {
+    await assert.rejects(invoke(owner, { ...args, ...extra }), { code: "INVALID_ARGUMENT" });
+  }
+  assert.equal(calls.length, 0);
+  const response = await invoke(owner);
+  assert.equal(response.structuredContent.status, "SENT");
+  assert.ok(!JSON.stringify(response).includes("owner@example.test"));
+  await invoke(owner, args, 2);
+  assert.deepEqual(calls[0], calls[1]);
+  assert.equal(calls[0].id, 42);
+  assert.equal(calls[0].body.recipientEmail, "owner@example.test");
+  assert.equal(calls[0].body.clientRequestId, "mcp:run-42");
+  status = "FAILED";
+  assert.equal((await invoke(owner, { ...args, taskId: "run-43" })).isError, true);
+});
+
+test("MCP mail adapters authenticate internal requests and keep the recipient out of results", async () => {
+  const { ContentMcpMapper, CoreMcpBillingMapper } = await import("../.test-build/mappers/content-mcp-mapper.js");
+  const env = {
+    CORE_SERVICE_URL: "https://core.test", CORE_SERVICE_TOKEN: "core-test",
+    CONTENT_AUTOMATION_SERVICE_URL: "https://content.test", CONTENT_AUTOMATION_SERVICE_TOKEN: "content-test",
+  };
+  const fetcher = async (url, init) => {
+    const request = new Request(url, init);
+    const body = await request.json();
+    if (request.url === "https://core.test/internal/v1/mcp/notification-email") {
+      assert.equal(request.headers.get("x-dinqor-service-token"), "core-test");
+      assert.deepEqual(body, { userId: 42, event: "failed" });
+      return Response.json({ code: 200, data: { enabled: true, email: "owner@example.test" } });
+    }
+    assert.equal(request.url, "https://content.test/internal/content-automation/mail/send");
+    assert.equal(request.headers.get("x-dinqor-service-token"), "content-test");
+    assert.equal(request.headers.get("x-user-id"), "42");
+    assert.equal(body.recipientEmail, "owner@example.test");
+    return Response.json({ code: 200, data: { ...body, status: "SENT" } });
+  };
+  const { email: recipientEmail } = await new CoreMcpBillingMapper(env, fetcher).recipient(42, "failed");
+  const status = await new ContentMcpMapper(env, fetcher).sendNotification(42, {
+    recipientEmail, clientRequestId: "mcp:test", subject: "Report", message: "Done",
+  });
+  assert.equal(status, "SENT");
 });

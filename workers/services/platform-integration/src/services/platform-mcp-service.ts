@@ -1,6 +1,7 @@
 import type { PublishingPlatform } from "../interfaces/platform-credential-repository.js";
 import type {
   PlatformMcpBillingPort,
+  PlatformMcpMailPort,
   PlatformMcpBlogPort,
   PlatformMcpMediaUploadPort,
   PlatformMcpPublicationPort,
@@ -40,6 +41,7 @@ export class PlatformMcpService {
     private readonly workspace?: PlatformMcpWorkspacePort,
     private readonly wechatPictures?: PlatformMcpWechatPicturePort,
     private readonly mediaUpload?: PlatformMcpMediaUploadPort,
+    private readonly mail?: PlatformMcpMailPort,
   ) {}
 
   isEnabled(path: string): boolean {
@@ -55,6 +57,18 @@ export class PlatformMcpService {
     const server = mcpServerFor(path);
     if (!server) return [];
     const workspaceTools: McpToolDefinition[] = [
+      ...["completed", "failed"].map(event => ({
+        name: "notify_task_" + event,
+        description: "Call once when a task has " + event + " if the user requested email updates. Sends a plain-text summary only to their verified notification mailbox. Costs email points. Requires mail:notify. Omit secrets and reuse taskId on retries.",
+        inputSchema: {
+          ...schema({
+            taskId: { type: "string", pattern: "^[A-Za-z0-9._:-]{1,60}$", description: "Stable unique ID for this task execution" },
+            title: { type: "string", minLength: 1, maxLength: 160 },
+            summary: { type: "string", minLength: 1, maxLength: 10000 },
+          }, ["taskId", "title", "summary"]),
+          additionalProperties: false,
+        },
+      })),
       {
         name: "list_conversations",
         description: "Lists the authorized user's DinQorAI Agent conversations (supports keyword search and filtering by projectId) so external agents can discover and continue prior work.",
@@ -270,6 +284,8 @@ export class PlatformMcpService {
   }
 
   private callUnified(principal: McpPrincipal, callId: string | number, name: string, args: Record<string, unknown>) {
+    if (name === "notify_task_completed") return this.notifyTask(principal, args, "completed");
+    if (name === "notify_task_failed") return this.notifyTask(principal, args, "failed");
     if ([
       "list_conversations",
       "get_conversation",
@@ -299,6 +315,25 @@ export class PlatformMcpService {
       return this.callWechatMp(principal, callId, name, args);
     }
     throw new McpToolError("UNKNOWN_TOOL", `Unknown tool: ${name}`);
+  }
+
+  private async notifyTask(principal: McpPrincipal, args: Record<string, unknown>, event: "completed" | "failed") {
+    this.requireScope(principal, "mail:notify");
+    if (Object.keys(args).some(key => !["taskId", "title", "summary"].includes(key))
+      || typeof args.taskId !== "string" || !/^[A-Za-z0-9._:-]{1,60}$/.test(args.taskId)
+      || typeof args.title !== "string" || !args.title.trim() || args.title.length > 160 || /[\r\n]/.test(args.title)
+      || typeof args.summary !== "string" || !args.summary.trim() || args.summary.length > 10000) {
+      throw new McpToolError("INVALID_ARGUMENT", "Provide a stable taskId, single-line title and plain-text summary only");
+    }
+    if (!this.mail) throw new McpToolError("MAIL_UNAVAILABLE", "Email notifications are not configured");
+    const { enabled, email } = await this.mail.recipient(principal.userId, event);
+    if (!enabled) throw new McpToolError("NOTIFICATIONS_DISABLED", "Enable this event in Settings > Notifications first");
+    if (!email) throw new McpToolError("EMAIL_REQUIRED", "Link an email address to your DinQorAI account first");
+    const status = await this.mail.send(principal.userId, {
+      clientRequestId: `mcp:${args.taskId}`, recipientEmail: email,
+      subject: `[DinQorAI] ${event === "completed" ? "任务已完成" : "任务失败"} · ${args.title.trim()}`, message: args.summary.trim(),
+    });
+    return result({ ok: status === "SENT", status, taskId: args.taskId }, status !== "SENT");
   }
 
   private async callWorkspace(principal: McpPrincipal, callId: string | number, name: string, args: Record<string, unknown>) {

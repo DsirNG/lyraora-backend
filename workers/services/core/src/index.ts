@@ -67,6 +67,9 @@ import { D1BillingMapper } from "./mappers/d1-billing-mapper.js";
 import { WechatCodeExchangeMapper } from "./mappers/wechat-code-exchange-mapper.js";
 import { RedisQrLoginMapper } from "./mappers/redis-qr-login-mapper.js";
 import { WechatLoginQrMapper } from "./mappers/wechat-login-qr-mapper.js";
+import { handleTaskEmail } from "./controllers/task-email.js";
+import { D1TaskEmail } from "./mappers/d1-task-email.js";
+import { TaskEmailService } from "./services/task-email.js";
 import { RedisVerificationCodeMapper } from "./mappers/redis-verification-code-mapper.js";
 import { PlatformIntegrationMailMapper } from "./mappers/platform-integration-mail-mapper.js";
 import { RedisWechatPendingLoginMapper } from "./mappers/redis-wechat-pending-login-mapper.js";
@@ -357,6 +360,13 @@ async function handleCoreRequest(
       new RedisVerificationCodeMapper(env),
       new PlatformIntegrationMailMapper(env),
     );
+    if (url.pathname === "/api/profile/task-email") {
+      const owner = await resolveProfileUser(request);
+      if (owner instanceof Response) return owner;
+      return await handleTaskEmail(request, owner,
+        new TaskEmailService(new D1TaskEmail(env.DB), verificationCodes, new PlatformIntegrationMailMapper(env)),
+        rules => enforceAuthLimits(request, env, rules));
+    }
     const notificationDiagnostics = new NotificationDiagnosticService(
       new ContentNotificationBroadcastMapper(env),
     );
@@ -588,6 +598,24 @@ export default {
     context: { waitUntil(task: Promise<unknown>): void },
   ): Promise<Response> {
     const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname === "/internal/v1/mcp/notification-email") {
+      if (!await verifyServiceRequestToken(request.headers.get("x-dinqor-service-token"), "core", env)) {
+        return apiError(401, "Service authentication required");
+      }
+      const body = await request.json().catch(() => null) as { userId?: unknown; event?: unknown } | null;
+      const userId = body?.userId;
+      if (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0) {
+        return apiError(400, "Invalid user ID");
+      }
+      const sessions = new IdentitySessionService(new D1IdentityMapper(env.DB));
+      const user = await sessions.findActiveUserById(userId);
+      if (!user) return success({ enabled: false, email: null });
+      if (body?.event !== "completed" && body?.event !== "failed") return apiError(400, "Invalid task event");
+      const service = new TaskEmailService(new D1TaskEmail(env.DB),
+        new VerificationCodeService(new RedisVerificationCodeMapper(env), new PlatformIntegrationMailMapper(env)),
+        new PlatformIntegrationMailMapper(env));
+      return success(await service.recipient(user, body.event));
+    }
     if (request.method === "POST" && url.pathname === "/internal/auth/verify-password") {
       const received = request.headers.get("x-dinqor-service-token");
       if (!(await verifyServiceRequestToken(received, "core", env))) {

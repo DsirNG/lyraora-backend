@@ -115,8 +115,18 @@ export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublica
     return this.post("/internal/platform-integration/mcp/blog", body, 15_000);
   }
 
-  private async post(path: string, body: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
-    const base = this.env.CONTENT_AUTOMATION_SERVICE_URL?.trim();
+  async sendNotification(userId: number, body: Record<string, unknown>): Promise<string> {
+    const payload = await this.post("/internal/content-automation/mail/send", body, 30_000, userId);
+    if (!isObject(payload) || payload.code !== 200 || !isObject(payload.data)
+      || payload.data.clientRequestId !== body.clientRequestId || typeof payload.data.status !== "string"
+      || !["PENDING", "SENDING", "SENT", "FAILED"].includes(payload.data.status)) {
+      throw new PlatformMcpPortError(502, "Invalid email delivery response");
+    }
+    return payload.data.status;
+  }
+
+  private async post(path: string, body: Record<string, unknown>, timeoutMs: number, userId?: number): Promise<unknown> {
+    const base = this.env.CONTENT_AUTOMATION_SERVICE_URL?.trim() || (this.env.CONTENT_AUTOMATION_SERVICE ? "https://content-automation.internal" : undefined);
     const token = this.env.CONTENT_AUTOMATION_SERVICE_TOKEN;
     if (!base || !token) throw new PlatformMcpPortError(503, "Content service is not configured");
     let url: URL;
@@ -129,7 +139,8 @@ export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublica
     try {
       response = await fetchWithServiceBinding(this.env.CONTENT_AUTOMATION_SERVICE, url, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-dinqor-service-token": token },
+        headers: { "content-type": "application/json", "x-dinqor-service-token": token,
+          ...(userId ? { "x-user-id": String(userId) } : {}) },
         body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(timeoutMs),
       }, this.fetcher);
     } catch { throw new PlatformMcpPortError(503, "Content service is temporarily unavailable"); }
@@ -145,6 +156,14 @@ export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublica
 
 export class CoreMcpBillingMapper {
   constructor(private readonly env: PlatformEnvironment, private readonly fetcher: typeof fetch = fetch) {}
+
+  async recipient(userId: number, event: "completed" | "failed") {
+    const data = await this.post("/internal/v1/mcp/notification-email", { userId, event });
+    if (!isObject(data) || typeof data.enabled !== "boolean" || (data.email !== null && typeof data.email !== "string")) {
+      throw new PlatformMcpPortError(502, "Invalid account email response");
+    }
+    return { enabled: data.enabled, email: data.email };
+  }
 
   async flatPoints(bizType: "csdn-publish" | "juejin-publish"): Promise<number> {
     const payload = await this.post("/internal/agent/billing/flat-points", { bizType });

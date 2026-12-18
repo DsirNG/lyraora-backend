@@ -35,6 +35,7 @@ const workersOwnedRoutes = [
   { method: "POST", path: "/api/agent/projects/{id}/documents/review", service: "agent" },
   { method: "PUT", path: "/api/agent/conversations/{id}/project", service: "agent" },
   { method: "ANY", path: "/api/mcp/wechat_mp", service: "platform-integration" },
+  ...["GET", "POST"].map(method => ({ method, path: "/api/profile/task-email", service: "core" })),
   { method: "GET", path: "/api/authenticator/accounts", service: "core" },
   { method: "POST", path: "/api/authenticator/accounts", service: "core" },
   { method: "POST", path: "/api/authenticator/accounts/import", service: "core" },

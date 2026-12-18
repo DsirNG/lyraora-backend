@@ -126,6 +126,7 @@ const platformWorker = createBusinessService<PlatformEnvironment>("platform-inte
     new CoreWechatAiReplyMapper(env),
   );
   const mcpOAuthService = new McpOAuthService(new D1McpOAuthMapper(env.DB), env);
+  const coreMcp = new CoreMcpBillingMapper(env);
   const contentMcp = new ContentMcpMapper(env);
   const agentMcp = new AgentMcpMapper(env);
   const wechatPictureMcp = {
@@ -158,12 +159,16 @@ const platformWorker = createBusinessService<PlatformEnvironment>("platform-inte
   const mcpService = new PlatformMcpService(
     contentMcp,
     contentMcp,
-    new CoreMcpBillingMapper(env),
+    coreMcp,
     credentialService,
     mcpServerFlags(env as unknown as Record<string, unknown>),
     agentMcp,
     wechatPictureMcp,
     contentMcp,
+    {
+      recipient: (userId, event) => coreMcp.recipient(userId, event),
+      send: (userId, body) => contentMcp.sendNotification(userId, body),
+    },
   );
   const mcpTransport = await handleMcpTransportRequest(request, mcpOAuthService, mcpService);
   if (mcpTransport) return mcpTransport;

@@ -90,3 +90,10 @@ export class PlatformMcpPortError extends Error {
     this.name = "PlatformMcpPortError";
   }
 }
+
+export interface PlatformMcpMailPort {
+  recipient(userId: number, event: "completed" | "failed"): Promise<{ enabled: boolean; email: string | null }>;
+  send(userId: number, body: {
+    clientRequestId: string; recipientEmail: string; subject: string; message: string;
+  }): Promise<string>;
+}

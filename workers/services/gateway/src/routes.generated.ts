@@ -1319,6 +1319,16 @@ export const ROUTES =
   },
   {
     "method": "GET",
+    "path": "/api/profile/task-email",
+    "service": "core"
+  },
+  {
+    "method": "POST",
+    "path": "/api/profile/task-email",
+    "service": "core"
+  },
+  {
+    "method": "GET",
     "path": "/api/virtual-pay/notify",
     "service": "payment"
   },

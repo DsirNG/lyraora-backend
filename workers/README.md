@@ -409,6 +409,15 @@ contract. Set `MCP_OAUTH_PUBLIC_BASE_URL` to the public OAuth origin and
 `browser-extension` Manifest V3 package: the extension opens a normal local
 platform tab and submits credentials through a five-minute, one-use task. This is
 the only authorization flow; no remote browser endpoint is configured or needed.
+The unified `/mcp` endpoint exposes `notify_task_completed` with the separate
+`mail:notify` OAuth scope. Reauthorize existing clients to grant it. When the
+user requests notifications, have the agent call this tool after success with
+`{"taskId":"report-42","title":"Weekly report","summary":"Report is ready."}`.
+Use a unique taskId per run and reuse the same arguments on retry. The tool
+resolves the active account's linked email through Core and uses Content's
+immediate plain-text mail delivery and billing. Only SENT counts as success.
+The MCP server cannot observe external task completion on its own.
+
 Apply new local D1 schemas with
 `pnpm exec wrangler d1 migrations apply dinqor-platform-integration-local --local --config wrangler.jsonc`
 from `workers/services/platform-integration`.

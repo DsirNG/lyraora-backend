@@ -763,6 +763,8 @@ test("attachment byte downloads require a verified owner and retain binary respo
 
 test("authenticator routes reject anonymous access and forward authenticated requests to Core", async () => {
   const routes = [
+    ["GET", "/api/profile/task-email"],
+    ["POST", "/api/profile/task-email"],
     ["GET", "/api/authenticator/accounts"],
     ["POST", "/api/authenticator/accounts"],
     ["POST", "/api/authenticator/accounts/import"],

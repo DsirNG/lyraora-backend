@@ -39,6 +39,7 @@ function createDb(user) {
           return this;
         },
         async first() {
+          if (query.includes("FROM task_email_preferences")) return { completed: 1, failed: 0, custom_email: null };
           if (query.includes("FROM sys_user WHERE id = ?")) {
             if (revokedHashes.has(bindings[1])) return null;
             return user.id === bindings[0] ? { ...user } : null;
@@ -663,4 +664,16 @@ test("identity outages fail closed; login, refresh and profile writes still requ
   }
   assert.equal(reads.identity, 3);
   assert.ok(reads.other > 0);
+});
+
+test("MCP email lookup requires service auth and returns only the active owner's address", async () => {
+  const env = { INTERNAL_SERVICE_TOKEN: "internal-test-token", DB: createDb({ id: 42, email: "owner@example.test", nickname: "private" }) };
+  const lookup = (userId, token = env.INTERNAL_SERVICE_TOKEN) => coreWorker.fetch(new Request(
+    "https://core.test/internal/v1/mcp/notification-email", {
+      method: "POST", headers: { "x-dinqor-service-token": token }, body: JSON.stringify({ userId, event: "completed" }),
+    }), env, {});
+  assert.equal((await lookup(42, "bad")).status, 401);
+  assert.equal((await lookup(-1)).status, 400);
+  assert.deepEqual((await (await lookup(42)).json()).data, { enabled: true, email: "owner@example.test" });
+  assert.deepEqual((await (await lookup(43)).json()).data, { enabled: false, email: null });
 });

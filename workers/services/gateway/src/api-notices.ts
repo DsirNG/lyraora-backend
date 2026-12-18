@@ -723,6 +723,10 @@ CSDN 同步过于频繁，请稍后再试|CSDN synchronization is too frequent. 
 博客选题请求参数无效|Invalid blog topic request parameters
 测验服务暂不可用|The quiz service is temporarily unavailable
 测验会话 ID 格式不正确|Invalid quiz session ID format
+媒体素材服务暂不可用|The media asset service is temporarily unavailable
+请提供有效的 assetId 或 assetIds|Provide a valid assetId or assetIds
+素材编号必须为正整数|Asset IDs must be positive integers
+素材图片不存在或无权访问|The asset image does not exist or you do not have access
 测验会话不存在|The quiz session does not exist
 测验会话不属于当前对话，请重新开始测验|The quiz session belongs to another conversation. Please start a new quiz
 测验会话已过期，请重新开始测验|The quiz session has expired. Please start a new quiz

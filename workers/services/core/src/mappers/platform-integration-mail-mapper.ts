@@ -10,19 +10,30 @@ export interface PlatformIntegrationMailEnvironment {
 export class PlatformIntegrationMailMapper implements VerificationMailRepository {
   constructor(private readonly env: PlatformIntegrationMailEnvironment) {}
 
-  async deliver(email: string, code: string): Promise<VerificationMailResult> {
+  async test(email: string): Promise<boolean> {
+    return await this.send("/internal/platform-integration/mail/reminder", {
+      email, subject: "DinQorAI · 任务通知测试 / Test notification",
+      text: "这是一封任务通知测试邮件。This is a test of your task email settings.",
+    }) === "sent";
+  }
+
+  deliver(email: string, code: string): Promise<VerificationMailResult> {
+    return this.send("/internal/mail/verification-code", { email, code });
+  }
+
+  private async send(path: string, body: Record<string, string>): Promise<VerificationMailResult> {
     if (!this.env.PLATFORM_INTEGRATION_SERVICE_URL || !this.env.PLATFORM_INTEGRATION_SERVICE_TOKEN) {
       return "unconfigured";
     }
     try {
-      const endpoint = new URL("/internal/mail/verification-code", this.env.PLATFORM_INTEGRATION_SERVICE_URL);
+      const endpoint = new URL(path, this.env.PLATFORM_INTEGRATION_SERVICE_URL);
       const response = await fetchWithServiceBinding(this.env.PLATFORM_INTEGRATION_SERVICE, endpoint, {
         method: "POST",
         headers: {
           "content-type": "application/json",
           "x-dinqor-service-token": this.env.PLATFORM_INTEGRATION_SERVICE_TOKEN,
         },
-        body: JSON.stringify({ email, code }),
+        body: JSON.stringify(body), redirect: "manual",
         signal: AbortSignal.timeout(10_000),
       });
       return response.ok ? "sent" : "failed";

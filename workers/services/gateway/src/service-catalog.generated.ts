@@ -20,7 +20,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "gateway",
     "inheritsSharedSettings": false,
-    "publicRouteCount": 391,
+    "publicRouteCount": 393,
     "routePrefixes": [],
     "sampleRoutes": []
   },
@@ -40,7 +40,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "core",
     "inheritsSharedSettings": true,
-    "publicRouteCount": 106,
+    "publicRouteCount": 108,
     "routePrefixes": [
       "/api/admin/billing",
       "/api/admin/cloud-credentials",

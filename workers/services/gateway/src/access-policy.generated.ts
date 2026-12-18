@@ -345,6 +345,17 @@ export const ACCESS_POLICY =
       "token_location": "header"
     },
     {
+      "id": "task-email-private",
+      "match": {
+        "method": "ANY",
+        "path": "/api/profile/task-email"
+      },
+      "access": "authenticated",
+      "identity_mode": "required",
+      "token_location": "header",
+      "note": "任务邮件偏好仅允许当前账号查看和修改。"
+    },
+    {
       "id": "authenticator-private",
       "match": {
         "method": "ANY",
