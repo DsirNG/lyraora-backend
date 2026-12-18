@@ -139,6 +139,8 @@ const workersOwnedRoutes = [
   { method: "DELETE", path: "/api/admin/agent-web-search/keys/{id}", service: "agent" },
   { method: "POST", path: "/api/admin/agent-web-search/keys/{id}/test", service: "agent" },
   { method: "POST", path: "/api/admin/agent-web-search/keys/{id}/console-session", service: "agent" },
+  { method: "GET", path: "/api/admin/agent-voice", service: "agent" },
+  { method: "PUT", path: "/api/admin/agent-voice", service: "agent" },
   { method: "GET", path: "/api/admin/document-service/info", service: "agent" },
   { method: "GET", path: "/api/admin/code-sandbox/info", service: "agent" },
   { method: "POST", path: "/api/admin/code-sandbox/test", service: "agent" },
@@ -184,6 +186,8 @@ const workersOwnedRoutes = [
   { method: "GET", path: "/api/hot-topics/saved", service: "content-automation" },
   { method: "POST", path: "/api/hot-topics/saved", service: "content-automation" },
   { method: "DELETE", path: "/api/hot-topics/saved/{id}", service: "content-automation" },
+  // 对话语音回复（agent）：Azure Speech 合成，点击才调用，失败前端回退浏览器朗读。
+  { method: "POST", path: "/api/agent/tts/synthesize", service: "agent" },
   { method: "GET", path: "/api/blog-plan-series", service: "content-automation" },
   { method: "POST", path: "/api/blog-plan-series", service: "content-automation" },
   { method: "ANY", path: "/api/blog-plan-series/**", service: "content-automation" },

@@ -28,6 +28,15 @@ import { handleAgentPluginOAuthCallbackRequest, handleAgentPluginRequest } from 
 import { handleAgentMemoryRequest } from "./controllers/agent-memory-controller.js";
 import { handleAgentMcpRequest } from "./controllers/agent-mcp-controller.js";
 import { handleAgentWebSettingsRequest } from "./controllers/agent-web-settings-controller.js";
+import { handleAgentTtsRequest } from "./controllers/agent-tts-controller.js";
+import { handleAgentTtsSettingsRequest } from "./controllers/agent-tts-settings-controller.js";
+import { AgentTtsService } from "./services/agent-tts-service.js";
+import { AgentTtsSettingsService } from "./services/agent-tts-settings-service.js";
+import { D1AgentTtsSettingsMapper } from "./mappers/d1-agent-tts-settings-mapper.js";
+import { AzureAgentTtsMapper } from "./mappers/azure-agent-tts-mapper.js";
+import { EdgeAgentTtsMapper } from "./mappers/edge-agent-tts-mapper.js";
+import { D1AgentTtsQuotaMapper } from "./mappers/d1-agent-tts-quota-mapper.js";
+import type { AgentTtsProviderPort } from "./interfaces/agent-tts.js";
 import { CoreAuthMapper } from "./mappers/core-auth-mapper.js";
 import { D1AgentConversationMapper } from "./mappers/d1-agent-conversation-mapper.js";
 import type { AgentEnvironment } from "./interfaces/agent-environment.js";
@@ -42,6 +51,37 @@ import { probeExternalServices } from "./services/external-service-diagnostics.j
 import { createAgentRunGraph, sweepAgentOutboxes } from "./agent-run-graph.js";
 import { consumeAgentRuns, type AgentRunQueueBatchLike } from "./agent-run-queue.js";
 import { createAgentRunDispatcher } from "./agent-run-dispatcher.js";
+
+/**
+ * Voice-reply provider chain: Azure Speech first, then the optional
+ * self-hosted Edge-TTS service. Key, region, switch, and quota policy
+ * come from the admin console (agent_tts_settings) once saved there,
+ * with AZURE_* env vars as the pre-admin fallback. The feature stays
+ * off until enabled; the frontend falls back to browser
+ * speechSynthesis on any error response.
+ */
+async function createAgentTtsService(env: AgentEnvironment): Promise<AgentTtsService> {
+  const settings = new AgentTtsSettingsService(new D1AgentTtsSettingsMapper(env.DB), env);
+  const runtime = await settings.runtime();
+  const providers: AgentTtsProviderPort[] = [];
+  if (runtime.azureKey) {
+    providers.push(new AzureAgentTtsMapper(runtime.azureKey, runtime.azureRegion));
+  }
+  const edgeUrl = env.EDGE_TTS_SERVICE_URL?.trim();
+  const edgeToken = env.EDGE_TTS_SERVICE_TOKEN?.trim();
+  if (edgeUrl && edgeToken) {
+    try {
+      const parsed = new URL(edgeUrl);
+      const isLocal = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+      if (parsed.protocol === "https:" || (isLocal && parsed.protocol === "http:")) {
+        providers.push(new EdgeAgentTtsMapper(parsed.toString(), edgeToken));
+      }
+    } catch {
+      // Misconfigured Edge URL simply leaves that provider out of the chain.
+    }
+  }
+  return new AgentTtsService(runtime.config, providers, new D1AgentTtsQuotaMapper(env.DB));
+}
 
 const agentService = createBusinessService<AgentEnvironment>("agent", async (request, env, context) => {
 
@@ -65,6 +105,9 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   if (presentationResponse) return presentationResponse;
   const webSettingsResponse = await handleAgentWebSettingsRequest(request, graph.webSettings, auth);
   if (webSettingsResponse) return webSettingsResponse;
+  const ttsSettingsResponse = await handleAgentTtsSettingsRequest(
+    request, new AgentTtsSettingsService(new D1AgentTtsSettingsMapper(env.DB), env), auth);
+  if (ttsSettingsResponse) return ttsSettingsResponse;
   const documentAdminResponse = await handleAdminDocumentServiceRequest(request, graph.documentConverter, auth);
   if (documentAdminResponse) return documentAdminResponse;
   const codeSandboxAdminResponse = await handleAdminCodeSandboxRequest(request, graph.codeSandboxMapper, auth);
@@ -108,6 +151,12 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   if (pluginResponse) return pluginResponse;
   const memoryResponse = await handleAgentMemoryRequest(request, graph.memoryService, resolveUser);
   if (memoryResponse) return memoryResponse;
+  // Only resolve voice settings for the synthesize route itself, so other
+  // requests never pay (or count) the settings lookup.
+  if (new URL(request.url).pathname === "/api/agent/tts/synthesize") {
+    const ttsResponse = await handleAgentTtsRequest(request, await createAgentTtsService(env), resolveUser);
+    if (ttsResponse) return ttsResponse;
+  }
 
   const projectKnowledgeService = new ProjectKnowledgeService(new D1ProjectKnowledgeMapper(env.DB), graph.contentMedia);
   const projectKnowledgeResponse = await handleAgentProjectKnowledgeRequest(request, projectKnowledgeService, resolveUser);

@@ -5,13 +5,14 @@ import type { AgentModelEnvironment } from "./agent-model-gateway.js";
 import type { AgentImageModelEnvironment } from "./agent-image-model-environment.js";
 import type { AgentWebResearchEnvironment } from "./agent-web-research-port.js";
 import type { ContentAgentPublicationEnvironment } from "../mappers/content-agent-publication-mapper.js";
+import type { AgentTtsEnvironment } from "./agent-tts.js";
 
 /** Cloudflare Queue producer binding: the turn is executed outside the request that started it. */
 export interface AgentRunQueueProducer {
   send(message: unknown, options?: { contentType?: "json" | "text" | "bytes" | "v8" }): Promise<void>;
 }
 
-export interface AgentEnvironment extends ServiceEnvironment, AgentModelEnvironment, AgentImageModelEnvironment, AgentWebResearchEnvironment, ContentAgentPublicationEnvironment {
+export interface AgentEnvironment extends ServiceEnvironment, AgentModelEnvironment, AgentImageModelEnvironment, AgentWebResearchEnvironment, ContentAgentPublicationEnvironment, AgentTtsEnvironment {
   DB: D1Binding;
   PLATFORM_INTEGRATION_SERVICE_URL?: string;
   PLATFORM_INTEGRATION_SERVICE_TOKEN?: string;

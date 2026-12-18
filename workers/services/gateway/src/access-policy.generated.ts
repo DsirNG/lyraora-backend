@@ -1263,6 +1263,15 @@ export const ACCESS_POLICY =
       "owner": "agent"
     },
     {
+      "id": "agent-tts-synthesize",
+      "match": {
+        "method": "POST",
+        "path": "/api/agent/tts/synthesize"
+      },
+      "owner": "agent",
+      "note": "对话语音回复合成消耗共享 Azure 免费额度，必须登录并按用户计入配额账本。"
+    },
+    {
       "id": "agent-memories-list",
       "match": {
         "method": "GET",

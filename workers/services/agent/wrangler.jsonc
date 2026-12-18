@@ -25,7 +25,16 @@
     "PPT_RENDERER_URL": "https://api-ppt.dsircity.top",
     // Cross-account Worker hosted on dinqor-web (profile: aural-target).
     "PLATFORM_INTEGRATION_SERVICE_URL": "https://dinqor-platform-integration.dinqor-web.workers.dev",
-    "CONTENT_AUTOMATION_SERVICE_URL": "https://dinqor-content-automation.dinqor-web.workers.dev"
+    "CONTENT_AUTOMATION_SERVICE_URL": "https://dinqor-content-automation.dinqor-web.workers.dev",
+    // Voice replies (Azure Speech F0): off until AZURE_SPEECH_KEY/REGION
+    // secrets exist and this flag is flipped. Budget stays under the 500k
+    // free cap; the owner reserve keeps demo quota for the owner.
+    "AZURE_TTS_ENABLED": "false",
+    "AZURE_TTS_MONTHLY_CHAR_BUDGET": "450000",
+    "AZURE_TTS_OWNER_RESERVE_CHARS": "150000",
+    "AZURE_TTS_OWNER_USER_IDS": "",
+    "AZURE_TTS_USER_DAILY_CHAR_CAP": "20000",
+    "AZURE_TTS_DEFAULT_VOICE": "zh-CN-XiaoxiaoNeural"
   },
   "triggers": { "crons": ["* * * * *"] },
   "queues": {

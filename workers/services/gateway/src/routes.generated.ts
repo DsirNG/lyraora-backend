@@ -1179,6 +1179,11 @@ export const ROUTES =
   },
   {
     "method": "POST",
+    "path": "/api/agent/tts/synthesize",
+    "service": "agent"
+  },
+  {
+    "method": "POST",
     "path": "/api/alipay/orders/*/close",
     "service": "payment"
   },
@@ -1351,6 +1356,16 @@ export const ROUTES =
     "method": "ANY",
     "path": "/api/publishing/juejin/**",
     "service": "platform-integration"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/agent-voice",
+    "service": "agent"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/agent-voice",
+    "service": "agent"
   },
   {
     "method": "GET",
