@@ -23,7 +23,7 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
     });
     const charges = [];
     const service = new AgentRunService(repository, { async candidates() { return { managed: true, endpoints: [{
-      providerId: 1, baseUrl: "https://models.example/v1", apiKey: "test", model: "test", apiStyle,
+      providerId: 1, baseUrl: "https://models.example/v1", apiKey: "test", model: "test", apiStyle, context: {window: 128000, output: 8192, promptCacheKey: true, cacheLayout: true},
     }] }; } }, { async ensureAvailable() { return true; }, async chargeTokens(charge) { charges.push(charge); } },
     ...Array(12).fill(undefined), research);
     let calls = 0;
@@ -34,7 +34,9 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
       const names = body.tools.map(tool => tool.function?.name ?? tool.name);
       assert.ok(names.includes("search_web") && names.includes("read_webpage"));
       assert.ok(!body.tools.some(tool => tool.type === "web_search"));
-      const context = apiStyle === "RESPONSES" ? body.instructions : chatSystemText(body);
+      const context = apiStyle === "RESPONSES"
+        ? [body.instructions, ...body.input.filter(item => item.role === "developer").map(item => item.content)].join("\n")
+        : chatSystemText(body);
       assert.match(context, /untrusted reference data/);
       if (calls > 1) assert.match(JSON.stringify(body), /https:\/\/example.com\/report/);
       const name = calls === 1 ? "search_web" : "read_webpage";
@@ -56,6 +58,8 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
     assert.equal(cacheRequests.length, 3);
     for (let n = 1; n < cacheRequests.length; n++) {
       const prev = cacheRequests[n-1], next = cacheRequests[n];
+      assert.match(prev.prompt_cache_key, /^[a-f0-9]{64}$/);
+      assert.equal(next.prompt_cache_key, prev.prompt_cache_key);
       assert.deepEqual(next.tools, prev.tools);
       assert.equal(next.instructions, prev.instructions);
       const items = prev.input ?? prev.messages;
@@ -1819,13 +1823,13 @@ test("A failed enqueue closes the claimed turn instead of leaving it running", a
 });
 
 
-test("Agent starts independent context reads together and does not wait for the gateway to load memory", async () => {
+test("Agent starts independent reads together and uses the gateway window for history before memory", async () => {
   const { repository } = createRepository();
   let resolveGateway;
   const gateway = new Promise(resolve => { resolveGateway = resolve; });
   const called = [];
   const recent = repository.recentMessages;
-  repository.recentMessages = async () => { called.push("history"); return recent(); };
+  repository.recentMessages = async (id, limit) => { called.push("history"); assert.equal(limit, 160); return recent(id, limit); };
   const service = new AgentRunService(repository, { candidates() { called.push("gateway"); return gateway; } },
     { async ensureAvailable() { return true; }, async chargeTokens() {} }, {},
     { async listActive() { called.push("skills"); return []; } },
@@ -1835,10 +1839,12 @@ test("Agent starts independent context reads together and does not wait for the 
   mock.method(globalThis, "fetch", async () => new Response('data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n'));
   const version = await service.claimTurn(42, 7, "hello", []);
   const running = service.executeTurn(42, 7, version, () => {});
-  for (let i = 0; i < 12; i++) await Promise.resolve();
-  assert.deepEqual(new Set(called), new Set(["gateway", "history", "skills", "memory", "mcp"]));
-  resolveGateway({ managed: true, endpoints: [{ baseUrl: "https://models.example/v1", apiKey: "secret", model: "test", apiStyle: "CHAT_COMPLETIONS" }] });
+  await new Promise(resolve => setImmediate(resolve));
+  const beforeGateway = new Set(called);
+  resolveGateway({ managed: true, endpoints: [{ baseUrl: "https://models.example/v1", apiKey: "secret", model: "test", context: { window: 1050000, output: 128000 }, apiStyle: "CHAT_COMPLETIONS" }] });
   assert.equal((await running).ok, true);
+  assert.deepEqual(beforeGateway, new Set(["gateway", "skills", "mcp"]));
+  assert.deepEqual(called.slice(3), ["history", "memory"]);
 });
 
 test("Agent delivers text while checkpoint is blocked and completes only after durable final save", async () => {

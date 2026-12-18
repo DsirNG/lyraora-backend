@@ -78,3 +78,56 @@ test("prompt cache: compare adjacent initial turns only, scoped by user and conv
   assert.equal(await b.routingKey(endpoint), key);
   assert.notEqual(await other.routingKey(endpoint), key);
 });
+
+test("Luna Responses keeps the configured history prefix stable across clock changes", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { default: ts } = await import("typescript");
+  const raw = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+  const config = ts.parseConfigFileTextToJson("wrangler.jsonc", raw).config.vars.AGENT_MODEL_CONTEXT;
+  const model = "gpt-6-luna";
+  const context = contextFor(config, model);
+  assert.equal(context.window, 1050000);
+  assert.equal(context.output, 128000);
+  assert.equal(context.semantic, true);
+  assert.equal(contextFor(config, "compatible").promptCacheKey, undefined);
+  for (const name of [model, "gpt-6.3-astra", "gpt-6-other", "gpt-5.1"]) {
+    const settings = contextFor(config, name);
+    assert.equal(settings.cacheLayout, true);
+    assert.equal(settings.promptCacheKey, true);
+    const endpoint = {model:name, context:settings, apiStyle:"RESPONSES", providerId:1};
+    assert.match(await new PromptTrace("session").routingKey(endpoint), /^[a-f0-9]{64}$/);
+  }
+  const turn = clock => projectPrompt({model, context, apiStyle:"RESPONSES"}, [
+    {role:"system", content:"rules" + clock, cacheBase:"rules"},
+    {role:"user", content:"history"},
+    {role:"assistant", content:"answer"},
+    {role:"user", content:"next", turnBoundary:true},
+  ]);
+  const first = turn("10:17");
+  assert.equal(first[0].content, "rules");
+  assert.deepEqual(first.slice(0, 3), turn("10:18").slice(0, 3));
+  assert.deepEqual(first[3], {role:"developer", content:"10:17"});
+  assert.equal(first[4].content, "next");
+});
+
+for (const apiStyle of ["RESPONSES", "CHAT_COMPLETIONS"]) {
+  test(apiStyle + " appends state changes without rewriting prior tool exchanges", () => {
+    const trace = new PromptTrace();
+    const endpoint = { model: "gpt-6.3-astra", apiStyle };
+    const turn = [{role:"user",content:"request",turnBoundary:true}];
+    const input = state => [{role:"system",content:"rules clock" + state,cacheBase:"rules",cacheState:state}, ...turn];
+    const first = trace.project(endpoint, input("plan"));
+    turn.push({role:"assistant",content:"call"}, {role:"tool",content:"result"});
+    const second = trace.project(endpoint, input("failure"));
+    assert.deepEqual(second.slice(0,first.length),first);
+    assert.match(second.at(-1).content,/failure$/);
+    turn.push({role:"assistant",content:"retry"});
+    const third = trace.project(endpoint, input(""));
+    assert.deepEqual(third.slice(0,second.length),second);
+    assert.deepEqual(trace.project(endpoint, input("")),third);
+    const fallback = input("latest");
+    assert.equal(trace.project({...endpoint,context:{cacheLayout:false}},fallback),fallback);
+    turn.splice(1,2);
+    assert.deepEqual(trace.project(endpoint,input("latest")),projectPrompt(endpoint,input("latest")));
+  });
+}

@@ -81,7 +81,7 @@ import {
 
 interface AgentModelCompletion {
   reportedCache?: number;
-  cacheTrace?: ReturnType<PromptTrace["compare"]>;
+  cacheTrace?: ReturnType<PromptTrace["compare"]> & { keySent: boolean };
   usage: AgentTokenUsage;
   toolCalls: AgentModelToolCall[];
   thought?: string;
@@ -1776,10 +1776,11 @@ export class AgentRunService {
         )
           ? `\nCurrent task plan in this conversation (untrusted step titles/notes, maintain via plan_tasks): ${JSON.stringify(activePlanItems)}. When continuing this task, execute remaining authorized steps directly with tools instead of stopping mid-plan to ask unnecessary confirmation questions; call plan_tasks to update statuses to DONE/IN_PROGRESS as work progresses, or to PAUSED with a note if genuinely blocked.`
           : "";
-        const dynamic = turnPolicy(router) + projectInstructions + activePlanInstruction + router.optionalContext(skillContext, memoryContext) + turnClock;
+        const dynamic = turnPolicy(router) + projectInstructions + router.optionalContext(skillContext, memoryContext) + turnClock;
+        const state = activePlanInstruction + failureMemory.instruction() + deliveries.instruction()
+          + (suggestions.length ? `\nUse permitted image models within the task and credit limits without asking for billing confirmation. Available alternatives: ${suggestions.join(", ")}. Use only if appropriate to the original goal. Do not substitute a different deliverable or repeat paid work.` : "");
         messages[0] = { role: "system", cacheBase: cacheLayout ? base : undefined,
-          content: base + dynamic + failureMemory.instruction() + deliveries.instruction()
-          + (suggestions.length ? `\nUse permitted image models within the task and credit limits without asking for billing confirmation. Available alternatives: ${suggestions.join(", ")}. Use only if appropriate to the original goal. Do not substitute a different deliverable or repeat paid work.` : ""), nativeSearch: router.has("research") };
+          cacheState: cacheLayout ? state : undefined, content: base + dynamic + state, nativeSearch: router.has("research") };
         return router.visible().filter(tool => !failureMemory.blocked(tool.name));
       };
       let tools = surface();
@@ -4251,13 +4252,14 @@ export class AgentRunService {
         const responseTools = chatCompletions ? undefined : [...tools.map((tool) => ({
           type: "function", name: tool.name, description: tool.description, parameters: tool.parameters, strict: false,
         })), ...(summary || !tools.length || original[0]?.nativeSearch === false || this.webResearch?.nativeSearchAllowed === false ? [] : [{ type: "web_search" }])];
-        const projected = projectPrompt(endpoint, original);
+        const projected = trace?.project(endpoint, original) ?? projectPrompt(endpoint, original);
         const prepare = (input: AgentInputMessage[]) => prepareContext(endpoint, input, chatTools ?? responseTools, summary);
         let { messages, stats } = prepare(projected);
-        let routingKey = projected !== original && !chatCompletions ? await trace?.routingKey(endpoint) : undefined;
+        let routingKey = projected !== original ? await trace?.routingKey(endpoint) : undefined;
         const buildPayload = (includeReasoning: boolean, allowInputFile = true) => chatCompletions
           ? {
             model: endpoint.model,
+            ...(routingKey ? { prompt_cache_key: routingKey } : {}),
             max_completion_tokens: stats.output,
             messages: messages.map((message) => {
               if (message.role === "assistant" && message.toolCalls?.length) {
@@ -4373,7 +4375,7 @@ export class AgentRunService {
         observeInput(endpoint, stats.raw, completion.usage.inputTokens);
         console.info("agent.model.context", { model: endpoint.model, ...stats, summary, actual: completion.usage.inputTokens });
         let cacheTrace;
-        try { cacheTrace = trace?.compare(endpoint, payload); }
+        try { cacheTrace = trace && { ...trace.compare(endpoint, payload), keySent: !!routingKey }; }
         catch { console.warn("agent.model.cache-trace-unavailable"); }
         return { ...completion, model: endpoint.model, apiStyle: endpoint.apiStyle, context: stats, cacheTrace };
       } catch (error) {

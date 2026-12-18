@@ -18,6 +18,7 @@ export interface AgentInputMessage {
   /** Main-turn projection only; never serialized as model input. */
   nativeSearch?: boolean;
   cacheBase?: string;
+  cacheState?: string;
   turnBoundary?: boolean;
 }
 

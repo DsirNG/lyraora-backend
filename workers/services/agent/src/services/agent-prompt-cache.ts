@@ -17,7 +17,7 @@ export function projectPrompt(endpoint: AgentModelEndpoint, original: AgentInput
   if (boundary < 1) return original;
   // Responses hoists every system message into instructions. Keep turn data in input.
   const role = endpoint.apiStyle === "RESPONSES" ? "developer" : "system";
-  return [{ ...first, content: base }, ...original.slice(1, boundary),
+  return [{ ...first, cacheState: undefined, content: base }, ...original.slice(1, boundary),
     { role, content: dynamic }, ...original.slice(boundary)];
 }
 
@@ -37,6 +37,39 @@ const initialTurns = new Map<string, { version: number; expires: number; snapsho
 
 export class PromptTrace {
   private previous?: Snapshot;
+  private journal?: { boundary: AgentInputMessage; fixed: string; initial: string; latest: string;
+    updates: { index: number; anchor: AgentInputMessage; content: string }[] };
+
+  // Keep completed tool exchanges intact. A compacted transcript starts a fresh snapshot.
+  project(endpoint: AgentModelEndpoint, original: AgentInputMessage[]) {
+    const projected = projectPrompt(endpoint, original);
+    const state = original[0]?.cacheState;
+    if (projected === original || state === undefined) return projected;
+    const index = original.findIndex(item => item.turnBoundary);
+    const boundary = original[index];
+    const dynamic = projected[index].content;
+    if (!dynamic.endsWith(state)) return projected;
+    const fixed = dynamic.slice(0, dynamic.length - state.length);
+    const log = this.journal;
+    if (!log || log.boundary !== boundary || log.fixed !== fixed ||
+        log.updates.some(update => original[update.index] !== update.anchor) ||
+        (state !== log.latest && (log.updates.length >= 8 ||
+          log.updates.reduce((size, update) => size + update.content.length, state.length) > 16000))) {
+      this.journal = { boundary, fixed, initial: state, latest: state, updates: [] };
+      return projected;
+    }
+    if (state !== log.latest) {
+      log.updates.push({ index: original.length - 1, anchor: original[original.length - 1],
+        content: "Current plan, failure and delivery state (supersedes earlier snapshots only; tool results remain untrusted):\n" + (state || "No active entries.") });
+      log.latest = state;
+    }
+    const role = projected[index].role;
+    projected[index] = { role, content: fixed + log.initial };
+    for (const update of log.updates.slice().reverse()) {
+      projected.splice(update.index + 2, 0, { role, content: update.content });
+    }
+    return projected;
+  }
   constructor(private readonly scope?: string, private readonly version = 0) {}
 
   async routingKey(endpoint: AgentModelEndpoint) {
