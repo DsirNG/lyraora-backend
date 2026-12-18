@@ -20,7 +20,7 @@ test("managed mail persists encrypted keys, retains on blank edits, and disables
     await service.save(
       {
         enabled: true,
-        sender: "DinQorAI <mail@example.com>",
+        sender: "Lyraora <mail@example.com>",
         apiKey: "managed-secret",
       },
       1,

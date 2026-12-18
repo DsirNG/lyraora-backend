@@ -136,7 +136,7 @@ export class PreviewService {
     }
     return {
       html: buildPreviewPage(code),
-      frameAncestors: this.config.frameAncestors ?? "https://dinqor.cn",
+      frameAncestors: this.config.frameAncestors ?? "https://lyraora.com https://www.lyraora.com https://dinqor.cn",
     };
   }
 

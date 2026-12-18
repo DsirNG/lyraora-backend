@@ -352,8 +352,8 @@ export class MiniprogramReleaseService {
       typeof input.description === "string" && input.description.trim()
         ? input.description.trim().slice(0, 120)
         : action === "preview"
-          ? "DinQorAI 管理端真机预览"
-          : `DinQorAI 体验版 v${version}`;
+          ? "Lyraora 管理端真机预览"
+          : `Lyraora 体验版 v${version}`;
 
     const githubToken = await this.decrypt(settings.encryptedGithubToken, GITHUB_TOKEN_AAD);
     // Verify private key decrypts before creating a job or dispatching GitHub Actions.

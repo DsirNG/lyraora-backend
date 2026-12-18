@@ -33,7 +33,7 @@ export async function renderWord(blocks: DocumentBlock[]): Promise<Uint8Array> {
     });
   });
   const doc = new Document({
-    creator: "DinQorAI", styles: { default: { document: { run: { font: "Microsoft YaHei", size: 22, color: "1E293B" }, paragraph: { spacing: { after: 160, line: 320 } } } } },
+    creator: "Lyraora", styles: { default: { document: { run: { font: "Microsoft YaHei", size: 22, color: "1E293B" }, paragraph: { spacing: { after: 160, line: 320 } } } } },
     numbering: { config: [...lists].map(([id, list]) => ({ reference: `list-${id}`, levels: Array.from({ length: 9 }, (_, level) => ({
       level, format: list.ordered ? LevelFormat.DECIMAL : LevelFormat.BULLET,
       text: list.ordered ? `%${level + 1}.` : "•", start: list.start, alignment: AlignmentType.LEFT,

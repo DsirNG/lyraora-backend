@@ -1,4 +1,4 @@
-/** Platforms that can store a browser session in DinQorAI. Publishing support is a separate capability. */
+/** Platforms that can store a browser session in Lyraora. Publishing support is a separate capability. */
 export const CONNECTABLE_PLATFORMS = [
   "csdn", "juejin", "wechat_mp", "weibo", "zhihu", "baijiahao", "cnblogs",
   "douyin", "xiaohongshu", "toutiao", "51cto", "jianshu", "segmentfault",

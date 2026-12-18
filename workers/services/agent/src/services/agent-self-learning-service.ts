@@ -210,7 +210,7 @@ export class AgentSelfLearningService {
     existingSkillKeys: string[],
     deadline: number,
   ): Promise<{ payload: ExtractionPayload; usage: AgentTokenUsage; model: string } | null> {
-    const systemPrompt = "你是 DinQorAI 的后台对话复盘与知识沉淀引擎。请审视刚结束的一轮对话，只提炼值得后续参考的稳定信息（自动记忆仅在本会话内生效），宁缺毋滥（没有则返回空数组和 null）：\n"
+    const systemPrompt = "你是 Lyraora 的后台对话复盘与知识沉淀引擎。请审视刚结束的一轮对话，只提炼值得后续参考的稳定信息（自动记忆仅在本会话内生效），宁缺毋滥（没有则返回空数组和 null）：\n"
       + "1. memories：提取用户的明确纠偏规则/避坑教训（LESSON，如输出禁忌、工具先后顺序、错误参数教训）、稳定偏好（PREFERENCE）、身份背景（PROFILE）或长期项目上下文（PROJECT）。不要重复记录一次性问题细节或秘密凭据。若与已有 memoryKey 同一主题，必须复用原 memoryKey 更新，并给出 3~6 个空格分隔的中文同义检索词 tags。\n"
       + "2. skill：仅当用户明确教授了一套可复用的工作流步骤，或本轮成功组合多个工具完成了一套以后可复用的标准操作流程（SOP）时，提炼为可复用 Skill（英文 kebab-case skillKey、简明中文名称、一句话适用场景 description、分步中文操作指南 instructions、涉及的内置工具名数组 toolNames）。普通问答或单工具简单查询必须返回 skill: null。若与已有自动技能同类则复用该 skillKey 升级；不要覆盖用户手动创建的同名技能。";
     const userContent = JSON.stringify({

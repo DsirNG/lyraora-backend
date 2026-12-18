@@ -13,7 +13,7 @@ function postRow(overrides = {}) {
     categoryName: "后端技术",
     coverImage: null,
     userId: 42,
-    author: "DinQorAI",
+    author: "Lyraora",
     date: "2026-10-10",
     readTime: "5 min",
     tips: null,

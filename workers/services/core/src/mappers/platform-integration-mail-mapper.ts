@@ -12,7 +12,7 @@ export class PlatformIntegrationMailMapper implements VerificationMailRepository
 
   async test(email: string): Promise<boolean> {
     return await this.send("/internal/platform-integration/mail/reminder", {
-      email, subject: "DinQorAI · 任务通知测试 / Test notification",
+      email, subject: "Lyraora · 任务通知测试 / Test notification",
       text: "这是一封任务通知测试邮件。This is a test of your task email settings.",
     }) === "sent";
   }

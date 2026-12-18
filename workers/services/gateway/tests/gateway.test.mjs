@@ -219,7 +219,7 @@ test("private writes reject anonymous requests before reaching a service", async
   });
 });
 
-test("MCP OAuth client management resolves the DinQorAI user session", async () => {
+test("MCP OAuth client management resolves the Lyraora user session", async () => {
   const token = signToken();
   let forwarded;
   let upstreamCalled = false;

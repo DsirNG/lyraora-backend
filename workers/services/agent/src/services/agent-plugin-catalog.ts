@@ -64,7 +64,7 @@ export const AGENT_PLUGIN_CATALOG: readonly AgentPluginDefinition[] = [
     capabilities: [
       // Public-only keeps the token to identity scope; GitHub then returns public data only.
       { key: "github_read_public", access: "READ", scopes: ["read:user"], tools: GITHUB_READ_TOOLS },
-      // GitHub OAuth Apps have no read-only private scope: `repo` is broad, DinQor only registers read tools.
+      // GitHub OAuth Apps have no read-only private scope: `repo` is broad, Lyraora only registers read tools.
       { key: "github_read_private", access: "READ", scopes: ["read:user", "repo"], tools: GITHUB_READ_TOOLS },
     ],
   },

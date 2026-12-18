@@ -2983,7 +2983,7 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
     }
     assert.deepEqual(one.slice(0,3), two.slice(0,3));
     assert.equal(one[0].role, "system");
-    assert.match(one[0].content, /DinqorAI/);
+    assert.match(one[0].content, /Lyraora/);
     assert.doesNotMatch(one[0].content, /Current server time/);
     assert.equal(one[1].content, history);
     assert.equal(one[2].content, "noted");

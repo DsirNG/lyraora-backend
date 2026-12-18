@@ -103,7 +103,7 @@ function createTestHarness(t) {
     ALIYUN_PNVS_ENABLED: "true",
     ALIYUN_PNVS_ACCESS_KEY_ID: "ak-id",
     ALIYUN_PNVS_ACCESS_KEY_SECRET: "ak-secret",
-    ALIYUN_PNVS_SIGN_NAME: "DinQorAI",
+    ALIYUN_PNVS_SIGN_NAME: "Lyraora",
     ALIYUN_PNVS_TEMPLATE_CODE: "100001",
     ALIYUN_PNVS_PRIVACY_URL: "https://dinqor.cn/privacy",
     ALIYUN_PNVS_TERMS_URL: "https://dinqor.cn/terms",
@@ -236,7 +236,7 @@ test("phone-registered primary account U100 links new WeChat and new email after
   assert.equal(bindStep.data.accessToken, null);
   assert.equal(bindStep.data.needsConfirmLink, true);
   assert.equal(bindStep.data.identityType, "wechat");
-  assert.equal(bindStep.data.linkTarget.nickname, "DinQor9222");
+  assert.equal(bindStep.data.linkTarget.nickname, "Lyraora9222");
   assert.equal(bindStep.data.linkTarget.phoneMasked, "139****9222");
 
   const confirmWx = await h.call("/api/auth/phone/confirm-link", {
@@ -246,7 +246,7 @@ test("phone-registered primary account U100 links new WeChat and new email after
   assert.equal(confirmWx.status, 200);
   const wxBound = await confirmWx.json();
   assert.ok(wxBound.data.accessToken);
-  assert.equal(wxBound.data.userInfo.nickname, "DinQor9222");
+  assert.equal(wxBound.data.userInfo.nickname, "Lyraora9222");
 
   // Confirm token is single-use.
   const replayConfirm = await h.call("/api/auth/phone/confirm-link", {

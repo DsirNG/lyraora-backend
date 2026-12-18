@@ -191,10 +191,10 @@ export class JuejinPublicationService {
   }
 
   private buildBrief(summary: string, content: string): string {
-    let brief = summary.trim() || this.firstParagraph(content) || content.trim() || "DinQorAI";
+    let brief = summary.trim() || this.firstParagraph(content) || content.trim() || "Lyraora";
     if (brief.length > MAX_BRIEF_LENGTH) return brief.slice(0, MAX_BRIEF_LENGTH);
     if (brief.length < MIN_BRIEF_LENGTH) {
-      const seed = brief || "DinQorAI";
+      const seed = brief || "Lyraora";
       while (brief.length < MIN_BRIEF_LENGTH) brief += seed.slice(0, MIN_BRIEF_LENGTH - brief.length);
     }
     return brief;

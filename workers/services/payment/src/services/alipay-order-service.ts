@@ -31,7 +31,7 @@ export class AlipayOrderService {
     const ranks=["FREE","PLUS","PRO","ULTRA"];
     if(subscription.active && ranks.indexOf(order.tier)<=ranks.indexOf(subscription.tier))
       throw new PaymentRequestError(409,"当前套餐有效期内只能升级");
-    return { ...view(order), paymentHtml: this.provider.page({ ...order, subject: `DinQorAI ${order.tier}` }) };
+    return { ...view(order), paymentHtml: this.provider.page({ ...order, subject: `Lyraora ${order.tier}` }) };
   }
 
   async status(userId: number, outTradeNo: string) { return view(await this.owned(userId,outTradeNo)); }

@@ -420,7 +420,7 @@ function notifyConnector(task, state, errorCode, diagnostic) {
     const pending = chrome.tabs.sendMessage(task.connectorTabId, message);
     if (pending && typeof pending.catch === "function") pending.catch(() => {});
   } catch {
-    // The DinQorAI tab may have been closed; never log credentials or handoff tokens.
+    // The Lyraora tab may have been closed; never log credentials or handoff tokens.
   }
 }
 
@@ -485,7 +485,7 @@ async function readWechatProfileFromAccountTab() {
 
 function logAuthorization(platform, phase, result, diagnostic = {}) {
   // Keep browser-console diagnostics useful without ever exposing cookie values or handoff tokens.
-  console.info("[DinQor Connector] authorization", { platform, phase, result, ...diagnostic });
+  console.info("[Lyraora Connector] authorization", { platform, phase, result, ...diagnostic });
 }
 
 async function readCompletionResult(response) {

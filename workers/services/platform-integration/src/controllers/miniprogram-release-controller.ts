@@ -35,7 +35,7 @@ export async function handleMiniprogramReleaseRequest(
   const url = new URL(request.url);
   const path = url.pathname;
 
-  // Token-authenticated GitHub Actions worker callbacks (excluded from DinQor user JWT).
+  // Token-authenticated GitHub Actions worker callbacks (excluded from Lyraora user JWT).
   const callbackMatch = /^\/api\/miniprogram-release\/jobs\/([a-zA-Z0-9-]{8,64})\/(claim|complete)$/.exec(
     path,
   );

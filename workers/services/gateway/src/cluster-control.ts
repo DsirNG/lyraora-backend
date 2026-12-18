@@ -1417,6 +1417,8 @@ export async function handleSharedSyncCommand(
 }
 
 export const WORKSPACE_HTTPS_ORIGINS = [
+  "https://lyraora.com",
+  "https://www.lyraora.com",
   "https://dinqor.cn",
   "https://app.dsircity.top",
   "https://xiaodongding.dpdns.org",
@@ -1494,7 +1496,7 @@ const CANONICAL_SERVICE_DEFAULTS: Record<DownstreamServiceName, Record<string, s
     BLOG_HTML_PREVIEW_STORAGE_MODE: "oss",
     BLOG_HTML_PREVIEW_PAGE_URL_PATTERN: "https://%s.blogHTML.dinqor.cn/raw",
     BLOG_HTML_PREVIEW_FRAME_ANCESTORS:
-      "https://dinqor.cn https://xiaod.dpdns.org https://xiaodongding.dpdns.org",
+      "https://lyraora.com https://www.lyraora.com https://dinqor.cn https://xiaod.dpdns.org https://xiaodongding.dpdns.org",
     BLOG_HTML_PREVIEW_TTL_SECONDS: "1800",
     BLOG_HTML_PREVIEW_MAX_CODE_BYTES: "262144",
     BLOG_HTML_PREVIEW_RATE_LIMIT_MAX_REQUESTS: "10",

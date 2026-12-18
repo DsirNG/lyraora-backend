@@ -578,7 +578,7 @@ test("renderWechatMpHtml renders numbered section headers, styled tables, highli
   assert.match(html, /https:\/\/mmbiz\.qpic\.cn\/flow\.png/);
   assert.match(html, /\[1\] https:\/\/example\.com\/ref-one</);
   assert.match(html, /\[2\] 官方说明: https:\/\/example\.com\/ref-two</);
-  assert.doesNotMatch(html, /DinQorAI|— END —/);
+  assert.doesNotMatch(html, /Lyraora|— END —/);
   assert.doesNotMatch(html, /AI 生成图片/);
   assert.doesNotMatch(html, /概念动图，非产品界面/);
 });

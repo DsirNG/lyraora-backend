@@ -18,7 +18,7 @@ function creationRepository() {
         posts.set(key, {
           id: nextId++, userId: input.userId, title: input.title, summary: input.summary,
           category: input.categoryId, categoryName: "后端技术", coverImage: input.coverImage,
-          author: "DinQorAI", date: input.publishedAt, readTime: input.readTime,
+          author: "Lyraora", date: input.publishedAt, readTime: input.readTime,
           tips: null, views: 0, status: input.publish ? 1 : 0,
           csdnSynced: 0, juejinSynced: 0, tags: input.tags,
           contentInline: input.contentInline, contentObjectKey: input.contentObjectKey,
