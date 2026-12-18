@@ -68,7 +68,7 @@ export function initBoard(getLang) {
     if (!snapshot) return;
     try {
       // Fragment is not sent to the HTTP server. The composer clears it on import.
-      await chrome.tabs.create({url:'https://dinqor.cn/app#topic-board=' + encodeURIComponent(JSON.stringify(snapshot))});
+      await chrome.tabs.create({url:'https://lyraora.com/app#topic-board=' + encodeURIComponent(JSON.stringify(snapshot))});
       window.close();
     } catch { error = 7; snapshot = null; render(); }
   };

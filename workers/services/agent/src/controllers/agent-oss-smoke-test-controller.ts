@@ -9,7 +9,7 @@ import type { AgentEnvironment } from "../interfaces/agent-environment.js";
 
 const ROUTE_PATH = "/__ops/oss-smoke-test";
 const OBJECT_KEY = "diagnostics/agent-oss-smoke-test.txt";
-const OBJECT_CONTENT = "DinQorAI Agent OSS smoke test\n";
+const OBJECT_CONTENT = "Lyraora Agent OSS smoke test\n";
 
 function errorCode(response: Response, body = ""): string | null {
   const headerCode = response.headers.get("x-oss-ec");

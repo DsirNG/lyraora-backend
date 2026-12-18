@@ -6,7 +6,7 @@ import { BlogManagementService } from "../.test-build/services/blog-management-s
 function post(overrides = {}) {
   return {
     id: 7, userId: 42, title: "Owned", summary: "summary", contentInline: "original", contentObjectKey: null,
-    category: "backend", categoryName: "后端技术", coverImage: null, author: "DinQorAI", date: null,
+    category: "backend", categoryName: "后端技术", coverImage: null, author: "Lyraora", date: null,
     publishedAt: null, readTime: "1 min", tips: null, views: 3, status: 0,
     csdnSynced: false, juejinSynced: false, tags: ["workers"],
     ...overrides,

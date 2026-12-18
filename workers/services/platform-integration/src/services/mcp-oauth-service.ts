@@ -98,7 +98,7 @@ export class McpOAuthService {
     if (!client.redirectUris.includes(redirectUri)) throw this.invalid("redirect_uri is not registered");
     const normalizedResource = input.resource?.trim() || null;
     if (normalizedResource && !this.isMcpResource(normalizedResource)) {
-      throw this.invalid("resource is not a DinQorAI MCP endpoint");
+      throw this.invalid("resource is not a Lyraora MCP endpoint");
     }
     const defaultScopes = normalizedResource
       ? (this.resourceScopes(normalizedResource) ?? McpOAuthService.supportedScopes())
@@ -377,7 +377,7 @@ export class McpOAuthService {
     }
   }
   private requireOwner(userId: number): void {
-    if (!Number.isSafeInteger(userId) || userId <= 0) throw new McpOAuthError("login_required", 401, "DinQorAI login is required");
+    if (!Number.isSafeInteger(userId) || userId <= 0) throw new McpOAuthError("login_required", 401, "Lyraora login is required");
   }
   private ttl(name: keyof McpOAuthEnvironment, fallback: number): number {
     const value = Number(this.env[name] ?? fallback);

@@ -7,6 +7,8 @@
     "oschina", "bilibili", "tencent_dev", "aliyun_dev",
   ];
   const allowedOrigins = new Set([
+    "https://lyraora.com",
+    "https://www.lyraora.com",
     "https://dinqor.cn",
     "https://www.dinqor.cn",
     "https://xiaod.dpdns.org",

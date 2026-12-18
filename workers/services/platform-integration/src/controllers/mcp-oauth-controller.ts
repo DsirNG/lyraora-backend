@@ -30,7 +30,7 @@ export async function handleMcpOAuthRequest(
       const base = service.publicBaseUrl();
       const resource = url.searchParams.get("resource")?.trim() || `${base}/mcp`;
       const allowed = MCP_SERVER_PATHS.map((suffix) => `${base}${suffix}`);
-      if (!allowed.includes(resource)) throw new McpOAuthError("invalid_request", 400, "resource is not a DinQorAI MCP endpoint");
+      if (!allowed.includes(resource)) throw new McpOAuthError("invalid_request", 400, "resource is not a Lyraora MCP endpoint");
       return json({
         resource, authorization_servers: [base], scopes_supported: McpOAuthService.scopesForResource(resource),
         bearer_methods_supported: ["header"],
@@ -194,9 +194,9 @@ async function readBody(request: Request, mediaType: string): Promise<string> {
 
 function ownerId(request: Request): number {
   const value = request.headers.get("x-user-id");
-  if (!value || !/^[1-9]\d{0,17}$/.test(value)) throw new McpOAuthError("login_required", 401, "DinQorAI login is required");
+  if (!value || !/^[1-9]\d{0,17}$/.test(value)) throw new McpOAuthError("login_required", 401, "Lyraora login is required");
   const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed)) throw new McpOAuthError("login_required", 401, "DinQorAI login is required");
+  if (!Number.isSafeInteger(parsed)) throw new McpOAuthError("login_required", 401, "Lyraora login is required");
   return parsed;
 }
 

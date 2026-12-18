@@ -18,7 +18,7 @@ export interface OssSmokeTestEnvironment {
 
 const ROUTE_PATH = "/__ops/oss-smoke-test";
 const OBJECT_KEY = "agent-attachments/diagnostics/core-oss-smoke-test.txt";
-const OBJECT_CONTENT = "DinQorAI Core OSS smoke test\n";
+const OBJECT_CONTENT = "Lyraora Core OSS smoke test\n";
 const CONTENT_TYPE = "text/plain; charset=utf-8";
 
 function ossErrorCode(body: string, response?: Response): string | null {

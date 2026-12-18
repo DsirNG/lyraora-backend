@@ -34,7 +34,7 @@ test("unauthenticated OSS smoke route uploads only its fixed tiny payload", asyn
     assert.match(init.headers.get("authorization"), /^OSS4-HMAC-SHA256 Credential=test-access-key\//);
     if (init.method === "PUT") {
       assert.equal(init.headers.get("content-type"), "text/plain; charset=utf-8");
-      assert.equal(new TextDecoder().decode(init.body), "DinQorAI Core OSS smoke test\n");
+      assert.equal(new TextDecoder().decode(init.body), "Lyraora Core OSS smoke test\n");
       return new Response(null, { status: 200, headers: { "x-oss-request-id": "put-request" } });
     }
     assert.equal(init.method, "HEAD");

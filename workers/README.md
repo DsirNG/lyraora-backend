@@ -1,4 +1,4 @@
-# DinQorAI Cloudflare Workers
+# Lyraora Cloudflare Workers
 
 This workspace is the actively maintained Cloudflare Workers reconstruction
 of the backend. The Java/Spring Boot version is no longer maintained and is

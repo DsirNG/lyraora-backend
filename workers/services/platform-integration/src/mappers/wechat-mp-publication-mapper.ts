@@ -722,7 +722,7 @@ export class WechatMpPublicationMapper implements WechatMpPort {
     }
 
     const title = input.title.trim().slice(0, 64);
-    const author = (credential.accountNickname?.trim() || "DinQorAI").slice(0, 16);
+    const author = (credential.accountNickname?.trim() || "Lyraora").slice(0, 16);
     const plainDigest = (input.summary.trim() || input.content.replace(/[#>*_`[\]()!-]/g, " ").replace(/\s+/g, " ").trim()).slice(0, 120);
     const article = { title, author, digest: plainDigest, content: html, thumbMediaId };
     const existingDraft = input.existingDraftMediaId?.trim();

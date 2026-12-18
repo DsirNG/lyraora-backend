@@ -71,7 +71,7 @@ export class PlatformMcpService {
       })),
       {
         name: "list_conversations",
-        description: "Lists the authorized user's DinQorAI Agent conversations (supports keyword search and filtering by projectId) so external agents can discover and continue prior work.",
+        description: "Lists the authorized user's Lyraora Agent conversations (supports keyword search and filtering by projectId) so external agents can discover and continue prior work.",
         inputSchema: schema({
           page: { type: "integer", minimum: 1 },
           size: { type: "integer", minimum: 1, maximum: 50 },
@@ -81,7 +81,7 @@ export class PlatformMcpService {
       },
       {
         name: "get_conversation",
-        description: "Reads messages, compaction handoff summary, and deliverables of one DinQorAI Agent conversation by conversationId.",
+        description: "Reads messages, compaction handoff summary, and deliverables of one Lyraora Agent conversation by conversationId.",
         inputSchema: schema({
           conversationId: { type: "integer", minimum: 1 },
           limit: { type: "integer", minimum: 1, maximum: 80 },
@@ -91,14 +91,14 @@ export class PlatformMcpService {
       },
       {
         name: "list_projects",
-        description: "Lists the authorized user's creative/series projects in DinQorAI.",
+        description: "Lists the authorized user's creative/series projects in Lyraora.",
         inputSchema: schema({
           page: { type: "integer", minimum: 1 },
         }),
       },
       {
         name: "create_project",
-        description: "Creates a new project folder in DinQorAI for organizing series episodes, knowledge documents, and related conversations.",
+        description: "Creates a new project folder in Lyraora for organizing series episodes, knowledge documents, and related conversations.",
         inputSchema: schema({
           name: { type: "string" },
         }, ["name"]),
@@ -162,7 +162,7 @@ export class PlatformMcpService {
       },
       {
         name: "get_media_asset",
-        description: "Resolves one or more DinQorAI media asset IDs (such as character reference sheets, concept boards, or generated gallery images) to signed image URLs and metadata. When a single assetId is passed, includeImage defaults to true and also returns the image inline as an MCP image block for direct visual inspection.",
+        description: "Resolves one or more Lyraora media asset IDs (such as character reference sheets, concept boards, or generated gallery images) to signed image URLs and metadata. When a single assetId is passed, includeImage defaults to true and also returns the image inline as an MCP image block for direct visual inspection.",
         inputSchema: schema({
           assetId: { type: "integer", minimum: 1, description: "Single media assetId to inspect (returns signed URL and inline MCP image block by default)." },
           assetIds: {
@@ -180,10 +180,10 @@ export class PlatformMcpService {
       },
       {
         name: "upload_media_asset",
-        description: "Uploads an image (PNG/JPEG/WebP/GIF) created by an external agent into the authorized user's DinQorAI media library and returns its assetId and URL, which can then be passed to sync_wechat_pictures_to_draft or referenced in project documents.",
+        description: "Uploads an image (PNG/JPEG/WebP/GIF) created by an external agent into the authorized user's Lyraora media library and returns its assetId and URL, which can then be passed to sync_wechat_pictures_to_draft or referenced in project documents.",
         inputSchema: schema({
           imageBase64: { type: "string", description: "Raw Base64 image bytes or a data:image/...;base64,... URI (max 8MB raw image)." },
-          imageUrl: { type: "string", description: "Public HTTPS image URL to fetch and import into DinQorAI (max 10MB)." },
+          imageUrl: { type: "string", description: "Public HTTPS image URL to fetch and import into Lyraora (max 10MB)." },
           contentType: { type: "string", description: "MIME type (image/png, image/jpeg, image/webp, image/gif). Optional when using a data URI or imageUrl." },
           fileName: { type: "string", description: "Optional display filename (e.g. 'slide-01.png')." },
         }),
@@ -233,7 +233,7 @@ export class PlatformMcpService {
         title: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" },
         summary: { type: "string" }, force: { type: "boolean" },
       }, ["title"]) },
-      { name: "sync_wechat_pictures_to_draft", description: "Creates a native WeChat Official Account picture-post / Xiaolvshu (贴图/小绿书, article_type=newspic) draft from ordered owned media assetIds, a title (1-32 chars), and a caption (1-1000 chars). If your images are local files not yet in DinQorAI, upload each image first with upload_media_asset to obtain its assetId. Saves to the draft box only without direct publishing.", inputSchema: schema({
+      { name: "sync_wechat_pictures_to_draft", description: "Creates a native WeChat Official Account picture-post / Xiaolvshu (贴图/小绿书, article_type=newspic) draft from ordered owned media assetIds, a title (1-32 chars), and a caption (1-1000 chars). If your images are local files not yet in Lyraora, upload each image first with upload_media_asset to obtain its assetId. Saves to the draft box only without direct publishing.", inputSchema: schema({
         title: { type: "string", description: "Picture-post title (1 to 32 characters)." },
         caption: { type: "string", description: "Picture-post caption/body text (1 to 1000 characters)." },
         assetIds: {
@@ -328,10 +328,10 @@ export class PlatformMcpService {
     if (!this.mail) throw new McpToolError("MAIL_UNAVAILABLE", "Email notifications are not configured");
     const { enabled, email } = await this.mail.recipient(principal.userId, event);
     if (!enabled) throw new McpToolError("NOTIFICATIONS_DISABLED", "Enable this event in Settings > Notifications first");
-    if (!email) throw new McpToolError("EMAIL_REQUIRED", "Link an email address to your DinQorAI account first");
+    if (!email) throw new McpToolError("EMAIL_REQUIRED", "Link an email address to your Lyraora account first");
     const status = await this.mail.send(principal.userId, {
       clientRequestId: `mcp:${args.taskId}`, recipientEmail: email,
-      subject: `[DinQorAI] ${event === "completed" ? "任务已完成" : "任务失败"} · ${args.title.trim()}`, message: args.summary.trim(),
+      subject: `[Lyraora] ${event === "completed" ? "任务已完成" : "任务失败"} · ${args.title.trim()}`, message: args.summary.trim(),
     });
     return result({ ok: status === "SENT", status, taskId: args.taskId }, status !== "SENT");
   }

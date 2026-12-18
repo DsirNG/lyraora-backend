@@ -22,7 +22,7 @@ const PLATFORMS = [
 
 const COPY = {
   zh: {
-    title: "DinQorAI 连接器",
+    title: "Lyraora 连接器",
     subtitle: "云端定时 + 本地浏览器免传凭证双轨同步",
     probing: "正在检测当前浏览器登录态…",
     summary: (ready, total) => `当前浏览器已登录 ${ready} / ${total} 个平台`,
@@ -45,7 +45,7 @@ const COPY = {
     nextLang: "EN",
   },
   en: {
-    title: "DinQorAI Connector",
+    title: "Lyraora Connector",
     subtitle: "Dual-track cloud schedule & local browser sync",
     probing: "Checking local browser sessions…",
     summary: (ready, total) => `${ready} / ${total} platforms signed in locally`,
@@ -219,9 +219,9 @@ async function refreshStatuses(forceRefresh = false) {
 }
 
 async function openOrFocusDinqorUrl(targetPath) {
-  const targetUrl = `https://dinqor.cn${targetPath}`;
+  const targetUrl = `https://lyraora.com${targetPath}`;
   try {
-    const tabs = await chrome.tabs.query({ url: ["https://dinqor.cn/*", "https://www.dinqor.cn/*"] });
+    const tabs = await chrome.tabs.query({ url: ["https://lyraora.com/*", "https://www.lyraora.com/*", "https://dinqor.cn/*", "https://www.dinqor.cn/*"] });
     const existing = tabs.find((t) => Number.isInteger(t.id));
     if (existing) {
       await chrome.tabs.update(existing.id, { url: targetUrl, active: true });

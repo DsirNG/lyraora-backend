@@ -56,7 +56,7 @@ export class D1BlogPostCreationMapper implements BlogPostCreationRepository {
       INSERT INTO blog_post (
         title, summary, content_inline, content_object_key, category_id, cover_image,
         user_id, author, read_time, status, published_at, idempotency_key, request_hash, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'DinQorAI', ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Lyraora', ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id, idempotency_key) DO NOTHING
     `).bind(
       input.title, input.summary, input.contentInline, input.contentObjectKey, input.categoryId,

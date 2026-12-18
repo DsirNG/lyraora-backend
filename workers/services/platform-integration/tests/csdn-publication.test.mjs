@@ -112,7 +112,7 @@ test("CSDN mapper uploads Markdown images and signs the legacy save request", as
     assert.equal(calls[1].body.categories, "后端技术");
     assert.equal(calls[1].body.tags, "cloudflare,typescript");
     assert.match(calls[1].body.content, /src="https:\/\/img\.csdn\.net\/hosted\/diagram\.png"/);
-    assert.match(calls[1].body.content, /https:\/\/dinqor\.cn\/blog\/301/);
+    assert.match(calls[1].body.content, /https:\/\/lyraora\.com\/blog\/301/);
   } finally {
     globalThis.fetch = previousFetch;
   }

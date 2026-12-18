@@ -1,4 +1,4 @@
-# DinQorAI Backend Rules
+# Lyraora Backend Rules
 
 ## Active implementation
 

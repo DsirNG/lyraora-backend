@@ -204,14 +204,14 @@ export class PlatformFileService {
     switch (type) {
       case "blog":
         csv = "ID,标题,分类,作者,发布日期,浏览量\n"
-          + "1,Spring Boot 入门指南,后端开发,DinQorAI,2024-01-15,1280\n"
-          + "2,React 18 新特性详解,前端开发,DinQorAI,2024-02-20,980\n"
-          + "3,MySQL 性能优化实践,数据库,DinQorAI,2024-03-10,756\n";
+          + "1,Spring Boot 入门指南,后端开发,Lyraora,2024-01-15,1280\n"
+          + "2,React 18 新特性详解,前端开发,Lyraora,2024-02-20,980\n"
+          + "3,MySQL 性能优化实践,数据库,Lyraora,2024-03-10,756\n";
         break;
       case "user":
         csv = "ID,用户名,昵称,角色,注册时间\n"
           + "1,admin,管理员,ADMIN,2024-01-01\n"
-          + "2,dinqorai,DinQorAI,USER,2024-01-02\n"
+          + "2,dinqorai,Lyraora,USER,2024-01-02\n"
           + "3,demo,演示用户,GUEST,2024-01-03\n";
         break;
       default:

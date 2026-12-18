@@ -25,7 +25,7 @@ function buildCodeCells(code: string): string {
 }
 
 function buildPlainText(code: string): string {
-  return `DinQorAI 登录验证码\n\n您正在登录 DinQorAI，请在登录页面输入以下验证码：\n\n${code}\n\n验证码 ${CODE_EXPIRE_MINUTES} 分钟内有效。\n\n安全提醒：\n· 验证码仅用于本次登录，请勿告诉他人。\n· 请只在 DinQorAI 登录页面输入验证码，任何人都不应向您索取这组数字。\n· 如果这不是您发起的操作，请忽略本邮件。\n\n本邮件由 DinQorAI 自动发送，请勿直接回复。`;
+  return `Lyraora 登录验证码\n\n您正在登录 Lyraora，请在登录页面输入以下验证码：\n\n${code}\n\n验证码 ${CODE_EXPIRE_MINUTES} 分钟内有效。\n\n安全提醒：\n· 验证码仅用于本次登录，请勿告诉他人。\n· 请只在 Lyraora 登录页面输入验证码，任何人都不应向您索取这组数字。\n· 如果这不是您发起的操作，请忽略本邮件。\n\n本邮件由 Lyraora 自动发送，请勿直接回复。`;
 }
 
 function buildHtml(code: string): string {
@@ -34,7 +34,7 @@ function buildHtml(code: string): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DinQorAI 登录验证码</title>
+  <title>Lyraora 登录验证码</title>
 </head>
 <body style="margin:0;padding:32px 12px;background:#f4f7fb;color:#172033;font-family:${FONT};">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
@@ -45,7 +45,7 @@ function buildHtml(code: string): string {
         </td></tr>
         <tr><td style="padding:26px 32px 0;">
           <h1 style="margin:0;font-size:24px;line-height:32px;font-weight:700;color:#111827;">登录验证码</h1>
-          <p style="margin:10px 0 0;font-size:14px;line-height:23px;color:#586579;">您正在登录 DinQorAI。请在登录页面输入以下验证码，完成身份验证。</p>
+          <p style="margin:10px 0 0;font-size:14px;line-height:23px;color:#586579;">您正在登录 Lyraora。请在登录页面输入以下验证码，完成身份验证。</p>
         </td></tr>
         <tr><td align="center" style="padding:28px 12px 8px;">
           <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
@@ -59,12 +59,12 @@ function buildHtml(code: string): string {
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;background:#f7f9fc;border-radius:10px;">
             <tr><td style="padding:15px 16px;font-size:12px;line-height:20px;color:#69768a;">
               <strong style="color:#39465a;font-weight:600;">安全提醒</strong><br>
-              请勿将验证码告诉任何人，只在 DinQorAI 登录页面输入。若非本人操作，请忽略本邮件。
+              请勿将验证码告诉任何人，只在 Lyraora 登录页面输入。若非本人操作，请忽略本邮件。
             </td></tr>
           </table>
         </td></tr>
         <tr><td style="padding:16px 24px;border-top:1px solid #edf0f5;text-align:center;font-size:11px;line-height:18px;color:#9aa4b2;">
-          本邮件由 DinQorAI 自动发送，请勿直接回复。
+          本邮件由 Lyraora 自动发送，请勿直接回复。
         </td></tr>
       </table>
     </td></tr>
@@ -91,7 +91,7 @@ export class ResendVerificationMailMapper implements VerificationMailPort {
       body: JSON.stringify({
         from: this.env.MAIL_FROM,
         to: [email],
-        subject: "【DinQorAI】登录验证码",
+        subject: "【Lyraora】登录验证码",
         text: buildPlainText(code),
         html: buildHtml(code),
       }),

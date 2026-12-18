@@ -10,7 +10,7 @@ import { createOssObjectUrl, inferOssRegion, signedOssDeleteHeaders, signedOssGe
 
 const ROUTE_PATH = "/__ops/attachment-smoke-test";
 const TEST_USER_ID = 2_147_483_647;
-const TEST_TEXT = "DinQorAI Agent attachment smoke test\n";
+const TEST_TEXT = "Lyraora Agent attachment smoke test\n";
 const TEST_PNG_HEX = "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b4944415408d763f8cfc000000301010018dd8db10000000049454e44ae426082";
 
 function safeOssCode(value: string | null): string | null {

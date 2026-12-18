@@ -51,7 +51,7 @@ function wrap(spans: DocumentSpan[], size: number, width: number, font: PDFFont,
 
 export async function renderPdf(blocks: DocumentBlock[], fontBytes: Uint8Array): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
-  pdf.setCreator("DinQorAI");
+  pdf.setCreator("Lyraora");
   pdf.registerFontkit(fontkit);
   // fontkit's TTF subsetter requires Buffer's view-based slice semantics.
   // Plain Uint8Array (the Workers Data module type) silently corrupts outlines.

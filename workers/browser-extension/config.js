@@ -82,7 +82,9 @@ export const PLATFORM_EDITOR_URLS = {
 };
 
 export const CONNECTOR_ORIGINS = new Set([
-  "https://dinqor.cn",
+  "https://lyraora.com",
+    "https://www.lyraora.com",
+    "https://dinqor.cn",
   "https://www.dinqor.cn",
   "https://xiaod.dpdns.org",
   "http://localhost:5173",

@@ -41,6 +41,6 @@ test('preview requires an explicit action, and only confirmation opens the draft
   assert.match(nodes.boardResult.textContent,/AI 新闻/);
   assert.equal(opened.length,0);
   await nodes.useBoard.onclick();
-  assert.ok(opened[0].startsWith('https://dinqor.cn/app#topic-board='));
+  assert.ok(opened[0].startsWith('https://lyraora.com/app#topic-board='));
   assert.equal(new URL(opened[0]).search,'');
 });
