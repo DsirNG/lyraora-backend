@@ -58,7 +58,7 @@ test("verification mail sends through Resend without logging delivery contents",
   });
 
   const response = await integrationWorker.fetch(
-    request({ email: "alice@example.com", code: "123456" }),
+    request({ email: "alice@example.com", code: "805192" }),
     environment(),
   );
   assert.equal(response.status, 200);
@@ -69,14 +69,18 @@ test("verification mail sends through Resend without logging delivery contents",
   assert.deepEqual(mail.to, ["alice@example.com"]);
   assert.equal(mail.from, "noreply@example.com");
   assert.equal(mail.subject, "【Lyraora】登录验证码");
-  assert.match(mail.text, /123456/);
+  assert.match(mail.text, /805192/);
   assert.match(mail.text, /验证码 5 分钟内有效/);
   assert.match(mail.text, /请勿告诉他人/);
   assert.match(mail.html, /<title>Lyraora 登录验证码<\/title>/);
-  assert.match(mail.html, /Din<span style="color:#3978f6;">Qor<\/span>AI/);
-  assert.match(mail.html, /验证码 <strong[^>]*>5 分钟内有效<\/strong>/);
+  assert.ok(mail.html.includes('src="https://www.lyraora.com/logo-512.png?v=lyraora2"'));
+  assert.match(mail.html, />Lyraora<\/td>/);
+  assert.doesNotMatch(mail.html, /Din<span|123456/);
+  assert.match(mail.html, /您的 Lyraora 登录验证码是 805192，5 分钟内有效/);
+  assert.match(mail.html, />805192<\/div>/);
+  assert.match(mail.html, /验证码 5 分钟内有效/);
   assert.match(mail.html, /请勿将验证码告诉任何人/);
-  assert.equal((mail.html.match(/font-size:25px;font-weight:700/g) ?? []).length, 6);
+  assert.ok(mail.html.includes('href="https://www.lyraora.com"'));
 });
 
 test("verification mail reports missing configuration and Resend failures safely", async () => {

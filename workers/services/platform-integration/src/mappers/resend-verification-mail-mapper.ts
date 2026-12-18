@@ -18,53 +18,45 @@ function escapeHtml(value: string): string {
   });
 }
 
-function buildCodeCells(code: string): string {
-  return [...code].map((digit) =>
-    `<td align="center" valign="middle" style="width:34px;height:52px;border:1px solid #dbe3ef;border-radius:8px;background:#f8faff;color:#172033;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:25px;font-weight:700;">${escapeHtml(digit)}</td>`,
-  ).join('<td aria-hidden="true" style="width:3px;font-size:0;line-height:0;">&nbsp;</td>');
-}
-
 function buildPlainText(code: string): string {
   return `Lyraora 登录验证码\n\n您正在登录 Lyraora，请在登录页面输入以下验证码：\n\n${code}\n\n验证码 ${CODE_EXPIRE_MINUTES} 分钟内有效。\n\n安全提醒：\n· 验证码仅用于本次登录，请勿告诉他人。\n· 请只在 Lyraora 登录页面输入验证码，任何人都不应向您索取这组数字。\n· 如果这不是您发起的操作，请忽略本邮件。\n\n本邮件由 Lyraora 自动发送，请勿直接回复。`;
 }
 
 function buildHtml(code: string): string {
+  const safeCode = escapeHtml(code);
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
   <title>Lyraora 登录验证码</title>
 </head>
-<body style="margin:0;padding:32px 12px;background:#f4f7fb;color:#172033;font-family:${FONT};">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
-    <tr><td align="center">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;border:1px solid #e6ebf2;border-radius:16px;background:#ffffff;border-collapse:separate;">
-        <tr><td style="padding:28px 32px 0;">
-          <div style="font-size:20px;line-height:28px;font-weight:700;letter-spacing:-.4px;color:#111827;">Din<span style="color:#3978f6;">Qor</span>AI</div>
-        </td></tr>
-        <tr><td style="padding:26px 32px 0;">
-          <h1 style="margin:0;font-size:24px;line-height:32px;font-weight:700;color:#111827;">登录验证码</h1>
-          <p style="margin:10px 0 0;font-size:14px;line-height:23px;color:#586579;">您正在登录 Lyraora。请在登录页面输入以下验证码，完成身份验证。</p>
-        </td></tr>
-        <tr><td align="center" style="padding:28px 12px 8px;">
-          <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
-            <tr>${buildCodeCells(code)}</tr>
+<body style="margin:0;padding:0;background:#f5f5f7;color:#1d1d1f;font-family:${FONT};">
+  <div style="display:none;max-height:0;overflow:hidden;">您的 Lyraora 登录验证码是 ${safeCode}，${CODE_EXPIRE_MINUTES} 分钟内有效。</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;background:#f5f5f7;">
+    <tr><td align="center" style="padding:48px 16px 56px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;border-collapse:collapse;">
+        <tr><td align="center" style="padding:0 0 36px;">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+            <tr>
+              <td width="40" height="40" valign="middle"><img src="https://www.lyraora.com/logo-512.png?v=lyraora2" width="40" height="40" alt="" style="display:block;border:0;border-radius:10px;"></td>
+              <td style="padding-left:12px;font-size:24px;line-height:40px;font-weight:600;letter-spacing:-.5px;color:#1d1d1f;">Lyraora</td>
+            </tr>
           </table>
         </td></tr>
-        <tr><td align="center" style="padding:8px 24px 26px;font-size:13px;line-height:20px;color:#6b778b;">
-          验证码 <strong style="color:#27364b;font-weight:600;">${CODE_EXPIRE_MINUTES} 分钟内有效</strong>，请尽快完成登录。
+        <tr><td style="border-radius:20px;background:#ffffff;padding:44px 40px 40px;">
+          <h1 style="margin:0;font-size:22px;line-height:30px;font-weight:600;letter-spacing:-.3px;color:#1d1d1f;text-align:center;">登录验证码</h1>
+          <p style="margin:12px 0 0;font-size:14px;line-height:22px;color:#6e6e73;text-align:center;">您正在登录 Lyraora，请输入以下验证码完成身份验证。</p>
+          <div style="margin:36px 0 0;text-align:center;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:36px;line-height:44px;font-weight:600;letter-spacing:6px;text-indent:6px;color:#1d1d1f;">${safeCode}</div>
+          <p style="margin:20px 0 0;font-size:13px;line-height:20px;color:#86868b;text-align:center;">验证码 ${CODE_EXPIRE_MINUTES} 分钟内有效</p>
+          <div style="margin:36px 0 0;border-top:1px solid #e8e8ed;padding-top:24px;">
+            <p style="margin:0;font-size:12px;line-height:20px;color:#86868b;text-align:center;">请勿将验证码告诉任何人，只在 Lyraora 登录页面输入。<br>若非本人操作，请忽略本邮件。</p>
+          </div>
         </td></tr>
-        <tr><td style="padding:0 32px 28px;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;background:#f7f9fc;border-radius:10px;">
-            <tr><td style="padding:15px 16px;font-size:12px;line-height:20px;color:#69768a;">
-              <strong style="color:#39465a;font-weight:600;">安全提醒</strong><br>
-              请勿将验证码告诉任何人，只在 Lyraora 登录页面输入。若非本人操作，请忽略本邮件。
-            </td></tr>
-          </table>
-        </td></tr>
-        <tr><td style="padding:16px 24px;border-top:1px solid #edf0f5;text-align:center;font-size:11px;line-height:18px;color:#9aa4b2;">
-          本邮件由 Lyraora 自动发送，请勿直接回复。
+        <tr><td align="center" style="padding:28px 16px 0;font-size:12px;line-height:18px;color:#aeaeb2;">
+          本邮件由 Lyraora 自动发送，请勿直接回复。<br>
+          <a href="https://www.lyraora.com" style="color:#6e6e73;text-decoration:none;">www.lyraora.com</a>
         </td></tr>
       </table>
     </td></tr>
