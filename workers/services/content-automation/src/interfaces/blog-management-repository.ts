@@ -53,6 +53,14 @@ export interface BodyChange {
   keepPrevious: boolean;
 }
 
+/** 把站外已存在的产物（草稿或已发表）回填关联到本站文章，不触发任何站外同步。 */
+export interface PlatformSyncLink {
+  platform: "csdn" | "juejin" | "wechat_mp";
+  externalId: string;
+  url: string | null;
+  delivery: "draft" | "published";
+}
+
 export interface BlogManagementRepository {
   categoryExists(categoryId: string): Promise<boolean>;
   findById(postId: number): Promise<ManagedBlogPost | null>;
@@ -68,4 +76,6 @@ export interface BlogManagementRepository {
   manageStats(userId: number, today: string): Promise<BlogManagementStats>;
   /** 平台文章标识 → 我们平台的文章 id，用于在平台列表里标出「本站同步」。 */
   syncedExternalIds(userId: number, platform: "csdn" | "juejin" | "wechat_mp"): Promise<Map<string, number>>;
+  /** 写入一条 SUCCEEDED 同步记录，使已同步标记与跳转地址指向站外已有产物。 */
+  linkPlatformSync(userId: number, postId: number, link: PlatformSyncLink, now: string): Promise<boolean>;
 }

@@ -1,5 +1,7 @@
 import type { ArticleContentStorage } from "../interfaces/blog-post-creation.js";
-import type { BlogManagementRepository, BodyChange, ManagedBlogPost } from "../interfaces/blog-management-repository.js";
+import type {
+  BlogManagementRepository, BodyChange, ManagedBlogPost, PlatformSyncLink,
+} from "../interfaces/blog-management-repository.js";
 
 const INLINE_CONTENT_LIMIT_BYTES = 256 * 1024;
 const MAX_CONTENT_BYTES = 2 * 1024 * 1024;
@@ -200,6 +202,51 @@ export class BlogManagementService {
       ? this.now().toISOString().slice(0, 10)
       : null;
     if (!await this.repository.updateStatus(userId, postId, status, publishedAt)) {
+      throw new BlogManagementError(404, "文章不存在");
+    }
+    return this.findMine(userId, postId);
+  }
+
+  /**
+   * 回填站外同步关联：产物已在站外存在（例如贴图先同步到公众号草稿箱、
+   * 本站文章是后补的），只补记录让「已同步」标记和跳转地址成立，不向站外发任何请求。
+   */
+  async markPlatformSynced(userId: number, postId: number, input: unknown) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new BlogManagementError(400, "同步关联参数不能为空");
+    }
+    const body = input as Record<string, unknown>;
+    const platform = body.platform;
+    if (platform !== "csdn" && platform !== "juejin" && platform !== "wechat_mp") {
+      throw new BlogManagementError(400, "不支持的同步平台");
+    }
+    const externalId = typeof body.externalId === "string" ? body.externalId.trim() : "";
+    if (!externalId || externalId.length > 200) {
+      throw new BlogManagementError(400, "站外产物标识格式不正确");
+    }
+    let url: string | null = null;
+    if (body.url !== undefined && body.url !== null && body.url !== "") {
+      if (typeof body.url !== "string" || body.url.length > 2_000) {
+        throw new BlogManagementError(400, "站外链接格式不正确");
+      }
+      let parsed: URL;
+      try { parsed = new URL(body.url.trim()); } catch {
+        throw new BlogManagementError(400, "站外链接格式不正确");
+      }
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        throw new BlogManagementError(400, "站外链接必须是 http/https 地址");
+      }
+      url = parsed.toString();
+    }
+    const delivery = body.delivery === undefined || body.delivery === null
+      ? (platform === "wechat_mp" ? "draft" : "published")
+      : body.delivery;
+    if (delivery !== "draft" && delivery !== "published") {
+      throw new BlogManagementError(400, "同步产物形态必须是 draft 或 published");
+    }
+    await this.requireOwned(userId, postId);
+    const link: PlatformSyncLink = { platform, externalId, url, delivery };
+    if (!await this.repository.linkPlatformSync(userId, postId, link, this.now().toISOString())) {
       throw new BlogManagementError(404, "文章不存在");
     }
     return this.findMine(userId, postId);

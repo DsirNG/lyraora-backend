@@ -3,9 +3,16 @@ export interface PlatformMcpBlogPort {
   get(userId: number, postId: number): Promise<unknown>;
   create(input: {
     userId: number; idempotencyKey: string; title: string; content: string; summary: string | null;
-    categoryId: string; tags: string[] | null; publish: boolean;
+    categoryId: string; coverImage?: string | null; tags: string[] | null; publish: boolean;
   }): Promise<unknown>;
   update(userId: number, postId: number, input: Record<string, unknown>): Promise<unknown>;
+  /** Backfill the sync record for a product that already exists on the platform; sends nothing externally. */
+  linkPlatformSync(userId: number, postId: number, input: {
+    platform: "csdn" | "juejin" | "wechat_mp";
+    externalId: string;
+    url: string | null;
+    delivery: "draft" | "published";
+  }): Promise<unknown>;
   delete(userId: number, postId: number): Promise<void>;
 }
 

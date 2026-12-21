@@ -20,10 +20,16 @@ export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublica
   get(userId: number, postId: number): Promise<unknown> { return this.blog({ operation: "get", userId, postId }); }
   create(input: {
     userId: number; idempotencyKey: string; title: string; content: string; summary: string | null;
-    categoryId: string; tags: string[] | null; publish: boolean;
+    categoryId: string; coverImage?: string | null; tags: string[] | null; publish: boolean;
   }): Promise<unknown> { return this.blog({ operation: "create", ...input }); }
   update(userId: number, postId: number, input: Record<string, unknown>): Promise<unknown> {
     return this.blog({ operation: "update", userId, postId, input });
+  }
+  linkPlatformSync(userId: number, postId: number, input: {
+    platform: "csdn" | "juejin" | "wechat_mp"; externalId: string;
+    url: string | null; delivery: "draft" | "published";
+  }): Promise<unknown> {
+    return this.blog({ operation: "link_platform_sync", userId, postId, input });
   }
   async delete(userId: number, postId: number): Promise<void> {
     await this.blog({ operation: "delete", userId, postId });

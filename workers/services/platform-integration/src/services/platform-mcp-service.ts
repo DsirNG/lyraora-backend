@@ -198,12 +198,20 @@ export class PlatformMcpService {
     const blogWrite: McpToolDefinition[] = [
       { name: "create_draft", description: "Creates an unpublished blog draft.", inputSchema: postSchema() },
       { name: "publish_post", description: "Publishes a blog post.", inputSchema: postSchema() },
-      { name: "update_post", description: "Updates supplied fields of an existing blog post. Providing tags replaces all tags.", inputSchema: schema({
+      { name: "update_post", description: "Updates supplied fields of an existing blog post in place. Providing tags replaces all tags. Set status=1 to publish an existing draft (or status=0 to unpublish) instead of creating a duplicate with publish_post. coverImage is an http/https URL; pass an empty string to clear it and fall back to the first body image.", inputSchema: schema({
         postId: { type: "integer" }, title: { type: "string" }, titleBase64: { type: "string" },
         summary: { type: "string" }, summaryBase64: { type: "string" }, content: { type: "string" },
-        contentBase64: { type: "string" }, categoryId: { type: "string" },
+        contentBase64: { type: "string" }, categoryId: { type: "string" }, coverImage: { type: "string" },
         tags: { type: "array", items: { type: "string" } },
+        status: { type: "integer", enum: [0, 1], description: "0 = draft, 1 = published. Use delete_post for the recycle bin." },
       }, ["postId"]) },
+      { name: "mark_post_synced", description: "Backfills the platform-sync record of an existing blog post when the product already exists on the platform (for example a WeChat picture post synced to the draft box before the local post was created, or already published there). Only records the link so the post shows as synced with its external URL; it sends nothing to the platform and creates no new draft. For WeChat picture drafts synced with sync_wechat_pictures_to_draft, prefer passing postId there instead.", inputSchema: schema({
+        postId: { type: "integer" },
+        platform: { type: "string", enum: ["csdn", "juejin", "wechat_mp"] },
+        externalId: { type: "string", description: "Platform-side product id (WeChat draft media_id, CSDN/Juejin article id). For a published WeChat article without a known media_id, pass its URL as externalId too." },
+        url: { type: "string", description: "Public URL of the platform product, when one exists (published articles)." },
+        delivery: { type: "string", enum: ["draft", "published"], description: "Defaults to draft for wechat_mp and published for csdn/juejin." },
+      }, ["postId", "platform", "externalId"]) },
       { name: "delete_post", description: "Moves one blog post to the recycle bin. Requires confirm=true.", inputSchema: schema({
         postId: { type: "integer" }, confirm: { type: "boolean" },
       }, ["postId", "confirm"]) },
@@ -244,6 +252,7 @@ export class PlatformMcpService {
           description: "Ordered list of 1 to 20 unique owned media assetIds to upload as picture-post slides.",
         },
         force: { type: "boolean", description: "Set true to bypass content-hash deduplication and create a brand-new draft." },
+        postId: { type: "integer", minimum: 1, description: "Optional local blog post id representing this picture post. When given, the synced draft is linked to that post so it shows as WeChat-synced instead of unsynced. Requires blog:write." },
       }, ["title", "caption", "assetIds"]) },
     ];
     const dualTools: McpToolDefinition[] = [
@@ -302,7 +311,7 @@ export class PlatformMcpService {
     ].includes(name)) {
       return this.callWorkspace(principal, callId, name, args);
     }
-    if (["list_posts", "get_post", "create_draft", "publish_post", "update_post", "delete_post"].includes(name)) {
+    if (["list_posts", "get_post", "create_draft", "publish_post", "update_post", "mark_post_synced", "delete_post"].includes(name)) {
       return this.callBlog(principal, callId, name, args);
     }
     if (["get_csdn_auth_status", "sync_post_to_csdn"].includes(name)) {
@@ -583,12 +592,13 @@ export class PlatformMcpService {
       const title = stringArg(args.title, "", 300, true);
       const summary = optionalString(args.summary, 2_000) ?? null;
       const categoryId = stringArg(args.categoryId, "backend", 200);
+      const coverImage = optionalString(args.coverImage, 2_000)?.trim() || null;
       const tags = stringArray(args.tags, 8, 100) ?? null;
       const publish = name === "publish_post";
       const post = await this.blog.create({
         userId: principal.userId,
-        idempotencyKey: await this.idempotencyKey(principal, name, { title, content, summary, categoryId, tags, publish }),
-        title, content, summary, categoryId, tags, publish,
+        idempotencyKey: await this.idempotencyKey(principal, name, { title, content, summary, categoryId, coverImage, tags, publish }),
+        title, content, summary, categoryId, coverImage, tags, publish,
       });
       return result({ ok: true, postId: objectId(post), published: name === "publish_post" });
     }
@@ -601,9 +611,39 @@ export class PlatformMcpService {
       if (summary !== undefined && summary !== null) input.summary = summary;
       if (args.content !== undefined || args.contentBase64 !== undefined) input.content = readContent(args);
       if (args.categoryId !== undefined && args.categoryId !== null) input.categoryId = stringArg(args.categoryId, "", 200, true);
+      if (args.coverImage !== undefined && args.coverImage !== null) input.coverImage = stringArg(args.coverImage, "", 2_000);
       if (args.tags !== undefined && args.tags !== null) input.tags = stringArray(args.tags, 8, 100);
+      if (args.status !== undefined && args.status !== null) {
+        if (args.status !== 0 && args.status !== 1) {
+          throw new McpToolError("INVALID_ARGUMENT", "status must be 0 (draft) or 1 (published)");
+        }
+        input.status = args.status;
+      }
       const post = await this.blog.update(principal.userId, positiveIntegerArg(args.postId), input);
-      return result({ ok: true, postId: objectId(post), updated: true });
+      return result({ ok: true, postId: objectId(post), updated: true, ...postSyncState(post) });
+    }
+    if (name === "mark_post_synced") {
+      this.requireScope(principal, "blog:write");
+      const platform = args.platform;
+      if (platform !== "csdn" && platform !== "juejin" && platform !== "wechat_mp") {
+        throw new McpToolError("INVALID_ARGUMENT", "platform must be csdn, juejin or wechat_mp");
+      }
+      const externalId = stringArg(args.externalId, "", 200, true).trim();
+      if (!externalId) throw new McpToolError("INVALID_ARGUMENT", "externalId must not be blank");
+      const url = optionalString(args.url, 2_000)?.trim() || null;
+      if (url && !/^https?:\/\//.test(url)) {
+        throw new McpToolError("INVALID_ARGUMENT", "url must be an http/https URL");
+      }
+      const delivery = args.delivery === undefined || args.delivery === null
+        ? (platform === "wechat_mp" ? "draft" : "published")
+        : args.delivery;
+      if (delivery !== "draft" && delivery !== "published") {
+        throw new McpToolError("INVALID_ARGUMENT", "delivery must be draft or published");
+      }
+      const post = await this.blog.linkPlatformSync(principal.userId, positiveIntegerArg(args.postId), {
+        platform, externalId, url, delivery,
+      });
+      return result({ ok: true, postId: objectId(post), platform, externalId, url, delivery, ...postSyncState(post) });
     }
     if (name === "delete_post") {
       this.requireScope(principal, "blog:write");
@@ -743,6 +783,9 @@ export class PlatformMcpService {
       if (new Set(assetIds).size !== assetIds.length) {
         throw new McpToolError("INVALID_ARGUMENT", "assetIds must not contain duplicate IDs");
       }
+      const linkPostId = args.postId === undefined || args.postId === null
+        ? null : positiveIdArg(args.postId, "postId");
+      if (linkPostId !== null) this.requireScope(principal, "blog:write");
       const synced = await this.wechatPictures.syncPictureDraft({
         userId: principal.userId,
         title,
@@ -750,7 +793,23 @@ export class PlatformMcpService {
         assetIds,
         force: args.force === true,
       });
-      return result({ ok: true, platform: "wechat_mp", ...synced });
+      if (linkPostId === null) {
+        return result({ ok: true, platform: "wechat_mp", ...synced });
+      }
+      // The draft already exists on WeChat; a failed link must not fail the call,
+      // or a retry would risk a duplicate draft. Report linked=false instead and
+      // let the caller backfill with mark_post_synced.
+      try {
+        await this.blog.linkPlatformSync(principal.userId, linkPostId, {
+          platform: "wechat_mp", externalId: synced.externalId, url: null, delivery: "draft",
+        });
+        return result({ ok: true, platform: "wechat_mp", ...synced, postId: linkPostId, linked: true });
+      } catch (error) {
+        return result({
+          ok: true, platform: "wechat_mp", ...synced, postId: linkPostId, linked: false,
+          linkError: safeMessage(error),
+        });
+      }
     }
     throw new McpToolError("UNKNOWN_TOOL", `Unknown WeChat Official Account tool: ${name}`);
   }
@@ -810,7 +869,9 @@ function schema(properties: Record<string, unknown>, required: string[] = []): R
 function postSchema(): Record<string, unknown> {
   return schema({ title: { type: "string" }, content: { type: "string" },
     contentBase64: { type: "string", description: "UTF-8 article content encoded as Base64. Use only when an upstream proxy blocks literal content." },
-    summary: { type: "string" }, categoryId: { type: "string" }, tags: { type: "array", items: { type: "string" } }, }, ["title"]);
+    summary: { type: "string" }, categoryId: { type: "string" },
+    coverImage: { type: "string", description: "Cover image http/https URL. When omitted, the first body image or the default cover is used." },
+    tags: { type: "array", items: { type: "string" } }, }, ["title"]);
 }
 function result(data: Record<string, unknown>, isError = false) {
   return { structuredContent: data, content: [{ type: "text" as const, text: JSON.stringify(data) }], ...(isError ? { isError: true } : {}) };
@@ -878,6 +939,14 @@ function objectId(value: unknown): number {
     return (value as { id: number }).id;
   }
   throw new PlatformMcpPortError(502, "Content returned an invalid article");
+}
+function postSyncState(post: unknown): Record<string, unknown> {
+  if (!isRecord(post)) return {};
+  const state: Record<string, unknown> = {};
+  if (typeof post.status === "number") state.status = post.status;
+  if (typeof post.wechatMpSynced === "boolean") state.wechatMpSynced = post.wechatMpSynced;
+  if (Array.isArray(post.platformSync)) state.platformSync = post.platformSync;
+  return state;
 }
 function safeMessage(error: unknown): string {
   return error instanceof Error && error.message.length <= 300 ? error.message : "Publication failed";

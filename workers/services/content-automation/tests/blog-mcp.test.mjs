@@ -49,3 +49,41 @@ test("Content MCP article contract enforces owner and bounds list payloads", asy
   }), service);
   assert.equal(badOwner.status, 400);
 });
+
+test("MCP update publishes an existing draft via status without touching other fields", async () => {
+  const calls = [];
+  const service = new BlogMcpService({}, {
+    async update(...args) { calls.push(["update", ...args]); return { id: args[1], status: 0 }; },
+    async updateStatus(...args) { calls.push(["updateStatus", ...args]); return { id: args[1], status: 1, wechatMpSynced: true }; },
+    async findMine(userId, postId) { return { id: postId, userId, status: 0 }; },
+  });
+  const post = await service.update(44, 158, { status: 1 });
+  assert.equal(post.status, 1);
+  assert.deepEqual(calls, [["updateStatus", 44, 158, { status: 1 }]]);
+
+  const edited = await service.update(44, 158, { categoryId: "ai", status: 1 });
+  assert.equal(edited.status, 1);
+  assert.deepEqual(calls[1], ["update", 44, 158, { categoryId: "ai" }]);
+
+  await assert.rejects(service.update(44, 158, { status: -1 }), /status 只能是 0/);
+});
+
+test("MCP link_platform_sync backfills an existing platform product onto the local post", async () => {
+  const calls = [];
+  const service = new BlogMcpService({}, {
+    async markPlatformSynced(...args) {
+      calls.push(args);
+      return { id: args[1], wechatMpSynced: true, platformSync: [{ platform: "wechat_mp", externalId: "media-1", url: null, kind: "draft" }] };
+    },
+  });
+  const response = await handleBlogMcpRequest(new Request("https://content.test/internal/platform-integration/mcp/blog", {
+    method: "POST",
+    body: JSON.stringify({
+      operation: "link_platform_sync", userId: 44, postId: 158,
+      input: { platform: "wechat_mp", externalId: "media-1", url: null, delivery: "draft" },
+    }),
+  }), service);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).wechatMpSynced, true);
+  assert.deepEqual(calls, [[44, 158, { platform: "wechat_mp", externalId: "media-1", url: null, delivery: "draft" }]]);
+});

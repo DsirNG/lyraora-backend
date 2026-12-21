@@ -1,7 +1,7 @@
 import type { D1Binding } from "@dinqor/worker-runtime";
 import type {
   BodyChange, BlogManagementPage, BlogManagementRepository, BlogManagementStats, BlogPublishRhythm,
-  ManagedBlogPost, ManagedPlatformSync,
+  ManagedBlogPost, ManagedPlatformSync, PlatformSyncLink,
 } from "../interfaces/blog-management-repository.js";
 
 type ManagedRow = Omit<ManagedBlogPost, "csdnSynced" | "juejinSynced" | "wechatMpSynced" | "platformSync"> & {
@@ -210,6 +210,26 @@ export class D1BlogManagementMapper implements BlogManagementRepository {
     });
     const total = days.reduce((sum, item) => sum + item.count, 0);
     return { weekStart, dailyAverage: Math.round(total / 7 * 10) / 10, days };
+  }
+
+  async linkPlatformSync(userId: number, postId: number, link: PlatformSyncLink, now: string): Promise<boolean> {
+    // 与真实同步共用同一条 (task_id, platform) 记录：回填即覆盖为成功态，
+    // 之后再走真实同步时 claimAttempt 的 SUCCEEDED 守卫仍会拦住重复投递（force 除外）。
+    const result = await this.db.prepare(`
+      INSERT INTO blog_publish_record
+        (task_id, user_id, platform, status, external_id, url, delivery, attempts,
+         error_code, error_message, attempt_token, lease_until, published_at, created_at, updated_at)
+      SELECT ?, ?, ?, 'SUCCEEDED', ?, ?, ?, 0, NULL, NULL, NULL, NULL, ?, ?, ?
+       WHERE EXISTS (SELECT 1 FROM blog_post WHERE id = ? AND user_id = ?)
+      ON CONFLICT(task_id, platform) DO UPDATE SET
+        status = 'SUCCEEDED', external_id = excluded.external_id, url = excluded.url,
+        delivery = excluded.delivery, error_code = NULL, error_message = NULL,
+        attempt_token = NULL, lease_until = NULL,
+        published_at = excluded.published_at, updated_at = excluded.updated_at
+       WHERE blog_publish_record.user_id = excluded.user_id
+    `).bind(-postId, userId, link.platform, link.externalId, link.url, link.delivery,
+      now, now, now, postId, userId).run();
+    return result.meta.changes === 1;
   }
 
   async syncedExternalIds(userId: number, platform: "csdn" | "juejin" | "wechat_mp"): Promise<Map<string, number>> {

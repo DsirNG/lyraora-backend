@@ -52,3 +52,58 @@ test("同一平台只保留最新一条成功记录", async () => {
   const page = await mapper.listMine(1, null, "", 1, 10);
   assert.deepEqual(page.records[0].platformSync.map((item) => item.externalId), ["new"]);
 });
+
+test("回填同步关联写入同一条成功记录，重复回填只更新不新增", async () => {
+  const seen = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          seen.push({ sql, values });
+          return { async run() { return { success: true, meta: { changes: 1 } }; } };
+        },
+      };
+    },
+  };
+  const mapper = new D1BlogManagementMapper(db);
+  const linked = await mapper.linkPlatformSync(7, 158, {
+    platform: "wechat_mp", externalId: "media-1", url: "https://mp.weixin.qq.com/s/example", delivery: "published",
+  }, "2026-12-21T05:20:00.000Z");
+  assert.equal(linked, true);
+  assert.match(seen[0].sql, /INSERT INTO blog_publish_record/);
+  assert.match(seen[0].sql, /ON CONFLICT\(task_id, platform\) DO UPDATE/);
+  assert.match(seen[0].sql, /'SUCCEEDED'/);
+  // task_id 用文章 ID 负值，与真实同步记录同键；属主守卫在 WHERE EXISTS 里。
+  assert.deepEqual(seen[0].values.slice(0, 6),
+    [-158, 7, "wechat_mp", "media-1", "https://mp.weixin.qq.com/s/example", "published"]);
+  assert.deepEqual(seen[0].values.slice(-2), [158, 7]);
+});
+
+test("markPlatformSynced 校验平台与链接，并按平台给默认形态", async () => {
+  const { BlogManagementService } = await import("../.test-build/services/blog-management-service.js");
+  const links = [];
+  const repository = {
+    async findById(postId) { return { id: postId, userId: 7, contentInline: "正文", contentObjectKey: null, coverImage: null, tags: [] }; },
+    async findMine(userId, postId) {
+      return {
+        id: postId, userId, title: "贴图", summary: null, contentInline: "正文", contentObjectKey: null,
+        category: "ai", categoryName: "人工智能", coverImage: null, tags: [], author: null, date: null,
+        readTime: null, tips: null, views: 0, status: 1, csdnSynced: false, juejinSynced: false,
+        wechatMpSynced: true, platformSync: [],
+      };
+    },
+    async linkPlatformSync(userId, postId, link) { links.push({ userId, postId, link }); return true; },
+  };
+  const service = new BlogManagementService(repository, { async read() { return ""; } });
+  const post = await service.markPlatformSynced(7, 158, { platform: "wechat_mp", externalId: "media-1" });
+  assert.equal(post.wechatMpSynced, true);
+  assert.deepEqual(links[0].link, { platform: "wechat_mp", externalId: "media-1", url: null, delivery: "draft" });
+
+  await assert.rejects(service.markPlatformSynced(7, 158, { platform: "douyin", externalId: "x" }), /不支持的同步平台/);
+  await assert.rejects(service.markPlatformSynced(7, 158, { platform: "wechat_mp", externalId: " " }), /站外产物标识/);
+  await assert.rejects(
+    service.markPlatformSynced(7, 158, { platform: "wechat_mp", externalId: "m", url: "javascript:alert(1)" }),
+    /http\/https/,
+  );
+  await assert.rejects(service.markPlatformSynced(8, 158, { platform: "wechat_mp", externalId: "m" }), /无权操作/);
+});
