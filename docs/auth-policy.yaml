@@ -427,6 +427,9 @@ public_get:
   - id: blog-posts-list
     match: {method: GET, path: /api/blog/posts}
     owner: publishing
+  - id: blog-post-like-get
+    match: {method: GET, path_pattern: /api/blog/posts/*/like}
+    owner: publishing
   - id: blog-post-detail
     match: {method: GET, path_pattern: /api/blog/posts/*}
     owner: publishing
@@ -441,6 +444,9 @@ public_get:
     owner: publishing
   - id: blog-posts-recent
     match: {method: GET, path: /api/blog/posts/recent}
+    owner: publishing
+  - id: blog-author-profile
+    match: {method: GET, path_pattern: /api/blog/authors/*}
     owner: publishing
   - id: components-menu
     match: {method: GET, path: /api/components/menu}
@@ -585,11 +591,17 @@ protected:
     match: {method: POST, path: /api/blog/posts}
     owner: publishing
     note: "Content-Automation 已提供可控公开入口；开关关闭时由 Core 旧入口继续兼容。"
+  - id: blog-post-like-put
+    match: {method: PUT, path_pattern: /api/blog/posts/*/like}
+    owner: publishing
   - id: blog-post-update
     match: {method: PUT, path_pattern: /api/blog/posts/*}
     owner: publishing
   - id: blog-post-patch
     match: {method: PATCH, path_pattern: /api/blog/posts/*}
+    owner: publishing
+  - id: blog-post-like-delete
+    match: {method: DELETE, path_pattern: /api/blog/posts/*/like}
     owner: publishing
   - id: blog-post-delete
     match: {method: DELETE, path_pattern: /api/blog/posts/*}
@@ -620,6 +632,9 @@ protected:
   - id: blog-agent-task-detail
     match: {method: GET, path_pattern: /api/blog-agent/tasks/*}
     owner: blogagent
+  - id: agent-model-export
+    match: {method: POST, path: /api/agent/models/export}
+    owner: agent
   - id: agent-conversation-create
     match: {method: POST, path: /api/agent/conversations}
     owner: agent

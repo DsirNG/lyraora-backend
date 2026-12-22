@@ -8,7 +8,7 @@ import type {
   PlatformMcpWechatPicturePort,
   PlatformMcpWorkspacePort,
 } from "../interfaces/platform-mcp-ports.js";
-import { PlatformMcpPortError } from "../interfaces/platform-mcp-ports.js";
+import { PictureSyncError, PlatformMcpPortError } from "../interfaces/platform-mcp-ports.js";
 import { mcpServerFor, type McpServerKey } from "../interfaces/mcp-platform-catalog.js";
 import type { PlatformCredentialService } from "./platform-credential-service.js";
 
@@ -189,6 +189,7 @@ export class PlatformMcpService {
         }),
       },
     ];
+    const categories = { name: "list_categories", description: "List current public blog categories. Choose an existing id for categoryId before creating a post.", inputSchema: schema({}) };
     const blogRead: McpToolDefinition[] = [
       { name: "list_posts", description: "Lists the authorized user's blog posts for topic deduplication and context selection.", inputSchema: schema({
         page: { type: "integer", minimum: 1 }, size: { type: "integer", minimum: 1, maximum: 10 }, search: { type: "string" },
@@ -198,12 +199,23 @@ export class PlatformMcpService {
     const blogWrite: McpToolDefinition[] = [
       { name: "create_draft", description: "Creates an unpublished blog draft.", inputSchema: postSchema() },
       { name: "publish_post", description: "Publishes a blog post.", inputSchema: postSchema() },
-      { name: "update_post", description: "Updates supplied fields of an existing blog post. Providing tags replaces all tags.", inputSchema: schema({
+      { name: "update_post", description: "Updates supplied fields of an existing blog post in place. Providing tags replaces all tags. Set status=1 to publish an existing draft (or status=0 to unpublish) instead of creating a duplicate with publish_post. coverImage is an http/https URL; pass an empty string to clear it and fall back to the first body image.", inputSchema: schema({
+        wechatPublishedUrl: { type: "string", description: "Register a published mp.weixin.qq.com article link. Send only postId, wechatExternalId and this field." },
+        wechatExternalId: { type: "string", description: "Current WeChat draft externalId from the sync receipt." },
         postId: { type: "integer" }, title: { type: "string" }, titleBase64: { type: "string" },
         summary: { type: "string" }, summaryBase64: { type: "string" }, content: { type: "string" },
         contentBase64: { type: "string" }, categoryId: { type: "string" },
+        coverImage: { type: "string", description: "Optional custom cover image URL (http/https). Pass empty string to auto-fallback to the first image in content or the default Lyraora cover." },
         tags: { type: "array", items: { type: "string" } },
+        status: { type: "integer", enum: [0, 1], description: "0 = draft, 1 = published. Use delete_post for the recycle bin." },
       }, ["postId"]) },
+      { name: "mark_post_synced", description: "Backfills the platform-sync record of an existing blog post when the product already exists on the platform (for example a WeChat picture post synced to the draft box before the local post was created, or already published there). Only records the link so the post shows as synced with its external URL; it sends nothing to the platform and creates no new draft. For WeChat picture drafts synced with sync_wechat_pictures_to_draft, prefer passing postId there instead.", inputSchema: schema({
+        postId: { type: "integer" },
+        platform: { type: "string", enum: ["csdn", "juejin", "wechat_mp"] },
+        externalId: { type: "string", description: "Platform-side product id (WeChat draft media_id, CSDN/Juejin article id). For a published WeChat article without a known media_id, pass its URL as externalId too." },
+        url: { type: "string", description: "Public URL of the platform product, when one exists (published articles)." },
+        delivery: { type: "string", enum: ["draft", "published"], description: "Defaults to draft for wechat_mp and published for csdn/juejin." },
+      }, ["postId", "platform", "externalId"]) },
       { name: "delete_post", description: "Moves one blog post to the recycle bin. Requires confirm=true.", inputSchema: schema({
         postId: { type: "integer" }, confirm: { type: "boolean" },
       }, ["postId", "confirm"]) },
@@ -216,9 +228,9 @@ export class PlatformMcpService {
       { name: "get_juejin_auth_status", description: "Returns whether the current user has an active Juejin account binding.", inputSchema: schema({}) },
       { name: "publish_article_to_juejin", description: "Creates a local draft and publishes it to the bound Juejin account.", inputSchema: schema({
         title: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" },
-        summary: { type: "string" }, juejinCategoryId: { type: "string" },
+        ...creationMetadata, summary: { type: "string" }, juejinCategoryId: { type: "string" },
         juejinTagIds: { type: "array", items: { type: "string" } },
-      }, ["title"]) },
+      }, ["title", "categoryId"]) },
       { name: "sync_post_to_juejin", description: "Synchronizes one owned local blog post to Juejin.", inputSchema: schema({
         postId: { type: "integer" }, juejinCategoryId: { type: "string" },
         juejinTagIds: { type: "array", items: { type: "string" } },
@@ -226,15 +238,15 @@ export class PlatformMcpService {
     ];
     const wechatTools: McpToolDefinition[] = [
       { name: "get_wechat_mp_auth_status", description: "Returns whether the current user has bound a WeChat Official Account and how drafts are delivered.", inputSchema: schema({}) },
-      { name: "sync_post_to_wechat_mp", description: "Synchronizes one owned blog post into the bound WeChat Official Account draft box. Set force=true to update an existing draft instead of skipping.", inputSchema: schema({
+      { name: "sync_post_to_wechat_mp", description: "Synchronizes one owned blog post into the bound WeChat Official Account draft box. Set force=true to resync. Native picture posts create a new WeChat draft.", inputSchema: schema({
         postId: { type: "integer" }, force: { type: "boolean" },
       }, ["postId"]) },
       { name: "publish_article_to_wechat_mp", description: "Creates a local draft and synchronizes it into the bound WeChat Official Account draft box.", inputSchema: schema({
         title: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" },
-        summary: { type: "string" }, force: { type: "boolean" },
-      }, ["title"]) },
-      { name: "sync_wechat_pictures_to_draft", description: "Creates a native WeChat Official Account picture-post / Xiaolvshu (贴图/小绿书, article_type=newspic) draft from ordered owned media assetIds, a title (1-32 chars), and a caption (1-1000 chars). If your images are local files not yet in Lyraora, upload each image first with upload_media_asset to obtain its assetId. Saves to the draft box only without direct publishing.", inputSchema: schema({
-        title: { type: "string", description: "Picture-post title (1 to 32 characters)." },
+        ...creationMetadata, summary: { type: "string" }, force: { type: "boolean" },
+      }, ["title", "categoryId"]) },
+      { name: "sync_wechat_pictures_to_draft", description: "Creates a native WeChat Official Account picture-post / Xiaolvshu (贴图/小绿书, article_type=newspic) draft from ordered owned media assetIds, a title (1-32 chars), and a caption (1-1000 chars). If your images are local files not yet in Lyraora, upload each image first with upload_media_asset to obtain its assetId. Saves a local picture post and a WeChat draft, returning localPostId. Requires blog:write and wechat_mp:publish. Never publishes directly.", inputSchema: schema({
+        ...creationMetadata, title: { type: "string", description: "Picture-post title (1 to 32 characters)." },
         caption: { type: "string", description: "Picture-post caption/body text (1 to 1000 characters)." },
         assetIds: {
           type: "array",
@@ -243,28 +255,34 @@ export class PlatformMcpService {
           maxItems: 20,
           description: "Ordered list of 1 to 20 unique owned media assetIds to upload as picture-post slides.",
         },
+        restoreOnly: { type: "boolean", description: "Recover a historical receipt from the original input without creating a new WeChat draft." },
+        previewId: { type: "string", description: "Optional historical Agent preview UUID for restoreOnly." },
         force: { type: "boolean", description: "Set true to bypass content-hash deduplication and create a brand-new draft." },
+        postId: { type: "integer", minimum: 1, description: "Optional local blog post id representing this picture post. When given, the synced draft is linked to that post so it shows as WeChat-synced instead of unsynced. Requires blog:write." },
       }, ["title", "caption", "assetIds"]) },
     ];
     const dualTools: McpToolDefinition[] = [
       { name: "publish_to_both", description: "Publishes one article to the local blog and its bound CSDN account.", inputSchema: schema({
         title: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" },
-        summary: { type: "string" }, categoryId: { type: "string" }, tags: { type: "array", items: { type: "string" } },
-      }, ["title"]) },
+        summary: { type: "string" }, ...creationMetadata,
+      }, ["title", "categoryId"]) },
     ];
     if (server.key === "unified") {
-      return [...workspaceTools, ...blogRead, ...blogWrite, ...csdnTools, ...juejinTools, ...wechatTools];
+      return [categories, ...workspaceTools, ...blogRead, ...blogWrite, ...csdnTools, ...juejinTools, ...wechatTools];
     }
-    if (server.key === "blog") return [...blogRead, ...blogWrite];
+    if (server.key === "blog") return [categories, ...blogRead, ...blogWrite];
     if (server.key === "csdn") return csdnTools;
-    if (server.key === "juejin") return juejinTools;
-    if (server.key === "wechat_mp") return wechatTools;
-    if (server.key === "dual") return dualTools;
+    if (server.key === "juejin") return [categories, ...juejinTools];
+    if (server.key === "wechat_mp") return [categories, ...wechatTools];
+    if (server.key === "dual") return [categories, ...dualTools];
     return [];
   }
 
   async call(path: string, principal: McpPrincipal, callId: string | number, name: string, args: Record<string, unknown>) {
     if (!this.isEnabled(path)) throw new McpToolError("MCP_DISABLED", "This MCP server is disabled");
+    if (name === "list_categories" && mcpServerFor(path)?.key !== "csdn") {
+      return result({ categories: await this.blog.categories(principal.userId) });
+    }
     switch (mcpServerFor(path)?.key) {
       case "unified":
         return this.callUnified(principal, callId, name, args);
@@ -302,7 +320,7 @@ export class PlatformMcpService {
     ].includes(name)) {
       return this.callWorkspace(principal, callId, name, args);
     }
-    if (["list_posts", "get_post", "create_draft", "publish_post", "update_post", "delete_post"].includes(name)) {
+    if (["list_posts", "get_post", "create_draft", "publish_post", "update_post", "mark_post_synced", "delete_post"].includes(name)) {
       return this.callBlog(principal, callId, name, args);
     }
     if (["get_csdn_auth_status", "sync_post_to_csdn"].includes(name)) {
@@ -582,13 +600,18 @@ export class PlatformMcpService {
       const content = readContent(args);
       const title = stringArg(args.title, "", 300, true);
       const summary = optionalString(args.summary, 2_000) ?? null;
-      const categoryId = stringArg(args.categoryId, "backend", 200);
+      const categoryId = requiredCategory(args);
+      const coverImage = optionalString(args.coverImage, 2_000)?.trim() || null;
       const tags = stringArray(args.tags, 8, 100) ?? null;
       const publish = name === "publish_post";
       const post = await this.blog.create({
         userId: principal.userId,
-        idempotencyKey: await this.idempotencyKey(principal, name, { title, content, summary, categoryId, tags, publish }),
+        idempotencyKey: await this.idempotencyKey(principal, name, {
+          title, content, summary, categoryId, tags, publish,
+          ...(coverImage ? { coverImage } : {}),
+        }),
         title, content, summary, categoryId, tags, publish,
+        ...(coverImage ? { coverImage } : {}),
       });
       return result({ ok: true, postId: objectId(post), published: name === "publish_post" });
     }
@@ -601,9 +624,43 @@ export class PlatformMcpService {
       if (summary !== undefined && summary !== null) input.summary = summary;
       if (args.content !== undefined || args.contentBase64 !== undefined) input.content = readContent(args);
       if (args.categoryId !== undefined && args.categoryId !== null) input.categoryId = stringArg(args.categoryId, "", 200, true);
+      if (args.coverImage !== undefined && args.coverImage !== null) input.coverImage = stringArg(args.coverImage, "", 2_000);
       if (args.tags !== undefined && args.tags !== null) input.tags = stringArray(args.tags, 8, 100);
+      if (args.wechatPublishedUrl !== undefined || args.wechatExternalId !== undefined) {
+        input.wechatPublishedUrl = stringArg(args.wechatPublishedUrl, "", 2048, true);
+        input.wechatExternalId = stringArg(args.wechatExternalId, "", 200, true);
+      }
+      if (args.status !== undefined && args.status !== null) {
+        if (args.status !== 0 && args.status !== 1) {
+          throw new McpToolError("INVALID_ARGUMENT", "status must be 0 (draft) or 1 (published)");
+        }
+        input.status = args.status;
+      }
       const post = await this.blog.update(principal.userId, positiveIntegerArg(args.postId), input);
-      return result({ ok: true, postId: objectId(post), updated: true });
+      return result({ ok: true, postId: objectId(post), updated: true, ...postSyncState(post) });
+    }
+    if (name === "mark_post_synced") {
+      this.requireScope(principal, "blog:write");
+      const platform = args.platform;
+      if (platform !== "csdn" && platform !== "juejin" && platform !== "wechat_mp") {
+        throw new McpToolError("INVALID_ARGUMENT", "platform must be csdn, juejin or wechat_mp");
+      }
+      const externalId = stringArg(args.externalId, "", 200, true).trim();
+      if (!externalId) throw new McpToolError("INVALID_ARGUMENT", "externalId must not be blank");
+      const url = optionalString(args.url, 2_000)?.trim() || null;
+      if (url && !/^https?:\/\//.test(url)) {
+        throw new McpToolError("INVALID_ARGUMENT", "url must be an http/https URL");
+      }
+      const delivery = args.delivery === undefined || args.delivery === null
+        ? (platform === "wechat_mp" ? "draft" : "published")
+        : args.delivery;
+      if (delivery !== "draft" && delivery !== "published") {
+        throw new McpToolError("INVALID_ARGUMENT", "delivery must be draft or published");
+      }
+      const post = await this.blog.linkPlatformSync(principal.userId, positiveIntegerArg(args.postId), {
+        platform, externalId, url, delivery,
+      });
+      return result({ ok: true, postId: objectId(post), platform, externalId, url, delivery, ...postSyncState(post) });
     }
     if (name === "delete_post") {
       this.requireScope(principal, "blog:write");
@@ -657,7 +714,7 @@ export class PlatformMcpService {
         userId: principal.userId,
         idempotencyKey: await this.idempotencyKey(principal, name, { title, content, summary }),
         title, content, summary,
-        categoryId: "backend", tags: [], publish: false,
+        categoryId: requiredCategory(args), tags: stringArray(args.tags, 8, 100) ?? [], publish: false,
       });
       const postId = objectId(draft);
       try {
@@ -711,7 +768,7 @@ export class PlatformMcpService {
         userId: principal.userId,
         idempotencyKey: await this.idempotencyKey(principal, name, { title, content, summary }),
         title, content, summary,
-        categoryId: "backend", tags: [], publish: false,
+        categoryId: requiredCategory(args), tags: stringArray(args.tags, 8, 100) ?? [], publish: false,
       });
       const postId = objectId(draft);
       try {
@@ -725,6 +782,7 @@ export class PlatformMcpService {
     }
     if (name === "sync_wechat_pictures_to_draft") {
       this.requireScope(principal, "wechat_mp:publish");
+      this.requireScope(principal, "blog:write");
       if (!this.wechatPictures) {
         throw new McpToolError("WECHAT_PICTURES_UNAVAILABLE", "WeChat picture draft sync is not configured");
       }
@@ -743,14 +801,36 @@ export class PlatformMcpService {
       if (new Set(assetIds).size !== assetIds.length) {
         throw new McpToolError("INVALID_ARGUMENT", "assetIds must not contain duplicate IDs");
       }
-      const synced = await this.wechatPictures.syncPictureDraft({
-        userId: principal.userId,
-        title,
-        caption,
-        assetIds,
-        force: args.force === true,
-      });
-      return result({ ok: true, platform: "wechat_mp", ...synced });
+      if ((args.restoreOnly !== undefined && typeof args.restoreOnly !== "boolean")
+        || (args.force !== undefined && typeof args.force !== "boolean") || (args.restoreOnly && args.force) || (args.previewId !== undefined &&
+        (args.restoreOnly !== true || typeof args.previewId !== "string" || !/^[a-f0-9-]{36}$/.test(args.previewId)))) {
+        throw new McpToolError("INVALID_ARGUMENT", "Invalid recovery options");
+      }
+      try {
+        const postId = args.postId == null ? undefined : positiveIdArg(args.postId, "postId");
+        const synced = await this.wechatPictures.syncPictureDraft({
+          ...(postId ? { postId } : { categoryId: requiredCategory(args), tags: stringArray(args.tags, 8, 100) ?? [] }),
+          userId: principal.userId, title, caption, assetIds, force: args.force === true,
+          ...(args.restoreOnly === true ? { restoreOnly: true, previewId: args.previewId as string | undefined } : {}),
+        });
+        // Older picture adapters return only the WeChat receipt. Never retry a successful delivery on link failure.
+        if (postId && synced.localPostId == null) {
+          try {
+            await this.blog.linkPlatformSync(principal.userId, postId, {
+              platform: "wechat_mp", externalId: synced.externalId, url: null, delivery: "draft",
+            });
+            return result({ ok: true, platform: "wechat_mp", ...synced, postId, linked: true });
+          } catch {
+            return result({ ok: true, platform: "wechat_mp", ...synced, postId, linked: false,
+              linkError: "Draft saved. Use mark_post_synced to link the existing receipt." });
+          }
+        }
+        return result({ ok: true, platform: "wechat_mp", ...synced,
+          ...(postId ? { postId, linked: synced.localPostId === postId } : {}) });
+      } catch (error) {
+        if (!(error instanceof PictureSyncError)) throw error;
+        return result({ ok: false, localPostId: error.localPostId, error: error.message, outcomeUnknown: error.outcomeUnknown }, true);
+      }
     }
     throw new McpToolError("UNKNOWN_TOOL", `Unknown WeChat Official Account tool: ${name}`);
   }
@@ -763,7 +843,7 @@ export class PlatformMcpService {
       const content = readContent(args);
       const title = stringArg(args.title, "", 300, true);
       const summary = optionalString(args.summary, 2_000) ?? null;
-      const categoryId = stringArg(args.categoryId, "backend", 200);
+      const categoryId = requiredCategory(args);
       const tags = stringArray(args.tags, 8, 100) ?? null;
       const post = await this.blog.create({
         userId: principal.userId,
@@ -804,13 +884,27 @@ export class PlatformMcpService {
   }
 }
 
+function requiredCategory(args: Record<string, unknown>): string {
+  if (typeof args.categoryId !== "string" || !args.categoryId.trim() || args.categoryId.length > 200) {
+    throw new McpToolError("INVALID_ARGUMENT", "categoryId is required. Call list_categories and choose an existing id.");
+  }
+  return args.categoryId.trim();
+}
+
+const creationMetadata = {
+  categoryId: { type: "string", minLength: 1, maxLength: 200, description: "Local category id from list_categories. Required for new posts. Omit when linking by postId." },
+  tags: { type: "array", maxItems: 8, items: { type: "string", maxLength: 100 } },
+};
+
 function schema(properties: Record<string, unknown>, required: string[] = []): Record<string, unknown> {
   return { type: "object", properties, ...(required.length ? { required } : {}) };
 }
 function postSchema(): Record<string, unknown> {
   return schema({ title: { type: "string" }, content: { type: "string" },
     contentBase64: { type: "string", description: "UTF-8 article content encoded as Base64. Use only when an upstream proxy blocks literal content." },
-    summary: { type: "string" }, categoryId: { type: "string" }, tags: { type: "array", items: { type: "string" } }, }, ["title"]);
+    summary: { type: "string" }, ...creationMetadata,
+    coverImage: { type: "string", description: "Optional custom cover image URL (http/https). Omit to auto-use the first image in content or the default Lyraora cover." },
+    }, ["title", "categoryId"]);
 }
 function result(data: Record<string, unknown>, isError = false) {
   return { structuredContent: data, content: [{ type: "text" as const, text: JSON.stringify(data) }], ...(isError ? { isError: true } : {}) };
@@ -878,6 +972,14 @@ function objectId(value: unknown): number {
     return (value as { id: number }).id;
   }
   throw new PlatformMcpPortError(502, "Content returned an invalid article");
+}
+function postSyncState(post: unknown): Record<string, unknown> {
+  if (!isRecord(post)) return {};
+  const state: Record<string, unknown> = {};
+  if (typeof post.status === "number") state.status = post.status;
+  if (typeof post.wechatMpSynced === "boolean") state.wechatMpSynced = post.wechatMpSynced;
+  if (Array.isArray(post.platformSync)) state.platformSync = post.platformSync;
+  return state;
 }
 function safeMessage(error: unknown): string {
   return error instanceof Error && error.message.length <= 300 ? error.message : "Publication failed";

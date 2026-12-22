@@ -55,17 +55,19 @@ test("picture approval only delivers the prior preview, in order, after confirma
   const sent = [];
   const snapshot = {id:crypto.randomUUID(), title:"第三集", wechatCaption:"猫与花", items:[{assetId:9},{assetId:4}]};
   const pictures = {store:{latestPicture:async (owner,conversation) => owner===42 && conversation===7 ? {turn:2,snapshot} : undefined},
-    platform:{target:async()=>({appId:"wx1",nickname:"我的号"}),draft:async body=>{sent.push(body);return "draft-1";}}};
+    platform:{target:async()=>({appId:"wx1",nickname:"我的号"}),draft:async body=>{sent.push(body);return {externalId:"draft-1",localPostId:17,delivery:"draft"};}}};
   const {service,state} = createHarness({contentTools:{},pictures});
-  const request = (turn, args={}) => service.requestContentMutation(42,7,turn,"sync_wechat_pictures",args);
+  const request = (turn, args={categoryId:"ai",tags:["猫"]}) => service.requestContentMutation(42,7,turn,"sync_wechat_pictures",args);
   await assert.rejects(request(2));
+  await assert.rejects(request(3,{}));
   await assert.rejects(request(3,{assetIds:[7]}));
   const result = await request(3);
   assert.match(result.approval.summary.reason,/第三集.*2 张.*我的号.*不公开/);
   assert.equal(sent.length,0);
   await service.decide(42,7,11,true,null);
-  assert.deepEqual(sent,[{userId:42,appId:"wx1",previewId:snapshot.id,title:"第三集",caption:"猫与花",assetIds:[9,4]}]);
+  assert.deepEqual(sent,[{categoryId:"ai",tags:["猫"],userId:42,appId:"wx1",previewId:snapshot.id,title:"第三集",caption:"猫与花",assetIds:[9,4]}]);
   assert.equal(state.completed[0][4].externalId,"draft-1");
+  assert.equal(state.completed[0][4].localPostId,17);
   assert.equal(state.syncs.length,0);
   await request(4);
   snapshot.id=crypto.randomUUID();

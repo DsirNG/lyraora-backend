@@ -294,7 +294,7 @@ export class CsdnPublicationMapper implements CsdnPublicationPort, PlatformAccou
     if (typeof converted !== "string") throw new CsdnProviderError(false, "文章格式无法转换");
 
     const originalUrl = `https://lyraora.com/blog/${input.postId}`;
-    let html = `<p><a href="${originalUrl}" target="_blank" rel="noopener noreferrer">原文链接</a></p>${converted}`;
+    let html = converted;
     const hostedImages: string[] = [];
     for (const source of imageSources) {
       const hosted = await this.uploadImage(cookie, apiKey, webConsoleSecret, String(-input.postId), source);

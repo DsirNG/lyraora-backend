@@ -30,7 +30,7 @@ const ARTICLE_INSTRUCTIONS = "你是 Lyraora 的知识博客生成助手。把�
   + "先澄清文章角度；外部事实必须有可核验来源，没有可靠来源时不得写成确定事实。"
   + "输出必须且仅是 JSON，包含 title、summary、content、outline、writingBrief、contentBoundary、knowledgeGraph、categoryId、tags、review、illustrations、sources。"
   + "content 必须是完整 Markdown 文章，并以“## 参考资料”列出已检索且实际使用的来源；不需要插图时 illustrations 返回空数组。"
-  + "categoryId 只可使用 frontend、backend、architecture、devops、career。";
+  + "按内容从平台提供的分类列表选择 categoryId，必须返回对应的 id，不得编造。";
 
 const ARTICLE_FROM_RESEARCH_INSTRUCTION = ARTICLE_INSTRUCTIONS
   + "本阶段会收到前置调研结果。只使用其中已核验的来源，不要再次联网搜索，也不要补造来源。";
@@ -39,7 +39,7 @@ const ARTICLE_QUICK_INSTRUCTION = "你是 Lyraora 的中文博客写作助手。
   + "按用户要求控制篇幅，普通主题不额外套用复杂策划模板。只基于用户素材和稳定常识，不联网搜索；遇到时效性或高风险事实时应谨慎表述，不得编造数据、来源或链接。"
   + "输出必须且仅是 JSON，包含 title、summary、content、outline、writingBrief、contentBoundary、knowledgeGraph、categoryId、tags、review、illustrations、sources。"
   + "content 写完整但不过度扩展的 Markdown 正文；sources 返回空数组，不要生成参考资料章节。不需要插图时 illustrations 返回空数组。"
-  + "categoryId 只可使用 frontend、backend、architecture、devops、career。";
+  + "按内容从平台提供的分类列表选择 categoryId，必须返回对应的 id，不得编造。";
 
 const STAGES: Record<BlogAgentModelStage, (input: StageInput) => { instruction: string; content: string; webSearch?: boolean }> = {
   analyze: (input) => ({

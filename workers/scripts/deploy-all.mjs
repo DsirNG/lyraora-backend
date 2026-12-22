@@ -19,6 +19,7 @@ const envFilePath = resolve(workspace, ".deploy.env");
 // - "dinqor" (default Wrangler profile): core, agent, payment, gateway
 // - "dinqor-web" (Wrangler profile "aural-target"): platform-integration, content-automation, bloghtml-preview
 const ACCOUNT_TARGETS = {
+  sculta: { envAccountKey: "CF_SCULTA_ACCOUNT_ID", envNameKey: "CF_SCULTA_ACCOUNT_NAME", defaultName: "sculta", profile: "sculta-ee3629" },
   dinqor: { envAccountKey: "CLOUDFLARE_ACCOUNT_ID", envNameKey: "CF_WORKERS_ACCOUNT_NAME", defaultName: "dinqor", profile: null },
   "dinqor-web": { envAccountKey: "CF_WEB_ACCOUNT_ID", envNameKey: "CF_WEB_ACCOUNT_NAME", defaultName: "dinqor-web", profile: "aural-target" },
 };
@@ -49,12 +50,20 @@ const DEPLOY_PLAN = [
     secrets: ["MASTER_ENCRYPTION_KEY", "CLUSTER_INTERNAL_SECRET", "INTERNAL_SERVICE_TOKEN"],
   },
   {
+    name: "sculta",
+    workerName: "dinqor-sculta",
+    accountTarget: "sculta",
+    remoteDatabaseName: null,
+    hasD1: false,
+    secrets: ["INTERNAL_SERVICE_TOKEN"],
+  },
+  {
     name: "agent",
     workerName: "dinqor-agent",
     accountTarget: "dinqor",
     remoteDatabaseName: "dinqor-agent",
     hasD1: true,
-    secrets: ["JWT_SECRET", "MASTER_ENCRYPTION_KEY", "CLUSTER_INTERNAL_SECRET", "INTERNAL_SERVICE_TOKEN"],
+    secrets: ["SCULTA_SERVICE_TOKEN", "JWT_SECRET", "MASTER_ENCRYPTION_KEY", "CLUSTER_INTERNAL_SECRET", "INTERNAL_SERVICE_TOKEN"],
   },
   {
     name: "payment",
@@ -491,10 +500,11 @@ async function main() {
   const remoteD1Maps = new Map();
   if (!offlineCheck) {
     for (const targetKey of Object.keys(ACCOUNT_TARGETS)) {
+      if (targetKey === "sculta" && !DEPLOY_PLAN.some(step => step.accountTarget === targetKey)) continue;
       try {
         const ctx = await resolveAccountContext(targetKey, envMap);
         accountContexts.set(targetKey, ctx);
-        remoteD1Maps.set(targetKey, await fetchRemoteD1Map(ctx));
+        remoteD1Maps.set(targetKey, targetKey === "sculta" ? new Map() : await fetchRemoteD1Map(ctx));
       } catch (error) {
         if (!dryRun) throw error;
         console.warn(`Could not query remote Cloudflare D1 list for '${targetKey}' during dry-run; showing placeholders.`);
@@ -591,12 +601,13 @@ async function main() {
           MASTER_ENCRYPTION_KEY: envMap.MASTER_ENCRYPTION_KEY,
           CLUSTER_INTERNAL_SECRET: envMap.CLUSTER_INTERNAL_SECRET,
           AUTH_PASSWORD_PEPPER: envMap.AUTH_PASSWORD_PEPPER,
+          SCULTA_SERVICE_TOKEN: deriveStaticServiceToken(envMap.CLUSTER_INTERNAL_SECRET, "sculta"),
           INTERNAL_SERVICE_TOKEN: deriveStaticServiceToken(envMap.CLUSTER_INTERNAL_SECRET, step.name),
         };
 
         const requiredNames = [...step.secrets];
         if (step.name === "gateway") {
-          for (const target of DEPLOY_PLAN.filter((item) => item.name !== "gateway")) {
+          for (const target of DEPLOY_PLAN.filter((item) => item.name !== "gateway" && item.name !== "sculta")) {
             const tokenKey = `${target.name.toUpperCase().replaceAll("-", "_")}_SERVICE_TOKEN`;
             requiredNames.push(tokenKey);
             candidateSecrets[tokenKey] = deriveStaticServiceToken(envMap.CLUSTER_INTERNAL_SECRET, target.name);
@@ -635,7 +646,7 @@ async function main() {
       }
     }
 
-    console.log("4/5 Deploying all 7 Workers across dinqor & dinqor-web in topological order...");
+    console.log("4/5 Deploying selected Workers in topological order...");
     for (const step of DEPLOY_PLAN) {
       const accountCtx = accountContexts.get(step.accountTarget);
       const cwd = resolve(workspace, `services/${step.name}`);
@@ -673,7 +684,7 @@ async function main() {
       }
     }
 
-    console.log("\nAll 7 Cloudflare Workers and 6 D1 databases are migrated, bound, deployed, and configured!");
+    console.log("\nSelected Workers deployed.");
   } finally {
     for (const tempPath of tempFiles) {
       try {

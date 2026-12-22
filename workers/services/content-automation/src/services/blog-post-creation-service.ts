@@ -1,4 +1,5 @@
 import type { ArticleContentStorage, BlogPostCreationRepository, CreatedBlogPost } from "../interfaces/blog-post-creation.js";
+import { resolvePersistedCoverImage } from "./blog-public-service.js";
 
 const INLINE_CONTENT_LIMIT_BYTES = 256 * 1024;
 const MAX_CONTENT_BYTES = 2 * 1024 * 1024;
@@ -33,7 +34,7 @@ export class BlogPostCreationService {
   async create(input: BlogPostCreationRequest) {
     const normalized = this.normalize(input);
     if (!await this.repository.categoryExists(normalized.categoryId)) {
-      throw new BlogPostCreationError(400, "文章分类不存在");
+      throw new BlogPostCreationError(400, "文章分类不存在，请重新查询分类（MCP: list_categories）");
     }
 
     const idempotencyKey = normalized.idempotencyKey ?? crypto.randomUUID();
@@ -102,10 +103,11 @@ export class BlogPostCreationService {
     const suppliedSummary = input.summary?.trim();
     const summary = suppliedSummary || (content.length <= 160 ? content : `${content.slice(0, 159)}…`);
     const categoryId = input.categoryId.trim();
-    const coverImage = input.coverImage?.trim() || null;
-    if (coverImage && !this.isHttpUrl(coverImage)) {
+    const explicitCover = input.coverImage?.trim() || null;
+    if (explicitCover && !this.isHttpUrl(explicitCover)) {
       throw new BlogPostCreationError(400, "封面图片地址格式不正确");
     }
+    const coverImage = resolvePersistedCoverImage(explicitCover, content);
     const tags = [...new Set((input.tags ?? []).map((tag) => tag.trim()).filter(Boolean))].slice(0, MAX_TAGS);
     const idempotencyKey = input.idempotencyKey?.trim() || null;
     if (idempotencyKey && (!/^[A-Za-z0-9._:-]{1,200}$/.test(idempotencyKey))) {

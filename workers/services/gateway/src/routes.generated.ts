@@ -1068,6 +1068,11 @@ export const ROUTES =
     "service": "core"
   },
   {
+    "method": "POST",
+    "path": "/api/admin/blog/categories",
+    "service": "content-automation"
+  },
+  {
     "method": "GET",
     "path": "/api/admin/model-providers",
     "service": "core"
@@ -1240,6 +1245,11 @@ export const ROUTES =
   {
     "method": "POST",
     "path": "/api/agent/conversations",
+    "service": "agent"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agent/models/export",
     "service": "agent"
   },
   {
@@ -1508,6 +1518,21 @@ export const ROUTES =
     "service": "content-automation"
   },
   {
+    "method": "GET",
+    "path": "/api/blog/posts/{id}/like",
+    "service": "content-automation"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/blog/posts/{id}/like",
+    "service": "content-automation"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/blog/posts/{id}/like",
+    "service": "content-automation"
+  },
+  {
     "method": "POST",
     "path": "/api/blog/posts/{id}/view",
     "service": "content-automation"
@@ -1721,6 +1746,11 @@ export const ROUTES =
     "method": "GET",
     "path": "/api/auth/validate",
     "service": "core"
+  },
+  {
+    "method": "GET",
+    "path": "/api/blog/authors/{handle}",
+    "service": "content-automation"
   },
   {
     "method": "GET",

@@ -199,6 +199,29 @@ test("Core routes delegate active-session validation to Core instead of resolvin
   });
 });
 
+test("anonymous model exports are rejected before dispatch", async () => {
+  const request = new Request("https://gateway.example/api/agent/models/export", {method:"POST",body:"{}"});
+  assert.equal((await gatewayWorker.fetch(request,environment())).status,401);
+});
+
+test("post like counts are public but only authenticated readers can change them", async () => {
+  let calls = 0;
+  await withFetch(async request => {
+    calls++;
+    assert.equal(request.url, "https://content.example/api/blog/posts/12/like");
+    assert.equal(request.headers.get("x-user-id"), null);
+    return Response.json({count: 0});
+  }, async () => {
+    for (const method of ["GET", "PUT", "DELETE"]) {
+      const response = await gatewayWorker.fetch(new Request("https://gateway.example/api/blog/posts/12/like", {
+        method, headers: { "x-user-id": "42" },
+      }), environment());
+      assert.equal(response.status, method === "GET" ? 200 : 401);
+    }
+    assert.equal(calls, 1);
+  });
+});
+
 test("private writes reject anonymous requests before reaching a service", async () => {
   let upstreamCalled = false;
   await withFetch(async () => {

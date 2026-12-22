@@ -50,6 +50,8 @@ function fixture(t: test.TestContext, original: string) {
       CONTENT_AUTOMATION_SERVICE_TOKEN: 'local',
       CONTENT_AUTOMATION_SERVICE: {
         async fetch(request: Request) {
+          if (new URL(request.url).pathname === "/api/blog/categories" && request.method === "GET")
+            return Response.json({code:200, data:[{id:"ai",name:"人工智能"}]});
           requests.push(request.method);
           return handleBlogManagementRequest(request, content);
         },

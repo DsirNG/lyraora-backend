@@ -33,7 +33,7 @@ RUN if [ -n "$PIP_INDEX_URL" ] && [ -n "$PIP_TRUSTED_HOST" ]; then \
     else \
         pip install --no-cache-dir -r requirements.txt; \
     fi
-COPY app.py sandbox_runner.py result_spool.py sandbox_transfer.py ./
+COPY lyraform.py app.py sandbox_runner.py result_spool.py sandbox_transfer.py ./
 RUN install -d -m 0700 -o 1000 -g 1000 /var/lib/sandbox-results
 RUN mkdir -p /app/fonts && python3 -c "from fontTools.ttLib import TTFont; TTFont('/usr/share/fonts/truetype/arphic/uming.ttc', fontNumber=0).save('/app/fonts/serif-cjk.ttf'); TTFont('/usr/share/fonts/truetype/wqy/wqy-microhei.ttc', fontNumber=0).save('/app/fonts/sans-cjk.ttf')" \
     && chmod 0555 /app /app/fonts /app/app.py /app/sandbox_runner.py && chmod 0444 /app/fonts/*.ttf

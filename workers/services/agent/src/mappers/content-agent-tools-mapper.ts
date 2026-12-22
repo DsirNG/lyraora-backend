@@ -3,12 +3,9 @@ import type { AgentEnvironment } from "../interfaces/agent-environment.js";
 
 const PAGE_SIZE = 50;
 const MAX_SCAN_PAGES = 10;
-const VALID_BLOG_CATEGORIES = new Set(["frontend", "backend", "devops", "architecture", "career"]);
-
 function normalizeBlogCategoryId(raw: unknown): string {
-  const candidate = text(raw).toLowerCase();
-  if (VALID_BLOG_CATEGORIES.has(candidate)) return candidate;
-  return "career";
+  if (typeof raw !== "string" || !raw.trim()) throw new AgentContentContractError(400, "请先选择文章分类");
+  return raw.trim();
 }
 
 function normalizeBlogCoverImage(raw: unknown): string | undefined {
@@ -206,6 +203,12 @@ export class ContentAgentToolsMapper implements AgentContentToolsPort {
     } catch {
       return null;
     }
+  }
+
+  async categories(userId: number) {
+    const data = object(await this.call("/api/blog/categories", userId))?.data;
+    if (!Array.isArray(data)) throw new AgentContentContractError(503, "分类暂不可用");
+    return data.map(({ id, name }) => ({ id: String(id), name: String(name) }));
   }
 
   async queryPosts(userId: number, args: Record<string, unknown>): Promise<AgentContentQueryResult> {

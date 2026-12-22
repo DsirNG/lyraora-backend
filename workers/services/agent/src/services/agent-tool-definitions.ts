@@ -454,7 +454,10 @@ export const CONTENT_MUTATION_TOOLS: AgentFunctionTool[] = [
   {
     name: "sync_wechat_pictures",
     description: "仅当用户看过本会话上一版微信贴图并明确要求同步草稿时，申请审批后原样保存至公众号草稿箱。不公开发表，不接受改图或改文案参数。",
-    parameters: { type: "object", properties: {}, additionalProperties: false, required: [] },
+    parameters: { type: "object", properties: {
+      categoryId: { type: "string", minLength: 1, description: "选择匹配贴图内容的站内分类 ID" },
+      tags: { type: "array", maxItems: 8, items: { type: "string", maxLength: 100 } },
+    }, additionalProperties: false, required: ["categoryId"] },
   },
   {
     name: "create_blog_draft",
@@ -462,9 +465,9 @@ export const CONTENT_MUTATION_TOOLS: AgentFunctionTool[] = [
     parameters: { type: "object", properties: {
       title: { type: "string", minLength: 1, maxLength: 300 }, summary: { type: "string", maxLength: 2000 },
       content: { type: "string", minLength: 1, maxLength: 2000000 },
-      categoryId: { type: "string", enum: ["frontend", "backend", "devops", "architecture", "career"], description: "文章分类，不确定时选 career" },
+      categoryId: { type: "string", minLength: 1, description: "选择匹配文章内容的站内分类 ID" },
       tags: { type: "array", maxItems: 8, items: { type: "string", maxLength: 100 } }, coverImage: { type: "string", maxLength: 2000 },
-    }, required: ["title", "content"], additionalProperties: false },
+    }, required: ["title", "content", "categoryId"], additionalProperties: false },
   },
   {
     name: "update_blog_draft",
@@ -477,7 +480,7 @@ export const CONTENT_MUTATION_TOOLS: AgentFunctionTool[] = [
         summary: { type: "string", maxLength: 2000 },
         bodyVersion: { type: "string", maxLength: 36 }, before: { type: "string", minLength: 1, maxLength: 4000 },
         after: { type: "string", maxLength: 12000 }, restorePrevious: { type: "boolean" },
-        categoryId: { type: "string", enum: ["frontend", "backend", "devops", "architecture", "career"] },
+        categoryId: { type: "string", minLength: 1 },
         tags: { type: "array", maxItems: 8, items: { type: "string", maxLength: 100 } },
         coverImage: { type: "string", maxLength: 2000 },
       },

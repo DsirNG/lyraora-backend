@@ -12,7 +12,7 @@ const routes = {
   image:
     /贴图|小绿书|叠放|叠加卡片|叠图|图库|图集|画廊|轮播|相册|宫格|gallery|carousel|配图|封面|图片|图文|画一|出图|图像|照片|素材|形象照|原图|海报|插画|生成一个|\b(?:images?|photos?|pictures?|draw|cover|poster)\b/i,
   presentation: /pptx?|powerpoint|演示文稿|幻灯片|presentation|汇报材料/i,
-  document: /python|代码沙箱|文件|文档|下载|导出|网页|网站|表格|附件|\b(?:docx?|word|pdf|xlsx?|html|site|files?|documents?)\b/i,
+  document: /3d|三维|建模|lyraform|sculta|stl|glb|python|代码沙箱|文件|文档|下载|导出|网页|网站|表格|附件|\b(?:docx?|word|pdf|xlsx?|html|site|files?|documents?)\b/i,
   audio: /音频|语音|乐谱|录音|歌曲|audio|transcri|music/i,
   research:
     /搜索|查询|最新|检索|查找|核实|核对|调研|研究|热点|热搜|爆款|选题|蹭热点|天气|联网|来源|https?:|search|latest|research|weather|verify/i,
@@ -41,7 +41,7 @@ function groupOf(name: string): Group {
   if (name === "search_web" || name === "read_webpage" || name === "query_hot_topics" || name === "save_hot_topic") return "research";
   if (name === "remember" || base.has(name)) return "memory";
   if (name.includes("knowledge") || name === "emit_quiz") return "knowledge";
-  if (name === "run_python" || name.includes("document") || name === "emit_artifact") return "document";
+  if (name === "generate_3d_model" || name === "run_python" || name.includes("document") || name === "emit_artifact") return "document";
   return "integrations";
 }
 
@@ -113,7 +113,9 @@ export class AgentToolRouter {
         },
       }),
       execute: async (_ctx, args) => {
-        const group = args.group as Group;
+        // Correct the common sandbox lookup mistake without expanding the allowed registry.
+        const group = args.group === "project" && args.tool === "run_python"
+          && allowed.some(tool => tool.name === "run_python") ? groupOf("run_python") : args.group as Group;
         if (!this.available.includes(group)) {
           throw new AgentToolExecutionError(
             "INVALID_ARGUMENTS",

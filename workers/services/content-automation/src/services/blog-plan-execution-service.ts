@@ -201,8 +201,8 @@ export class BlogPlanExecutionService implements BlogPlanExecutionPort {
 
       stage = "publish";
       await this.repository.updateRun(plan.id, run.id, { status: "PUBLISHING", reviewPass: true });
-      const categoryId = ["frontend", "backend", "architecture", "devops", "career"].includes(String(article.categoryId))
-        ? String(article.categoryId) : "backend";
+      const categoryId = safeText(article.categoryId, 200);
+      if (!categoryId) throw new Error("模型未返回文章分类");
       const tags = Array.isArray(article.tags)
         ? article.tags.filter((item): item is string => typeof item === "string").map((item) => item.slice(0, 100)).slice(0, 8)
         : [];

@@ -7,6 +7,7 @@ import type {
 } from "../interfaces/external-publication.js";
 
 interface OwnedPostRow {
+  idempotencyKey: string | null;
   id: number;
   userId: number;
   title: string;
@@ -29,9 +30,24 @@ interface SyncRow {
 export class D1ContentPublicationMapper implements ContentPublicationRepository {
   constructor(private readonly db: D1Binding) {}
 
+  async pictureAssets(userId: number, urls: string[]): Promise<number[]> {
+    // Editor URLs may be signed OSS links, while the asset stores the public proxy URL.
+    const keys = urls.map(url => {
+      const path = new URL(url, "https://media.invalid").pathname;
+      return path.match(/\/(\d+\/\d{4}\/\d{2}\/[a-f0-9-]{36}\.(?:jpg|png|webp|gif))$/i)?.[1] ?? null;
+    });
+    const rows = await this.db.prepare(`SELECT id, url, stored_name AS storedName FROM blog_media_asset WHERE user_id = ?
+      AND content_type LIKE 'image/%' AND (url IN (SELECT value FROM json_each(?))
+        OR stored_name IN (SELECT value FROM json_each(?))) ORDER BY id`)
+      .bind(userId, JSON.stringify(urls), JSON.stringify(keys)).all<{id: number; url: string; storedName: string | null}>();
+    const ids = new Map(rows.results.map(row => [row.url, row.id]));
+    const stored = new Map(rows.results.filter(row => row.storedName).map(row => [row.storedName, row.id]));
+    return urls.map((url, index) => ids.get(url) ?? stored.get(keys[index] ?? "") ?? 0);
+  }
+
   async findOwnedPost(userId: number, postId: number): Promise<OwnedBlogPost | null> {
     const row = await this.db.prepare(`
-      SELECT p.id, p.user_id AS userId, p.title, p.summary,
+      SELECT p.id, p.idempotency_key AS idempotencyKey, p.user_id AS userId, p.title, p.summary,
              p.content_inline AS contentInline,
              p.content_object_key AS contentObjectKey,
              p.category_id AS category, c.name AS categoryName,
@@ -52,6 +68,7 @@ export class D1ContentPublicationMapper implements ContentPublicationRepository 
     if (!row) return null;
     return {
       id: row.id,
+      pictureAppId: /^wxpic:([\w-]+):[a-f0-9-]{36}$/.exec(row.idempotencyKey ?? "")?.[1],
       userId: row.userId,
       title: row.title,
       summary: row.summary,
@@ -131,6 +148,7 @@ export class D1ContentPublicationMapper implements ContentPublicationRepository 
         updated_at = excluded.updated_at
       WHERE blog_publish_record.user_id = excluded.user_id
         ${succeededGuard}
+        AND NOT (blog_publish_record.platform = 'wechat_mp' AND COALESCE(blog_publish_record.delivery, '') = 'published')
         AND (blog_publish_record.status <> 'PENDING'
           OR blog_publish_record.lease_until IS NULL
           OR blog_publish_record.lease_until <= ?)

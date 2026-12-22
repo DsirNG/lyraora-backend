@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import io
+import zipfile
 import errno
 import logging
 import mimetypes
@@ -262,6 +264,8 @@ class SandboxRunner:
             ("reportlab", "reportlab"),
             ("numpy", "numpy"),
             ("scipy", "scipy"),
+            ("trimesh", "trimesh"),
+            ("lyraform", "lyraform"),
         ):
             try:
                 __import__(module_name)
@@ -390,6 +394,11 @@ class SandboxRunner:
                     os.chmod(dest, 0o444)
                 mounted_inputs.append(safe_name)
 
+            # Isolated Python (-I) sees only the runner directory and installed dependencies.
+            helper = runner_dir / "lyraform.py"
+            shutil.copyfile(pathlib.Path(__file__).with_name("lyraform.py"), helper)
+            if self.require_setpriv:
+                os.chmod(helper, 0o444)
             bootstrap_path = runner_dir / "_bootstrap.py"
             script_path = runner_dir / "user_script.py"
             bootstrap_path.write_text(CHILD_BOOTSTRAP, encoding="utf-8")
@@ -480,17 +489,32 @@ class SandboxRunner:
                 if len(output_files) >= MAX_OUTPUT_FILES:
                     break
                 ext = out_path.suffix.lower()
-                if ext not in ALLOWED_OUTPUT_EXTENSIONS:
+                if ext != ".glb" and ext not in ALLOWED_OUTPUT_EXTENSIONS:
                     continue
                 data = _read_and_optimize_output(out_path, ext)
                 if data is None:
                     continue
+                filename = out_path.name
+                if ext == ".glb":
+                    # Transport standalone binary models using the existing owned ZIP attachment path.
+                    if len(data) < 20 or data[:8] != b"glTF\x02\x00\x00\x00" or int.from_bytes(data[8:12], "little") != len(data):
+                        stderr_text += "\nInvalid GLB header or length."
+                        continue
+                    buffer = io.BytesIO()
+                    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED, compresslevel=2) as archive:
+                        archive.writestr("model.glb", data)
+                    data = buffer.getvalue()
+                    if len(data) > MAX_OUTPUT_FILE_BYTES:
+                        stderr_text += "\nModel package exceeds output size limit."
+                        continue
+                    filename = out_path.stem[:70] + ".lyraform.zip"
+                    ext = ".zip"
                 if total_out + len(data) > MAX_TOTAL_OUTPUT_BYTES:
                     break
                 total_out += len(data)
                 output_files.append({
-                    "name": sanitize_filename(out_path.name, f"output{ext}"),
-                    "contentType": guess_content_type(out_path.name),
+                    "name": sanitize_filename(filename, f"output{ext}"),
+                    "contentType": guess_content_type(filename),
                     "size": len(data),
                     "contentBase64": base64.b64encode(data).decode("ascii"),
                 })

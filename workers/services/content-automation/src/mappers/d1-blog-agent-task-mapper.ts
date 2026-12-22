@@ -138,8 +138,7 @@ export class D1BlogAgentTaskMapper implements BlogAgentTaskRepository {
         typeof article.outline === "string" ? article.outline.slice(0, 50_000) : "",
         JSON.stringify(isObject(article.contentBoundary) ? article.contentBoundary : {}),
         JSON.stringify(isObject(article.knowledgeGraph) ? article.knowledgeGraph : {}),
-        ["frontend", "backend", "architecture", "devops", "career"].includes(String(article.categoryId))
-          ? String(article.categoryId) : "career",
+        String(article.categoryId),
         JSON.stringify(normalizeTags(article.tags)),
         typeof review.review === "string" ? review.review.slice(0, 10_000) : "",
         now, taskId, userId,

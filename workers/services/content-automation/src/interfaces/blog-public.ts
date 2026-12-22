@@ -56,11 +56,13 @@ export interface BlogPublicRepository {
     category: string;
     tag: string;
     search: string;
+    userId?: number | null;
   }): Promise<BlogPostPage>;
   recentPublished(limit: number): Promise<BlogPostRecord[]>;
   findPublishedPost(postId: number): Promise<BlogPostRecord | null>;
   recordPublicView(input: BlogViewInput): Promise<boolean>;
   countManagedPosts(userId: number): Promise<number>;
+  addCategory(id: string, name: string): Promise<boolean>;
   listCategories(): Promise<BlogCategoryRecord[]>;
   listTags(limit?: number): Promise<BlogTagRecord[]>;
   cleanupExpiredViewDedup(now: string): Promise<void>;

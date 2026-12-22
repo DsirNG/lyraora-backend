@@ -1,0 +1,1 @@
+{"name":"@dinqor/sculta-worker","private":true,"type":"module","scripts":{"test":"node --test tests/*.test.mjs"},"dependencies":{"sculta-3d":"0.4.7"}}

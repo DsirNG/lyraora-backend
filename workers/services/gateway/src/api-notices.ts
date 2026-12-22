@@ -477,6 +477,7 @@ MCP 凭据密文格式不正确|Invalid encrypted MCP credential format
 测验总评过长|The quiz summary is too long
 模型服务繁忙，请稍后重试|The model service is busy. Please try again later
 模型服务凭据无效，请联系管理员|Invalid model service credentials. Please contact an administrator
+本次参考图分析未完成，请稍后重试，或上传裁剪后的单张主体图。|Reference image analysis did not finish. Please retry later or upload a single cropped view of the subject.
 模型服务暂时不可用，请稍后重试|The model service is temporarily unavailable. Please try again later
 模型返回的工具参数过长|The model returned tool arguments that are too long
 emit_quiz 需要非空的 questions 数组|emit_quiz requires a nonempty questions array
@@ -610,6 +611,17 @@ CSDN 存草稿尚未验证，暂不可用|Saving a CSDN draft is not verified ye
 文章摘要格式不正确|Invalid article summary format
 文章分类格式不正确|Invalid article category format
 文章分类不存在|The article category does not exist
+请先选择文章分类|Select an article category first
+分类暂不可用|Categories are temporarily unavailable
+请选择贴图分类并检查标签|Select a picture post category and check the tags
+分类参数无效|Invalid category parameters
+请提供有效的分类标识和名称|Provide a valid category ID and name
+分类标识或名称已存在|The category ID or name already exists
+模型未返回文章分类|The model did not return a category
+分类服务不可用|The category service is unavailable
+请用 list_categories 查询并指定 categoryId|Call list_categories and specify a categoryId
+文章分类不存在，请重新查询分类（MCP: list_categories）|Unknown category. Refresh categories using list_categories in MCP
+请选择贴图分类|Select a picture post category
 封面图片地址格式不正确|Invalid cover image URL format
 文章标签格式不正确|Invalid article tag format
 文章正文格式不正确|Invalid article content format
@@ -960,6 +972,33 @@ CSDN 重复同步会新增一篇公开文章，暂不支持原地更新|Re-synci
 请先查看本集微信贴图预览，再确认同步|Preview this episode before confirming the WeChat draft
 贴图预览已变更，请重新确认|The picture preview has changed. Please confirm again
 贴图原图不完整，请重新预览|Some original images are missing. Please preview again
+请填写有效的微信文章链接|Enter a valid WeChat article link
+请填写微信公众平台已发布文章的 HTTPS 链接|Enter the HTTPS link to the published WeChat article
+微信同步记录已变更，请刷新后再试|The WeChat record changed. Refresh and try again
+贴图服务不可用|Picture post service unavailable
+贴图参数无效|Invalid picture post
+贴图素材不存在|Picture asset not found
+贴图文案不能包含额外图片或隐藏标记|Remove extra images and hidden markup from the caption
+本地贴图已修改或移入回收站，请在文章管理中核对|The local picture post was edited or trashed. Check it in article management
+已发布的微信文章不能覆盖为草稿|Published WeChat posts cannot be overwritten with drafts
+贴图需要 1–20 张图、最多 32 字标题和 1–1000 字文案|Use 1–20 images, a title up to 32 characters and a caption of 1–1000 characters
+贴图原图不完整，请使用自己的媒体库原图|Select the original images from your media library
+无法匹配贴图记录|No matching picture record
+贴图管理服务不可用|Picture management unavailable
+微信贴图仅支持原生草稿，请核对素材与文案|WeChat picture posts support native drafts only. Check the assets and caption
+公众号已变更，请重新确认|The WeChat account changed. Confirm it again
+历史投递结果未知，请先核对公众号草稿箱|Previous delivery is uncertain. Check the WeChat draft box
+未找到匹配的历史贴图，未投递|No historical receipt matched. Nothing was sent
+同步关联参数格式不正确|Invalid sync link parameters
+同步关联参数不能为空|Sync link parameters are required
+不支持的同步平台|Unsupported sync platform
+站外产物标识格式不正确|Invalid external identifier
+站外链接格式不正确|Invalid external link
+站外链接必须是 http/https 地址|External links must use HTTP or HTTPS
+同步产物形态必须是 draft 或 published|Delivery must be draft or published
+同步记录已变化或正在投递，请刷新后重试|Sync record changed or delivery is in progress. Refresh and retry
+贴图参数与本地文章不一致|Picture details do not match the local post
+status 只能是 0（草稿）或 1（公开）|Status must be 0 (draft) or 1 (published)
 贴图预览参数无效|Invalid picture preview
 无法确认微信贴图草稿结果|The WeChat picture draft could not be confirmed
 图片服务未配置|The image service is not configured

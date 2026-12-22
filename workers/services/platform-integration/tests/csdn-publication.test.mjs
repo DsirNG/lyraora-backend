@@ -112,7 +112,8 @@ test("CSDN mapper uploads Markdown images and signs the legacy save request", as
     assert.equal(calls[1].body.categories, "后端技术");
     assert.equal(calls[1].body.tags, "cloudflare,typescript");
     assert.match(calls[1].body.content, /src="https:\/\/img\.csdn\.net\/hosted\/diagram\.png"/);
-    assert.match(calls[1].body.content, /https:\/\/lyraora\.com\/blog\/301/);
+    assert.match(calls[1].body.content, /^<h1>Introduction<\/h1>/);
+    assert.doesNotMatch(calls[1].body.content, /https:\/\/lyraora\.com\/blog\/301/);
   } finally {
     globalThis.fetch = previousFetch;
   }
@@ -134,7 +135,7 @@ test("CSDN Markdown conversion escapes raw HTML and drops active or local URLs",
       content: '<section data-wechat-only="1"><p style="color:#888;">仅公众号显示的引导块</p></section>\n\n<section style="color:#303238;"><p style="font-size:19px;" onclick="evil()">导语第一句。<br/>导语第二句。</p></section>\n\n<script>alert("x")</script>\n\n[bad](javascript:alert(1))\n\n![local](http://127.0.0.1/private.png)',
     }));
     assert.equal(calls, 1);
-    assert.doesNotMatch(saveBody.content, /仅公众号显示的引导块|data-wechat-only/);
+    assert.doesNotMatch(saveBody.content, /原文链接|仅公众号显示的引导块|data-wechat-only/);
     assert.match(saveBody.content, /<p>导语第一句。<br \/>导语第二句。<\/p>/);
     assert.doesNotMatch(saveBody.content, /&lt;section|style=|onclick=/);
     assert.match(saveBody.content, /&lt;script&gt;/);
@@ -458,9 +459,10 @@ test("CSDN draft delivery asks the console for a draft and links to the editor",
   try {
     const mapper = new CsdnPublicationMapper({ PLATFORM_CSDN_API_KEY: "key", PLATFORM_CSDN_WEB_CONSOLE_SECRET: "secret" });
     const result = await mapper.publish({ cookie: "CSDN=session" }, input({
-      postId: 303, delivery: "draft", content: "# no images",
+      postId: 303, delivery: "draft", content: "[source](https://example.org/article)",
     }));
     assert.equal(saveBody.status, 2);
+    assert.equal(saveBody.content.trim(), '<p><a href="https://example.org/article">source</a></p>');
     assert.equal(result.externalId, "303");
     assert.equal(result.delivery, "draft");
     assert.equal(result.url, "https://mp.csdn.net/mp_blog/creation/editor/303");

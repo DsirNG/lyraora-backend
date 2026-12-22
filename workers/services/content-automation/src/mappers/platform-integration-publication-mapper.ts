@@ -198,6 +198,7 @@ export class PlatformIntegrationPublicationMapper implements PlatformPublication
   }
 
   async publish(input: {
+    picture?: import("../interfaces/external-publication.js").NativePicture;
     userId: number;
     postId: number;
     platform: "csdn" | "juejin" | "wechat_mp";
@@ -223,7 +224,8 @@ export class PlatformIntegrationPublicationMapper implements PlatformPublication
     let endpoint: URL;
     try {
       endpoint = new URL(
-        `/internal/platform-integration/blog-posts/${input.postId}/sync/${input.platform}`,
+        input.picture ? "/internal/platform-integration/v1/wechat-pictures/deliver"
+          : `/internal/platform-integration/blog-posts/${input.postId}/sync/${input.platform}`,
         baseUrl,
       );
     } catch {
@@ -244,6 +246,7 @@ export class PlatformIntegrationPublicationMapper implements PlatformPublication
           userId: input.userId,
           postId: input.postId,
           post: input.post,
+          ...(input.picture ? { picture: input.picture } : {}),
           ...(input.platform === "juejin" ? {
             juejinCategoryId: input.juejinCategoryId,
             juejinTagIds: input.juejinTagIds,
@@ -263,7 +266,8 @@ export class PlatformIntegrationPublicationMapper implements PlatformPublication
       const value = await readJsonWithinLimit(response);
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid result");
       const data = value as Record<string, unknown>;
-      if (data.platform !== input.platform || typeof data.externalId !== "string" || !data.externalId
+      if ((input.picture && (data.articleType !== "newspic" || data.delivery !== "draft"))
+        || data.platform !== input.platform || typeof data.externalId !== "string" || !data.externalId
         || (data.url !== null && data.url !== undefined && typeof data.url !== "string")) {
         throw new Error("invalid result");
       }

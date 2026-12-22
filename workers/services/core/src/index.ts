@@ -637,6 +637,75 @@ export default {
       );
       return jsonResponse({ code: 200, message: "success", data: { valid } });
     }
+    if (request.method === "POST" && url.pathname === "/internal/core/v1/users/public-profiles") {
+      const received = request.headers.get("x-dinqor-service-token");
+      if (!(await verifyServiceRequestToken(received, "core", env))) {
+        return apiError(401, "Service authentication required");
+      }
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return apiError(400, "Invalid request body");
+      }
+      const payload = body && typeof body === "object" && !Array.isArray(body)
+        ? body as Record<string, unknown>
+        : {};
+      const mapPublicProfile = (row: {
+        id: number;
+        username: string;
+        nickname: string | null;
+        avatar: string | null;
+        role: string | null;
+      }) => {
+        const isOfficialAdmin = row.role?.toLowerCase() === "admin" || row.username.toLowerCase() === "admin";
+        if (isOfficialAdmin) {
+          return {
+            userId: row.id,
+            handle: "lyraora",
+            name: "Lyraora",
+            avatar: "https://www.lyraora.com/lyraora-logo.svg",
+            bio: "Lyraora 官方账号 · 面向创作者与工程团队的多模态 AI Agent 工作台，分享 AI 实践、技术洞察与产品演进。",
+            email: "admin@lyraora.com",
+            tier: "ULTRA",
+            verified: true,
+          };
+        }
+        return {
+          userId: row.id,
+          handle: row.username,
+          name: row.nickname?.trim() || row.username,
+          avatar: row.avatar?.trim() || null,
+          bio: null,
+          email: null,
+          tier: null,
+          verified: false,
+        };
+      };
+
+      const rawHandle = typeof payload.handle === "string" ? payload.handle.trim() : "";
+      if (rawHandle) {
+        const lookup = rawHandle.toLowerCase() === "lyraora" ? "admin" : rawHandle;
+        const row = await env.DB.prepare(
+          "SELECT id, username, nickname, avatar, role FROM sys_user WHERE lower(username) = lower(?) LIMIT 1",
+        ).bind(lookup).first<{ id: number; username: string; nickname: string | null; avatar: string | null; role: string | null }>();
+        return jsonResponse({ profiles: row ? [mapPublicProfile(row)] : [] });
+      }
+
+      const rawIds = payload.userIds;
+      if (!Array.isArray(rawIds)) return apiError(400, "Invalid userIds");
+      const ids = [...new Set(rawIds
+        .map((id) => Number(id))
+        .filter((id) => Number.isSafeInteger(id) && id > 0))].slice(0, 50);
+      if (ids.length === 0) return jsonResponse({ profiles: [] });
+      const placeholders = ids.map(() => "?").join(", ");
+      const rows = await env.DB.prepare(
+        `SELECT id, username, nickname, avatar, role FROM sys_user WHERE id IN (${placeholders})`,
+      ).bind(...ids).all<{ id: number; username: string; nickname: string | null; avatar: string | null; role: string | null }>();
+      return jsonResponse({
+        profiles: rows.results.map(mapPublicProfile),
+      });
+    }
     if (request.method === "GET" && url.pathname === "/internal/admin/diagnostics") {
       const received = request.headers.get("x-dinqor-service-token");
       if (!(await verifyServiceRequestToken(received, "core", env))) {

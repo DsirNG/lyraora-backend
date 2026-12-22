@@ -9,6 +9,24 @@ from sandbox_runner import SandboxInputFile, SandboxRunner, SandboxValidationErr
 
 
 class SandboxRunnerTests(unittest.TestCase):
+    def test_standalone_glb_is_delivered_in_model_package(self):
+        import io
+        import zipfile
+        with tempfile.TemporaryDirectory() as base:
+            runner = SandboxRunner(base_dir=base, require_setpriv=False)
+            res = runner.execute("""
+import os, pathlib, trimesh
+out = pathlib.Path(os.environ["SANDBOX_OUTPUT_DIR"])
+trimesh.Scene(trimesh.creation.box()).export(str(out / "MIO_v2.glb"))
+(out / "invalid.glb").write_bytes(b"invalid")
+""")
+            self.assertEqual(len(res["outputFiles"]), 1, res["stderr"])
+            item = res["outputFiles"][0]
+            self.assertEqual(item["name"], "MIO_v2.lyraform.zip")
+            self.assertEqual(item["contentType"], "application/zip")
+            with zipfile.ZipFile(io.BytesIO(base64.b64decode(item["contentBase64"]))) as package:
+                self.assertEqual(package.read("model.glb")[:4], b"glTF")
+
     def test_executes_script_mounts_inputs_and_collects_outputs(self):
         with tempfile.TemporaryDirectory() as base:
             runner = SandboxRunner(base_dir=base, require_setpriv=False)

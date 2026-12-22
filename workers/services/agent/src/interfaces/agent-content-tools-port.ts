@@ -15,6 +15,7 @@ export interface AgentPostSummary {
 }
 
 export interface AgentContentToolsPort {
+  categories(userId: number): Promise<Array<{ id: string; name: string }>>;
   queryPosts(userId: number, args: Record<string, unknown>): Promise<AgentContentQueryResult>;
   getBlogPost?(userId: number, args: Record<string, unknown>): Promise<AgentContentQueryResult>;
   getPostSummary?(userId: number, postId: number): Promise<AgentPostSummary | null>;

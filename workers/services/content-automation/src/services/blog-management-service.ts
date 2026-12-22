@@ -1,5 +1,11 @@
 import type { ArticleContentStorage } from "../interfaces/blog-post-creation.js";
-import type { BlogManagementRepository, BodyChange, ManagedBlogPost } from "../interfaces/blog-management-repository.js";
+import type { BlogManagementRepository, BodyChange, ManagedBlogPost, PlatformSyncLink } from "../interfaces/blog-management-repository.js";
+import {
+  detectPostType,
+  extractImagesFromMarkdown,
+  extractPictureCaption,
+  resolvePersistedCoverImage,
+} from "./blog-public-service.js";
 
 const INLINE_CONTENT_LIMIT_BYTES = 256 * 1024;
 const MAX_CONTENT_BYTES = 2 * 1024 * 1024;
@@ -9,6 +15,14 @@ export class BlogManagementError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
     this.name = "BlogManagementError";
+  }
+}
+
+function validateWechatUrl(url: URL) {
+  if (url.origin !== "https://mp.weixin.qq.com" || url.username || url.password
+    || !(/^\/s\/[\w-]+$/.test(url.pathname) || (url.pathname === "/s" && url.searchParams.get("__biz")
+      && url.searchParams.get("mid") && url.searchParams.get("idx") && url.searchParams.get("sn")))) {
+    throw new BlogManagementError(400, "请填写微信公众平台已发布文章的 HTTPS 链接");
   }
 }
 
@@ -96,6 +110,19 @@ export class BlogManagementService {
     }
     const existing = await this.requireOwned(userId, postId);
     const body = { ...input } as Record<string, unknown>;
+    if ("wechatPublishedUrl" in body) {
+      const { wechatPublishedUrl, wechatExternalId } = body;
+      if (Object.keys(body).length !== 2 || typeof wechatPublishedUrl !== "string" || wechatPublishedUrl.length > 2048
+        || typeof wechatExternalId !== "string" || !wechatExternalId || !URL.canParse(wechatPublishedUrl)) {
+        throw new BlogManagementError(400, "请填写有效的微信文章链接");
+      }
+      const url = new URL(wechatPublishedUrl);
+      validateWechatUrl(url);
+      if (!await this.repository.saveWechatLink(userId, postId, wechatExternalId, url.href)) {
+        throw new BlogManagementError(409, "微信同步记录已变更，请刷新后再试");
+      }
+      return this.findMine(userId, postId);
+    }
     const editing = body.bodyEdit !== undefined;
     if (editing) {
       if (body.content !== undefined) throw new BlogManagementError(400, "禁止同时提交局部编辑和完整正文");
@@ -130,7 +157,13 @@ export class BlogManagementService {
       if (typeof body.coverImage !== "string" || body.coverImage.length > 2_000) {
         throw new BlogManagementError(400, "封面图片地址格式不正确");
       }
-      patch.coverImage = body.coverImage.trim() || null;
+      const nextExplicit = body.coverImage.trim() || null;
+      const bodyForCover = typeof body.content === "string"
+        ? body.content
+        : (existing.contentInline ?? null);
+      patch.coverImage = nextExplicit ?? resolvePersistedCoverImage(null, bodyForCover);
+    } else if (!existing.coverImage?.trim() && typeof body.content === "string") {
+      patch.coverImage = resolvePersistedCoverImage(null, body.content);
     }
     if (body.tags !== undefined && body.tags !== null) {
       if (!Array.isArray(body.tags) || body.tags.some((tag) => typeof tag !== "string" || tag.length > 100)) {
@@ -205,6 +238,55 @@ export class BlogManagementService {
     return this.findMine(userId, postId);
   }
 
+  /**
+   * 回填站外同步关联：产物已在站外存在（例如贴图先同步到公众号草稿箱、
+   * 本站文章是后补的），只补记录让「已同步」标记和跳转地址成立，不向站外发任何请求。
+   */
+  async markPlatformSynced(userId: number, postId: number, input: unknown) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new BlogManagementError(400, "同步关联参数不能为空");
+    }
+    const body = input as Record<string, unknown>;
+    const platform = body.platform;
+    if (platform !== "csdn" && platform !== "juejin" && platform !== "wechat_mp") {
+      throw new BlogManagementError(400, "不支持的同步平台");
+    }
+    const externalId = typeof body.externalId === "string" ? body.externalId.trim() : "";
+    if (!externalId || externalId.length > 200) {
+      throw new BlogManagementError(400, "站外产物标识格式不正确");
+    }
+    let url: string | null = null;
+    if (body.url !== undefined && body.url !== null && body.url !== "") {
+      if (typeof body.url !== "string" || body.url.length > 2_000) {
+        throw new BlogManagementError(400, "站外链接格式不正确");
+      }
+      let parsed: URL;
+      try { parsed = new URL(body.url.trim()); } catch {
+        throw new BlogManagementError(400, "站外链接格式不正确");
+      }
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        throw new BlogManagementError(400, "站外链接必须是 http/https 地址");
+      }
+      if (platform === "wechat_mp") validateWechatUrl(parsed);
+      url = parsed.toString();
+    }
+    const delivery = body.delivery === undefined || body.delivery === null
+      ? (platform === "wechat_mp" ? "draft" : "published")
+      : body.delivery;
+    if (delivery !== "draft" && delivery !== "published") {
+      throw new BlogManagementError(400, "同步产物形态必须是 draft 或 published");
+    }
+    await this.requireOwned(userId, postId);
+    if (platform === "wechat_mp" && (delivery === "published") !== Boolean(url)) {
+      throw new BlogManagementError(400, "请填写有效的微信文章链接");
+    }
+    const link: PlatformSyncLink = { platform, externalId, url, delivery };
+    if (!await this.repository.linkPlatformSync(userId, postId, link, this.now().toISOString())) {
+      throw new BlogManagementError(409, "同步记录已变化或正在投递，请刷新后重试");
+    }
+    return this.findMine(userId, postId);
+  }
+
   async moveToTrash(userId: number, postId: number): Promise<void> {
     await this.requireOwned(userId, postId);
     if (!await this.repository.moveToTrash(userId, postId)) throw new BlogManagementError(404, "文章不存在");
@@ -254,7 +336,11 @@ export class BlogManagementService {
         // Keep stored content if signing is unavailable.
       }
     }
-    let coverImage = post.coverImage;
+    const rawImages = extractImagesFromMarkdown(content);
+    const captionText = extractPictureCaption(content);
+    const postType = post.nativePicture ? "picture" : detectPostType(content, rawImages, captionText);
+    const coverCandidate = post.coverImage?.trim() || rawImages[0] || null;
+    let coverImage = coverCandidate;
     if (coverImage && this.signCoverUrl) {
       try {
         coverImage = await this.signCoverUrl(coverImage);
@@ -262,6 +348,16 @@ export class BlogManagementService {
         // Keep stored URL if signing is unavailable.
       }
     }
+    const images = rawImages.length > 0
+      ? await Promise.all(rawImages.map(async (url) => {
+        if (!this.signCoverUrl) return url;
+        try {
+          return await this.signCoverUrl(url);
+        } catch {
+          return url;
+        }
+      }))
+      : [];
     return {
       id: post.id,
       title: post.title,
@@ -270,6 +366,9 @@ export class BlogManagementService {
       category: post.category,
       categoryName: post.categoryName,
       coverImage,
+      postType,
+      images,
+      caption: postType === "picture" ? (captionText || post.summary || null) : null,
       tags: post.tags,
       userId: post.userId,
       author: post.author,
@@ -281,6 +380,8 @@ export class BlogManagementService {
       csdnSynced: post.csdnSynced,
       juejinSynced: post.juejinSynced,
       wechatMpSynced: post.wechatMpSynced,
+      wechatMpStatus: post.wechatMpStatus ?? null,
+      nativePicture: Boolean(post.nativePicture),
       platformSync: post.platformSync ?? [],
     };
   }

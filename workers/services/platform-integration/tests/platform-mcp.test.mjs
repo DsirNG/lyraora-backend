@@ -3,6 +3,16 @@ import test from "node:test";
 import { handleMcpTransportRequest } from "../.test-build/controllers/mcp-transport-controller.js";
 import { PlatformMcpService } from "../.test-build/services/platform-mcp-service.js";
 
+test("update_post forwards a WeChat link with the exact sync receipt", async () => {
+  const { service, oauth, calls } = fixture();
+  const link = { wechatPublishedUrl: "https://mp.weixin.qq.com/s/abc", wechatExternalId: "wx1" };
+  const res = await handleMcpTransportRequest(request("/api/mcp", "tools/call", 1, {
+    name: "update_post", arguments: {postId: 71, ...link},
+  }, "full"), oauth, service);
+  assert.equal((await res.json()).result.structuredContent.ok, true);
+  assert.deepEqual(calls, [["update",22,71,link]]);
+});
+
 function fixture() {
   const calls = [];
   const principalByToken = new Map([
@@ -79,7 +89,7 @@ test("MCP Streamable HTTP challenge, initialize, discovery and scope checks foll
 test("MCP blog tools use the OAuth owner and idempotent content request, never caller identity headers", async () => {
   const value = fixture();
   const response = await handleMcpTransportRequest(request("/mcp", "tools/call", "turn-1", {
-    name: "publish_post", arguments: { title: "Hello", contentBase64: Buffer.from("large enough article body").toString("base64") },
+    name: "publish_post", arguments: { categoryId: "ai", title: "Hello", contentBase64: Buffer.from("large enough article body").toString("base64") },
   }, "full"), value.oauth, value.service);
   const body = await response.json();
   assert.equal(body.result.structuredContent.postId, 601);
@@ -91,10 +101,10 @@ test("MCP blog tools use the OAuth owner and idempotent content request, never c
   // Reusing the same JSON-RPC callId across reconnects with different content must produce distinct keys,
   // while retrying identical content must remain idempotent even with a new callId.
   await handleMcpTransportRequest(request("/mcp", "tools/call", "turn-1", {
-    name: "publish_post", arguments: { title: "Second Article", content: "completely different body" },
+    name: "publish_post", arguments: { categoryId: "ai", title: "Second Article", content: "completely different body" },
   }, "full"), value.oauth, value.service);
   await handleMcpTransportRequest(request("/mcp", "tools/call", "turn-2", {
-    name: "publish_post", arguments: { title: "Hello", content: "large enough article body" },
+    name: "publish_post", arguments: { categoryId: "ai", title: "Hello", content: "large enough article body" },
   }, "full"), value.oauth, value.service);
   const creates = value.calls.filter((call) => call[0] === "create").map((call) => call[1].idempotencyKey);
   assert.equal(creates.length, 3);
@@ -135,7 +145,7 @@ test("MCP exposes the WeChat Official Account server with its own identity and s
 
   const tools = await handleMcpTransportRequest(request("/api/mcp/wechat_mp", "tools/list", 2, {}, "full"), value.oauth, value.service);
   assert.deepEqual((await tools.json()).result.tools.map((tool) => tool.name),
-    ["get_wechat_mp_auth_status", "sync_post_to_wechat_mp", "publish_article_to_wechat_mp", "sync_wechat_pictures_to_draft"]);
+    ["list_categories", "get_wechat_mp_auth_status", "sync_post_to_wechat_mp", "publish_article_to_wechat_mp", "sync_wechat_pictures_to_draft"]);
 
   const refused = await handleMcpTransportRequest(request("/api/mcp/wechat_mp", "tools/call", 3, {
     name: "sync_post_to_wechat_mp", arguments: { postId: 91 },
@@ -151,7 +161,7 @@ test("MCP exposes the WeChat Official Account server with its own identity and s
     { userId: 22, postId: 91, platform: "wechat_mp", force: true });
 });
 
-test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform publishing tools with per-scope isolation", async () => {
+test("Unified /mcp endpoint exposes all 31 workspace, blog, and multi-platform publishing tools with per-scope isolation", async () => {
   const workspaceCalls = [];
   const principalByToken = new Map([
     ["all", {
@@ -211,6 +221,7 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
       async syncPictureDraft(input) {
         pictureCalls.push(input);
         return {
+          localPostId: 71,
           externalId: "wx-newspic-draft-1",
           delivery: "draft",
           articleType: "newspic",
@@ -240,7 +251,7 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
 
   const listRes = await handleMcpTransportRequest(request("/mcp", "tools/list", 2, {}, "all"), oauth, service);
   const toolNames = (await listRes.json()).result.tools.map((t) => t.name);
-  assert.equal(toolNames.length, 29);
+  assert.equal(toolNames.length, 31);
   assert.ok(toolNames.includes("notify_task_failed"));
   assert.ok(toolNames.includes("notify_task_completed"));
   for (const expected of [
@@ -248,7 +259,7 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
     "bind_conversation_project", "get_project_knowledge", "read_project_document",
     "save_project_document", "review_project_document", "search_project_history",
     "get_media_asset", "upload_media_asset",
-    "list_posts", "publish_post", "sync_post_to_csdn", "sync_post_to_juejin",
+    "list_categories", "list_posts", "publish_post", "update_post", "mark_post_synced", "sync_post_to_csdn", "sync_post_to_juejin",
     "sync_post_to_wechat_mp", "sync_wechat_pictures_to_draft",
   ]) {
     assert.ok(toolNames.includes(expected), `missing unified tool ${expected}`);
@@ -302,20 +313,22 @@ test("Unified /mcp endpoint exposes all 25 workspace, blog, and multi-platform p
 
   const picDenied = await handleMcpTransportRequest(request("/mcp", "tools/call", 8, {
     name: "sync_wechat_pictures_to_draft",
-    arguments: { title: "第三集人物定妆", caption: "九宫格人物设定", assetIds: [491, 492] },
+    arguments: { categoryId: "ai", tags: ["图集"], title: "第三集人物定妆", caption: "九宫格人物设定", assetIds: [491, 492] },
   }, "readOnly"), oauth, service);
   assert.equal((await picDenied.json()).result.isError, true);
 
   const picOk = await handleMcpTransportRequest(request("/mcp", "tools/call", 9, {
     name: "sync_wechat_pictures_to_draft",
-    arguments: { title: "第三集人物定妆", caption: "九宫格人物设定", assetIds: [491, 492, 493] },
+    arguments: { categoryId: "ai", tags: ["图集"], title: "第三集人物定妆", caption: "九宫格人物设定", assetIds: [491, 492, 493] },
   }, "all"), oauth, service);
   const picBody = await picOk.json();
   assert.equal(picBody.result.structuredContent.ok, true);
   assert.equal(picBody.result.structuredContent.articleType, "newspic");
   assert.equal(picBody.result.structuredContent.externalId, "wx-newspic-draft-1");
   assert.equal(picBody.result.structuredContent.imageCount, 3);
+  assert.equal(picBody.result.structuredContent.localPostId, 71);
   assert.deepEqual(pictureCalls, [{
+    categoryId: "ai", tags: ["图集"],
     userId: 88,
     title: "第三集人物定妆",
     caption: "九宫格人物设定",
@@ -393,4 +406,87 @@ test("MCP mail adapters authenticate internal requests and keep the recipient ou
     recipientEmail, clientRequestId: "mcp:test", subject: "Report", message: "Done",
   });
   assert.equal(status, "SENT");
+});
+
+test("update_post publishes an existing draft in place and mark_post_synced backfills the link", async () => {
+  const calls = [];
+  const blog = {
+    async update(...args) { calls.push(["update", ...args]); return { id: args[1], status: args[2].status, wechatMpSynced: false, platformSync: [] }; },
+    async linkPlatformSync(...args) {
+      calls.push(["link", ...args]);
+      return { id: args[1], status: 1, wechatMpSynced: true, platformSync: [{ platform: "wechat_mp", externalId: args[2].externalId, url: args[2].url, kind: args[2].delivery }] };
+    },
+  };
+  const service = new PlatformMcpService(blog, {}, {}, {}, { unified: true });
+  const owner = { userId: 22, clientId: "agent", scopes: ["blog:write", "wechat_mp:publish"] };
+
+  const published = await service.call("/mcp", owner, 1, "update_post",
+    { postId: 158, categoryId: "ai", coverImage: "https://example.test/cover.jpg", status: 1 });
+  assert.equal(published.structuredContent.status, 1);
+  assert.deepEqual(calls[0], ["update", 22, 158,
+    { categoryId: "ai", coverImage: "https://example.test/cover.jpg", status: 1 }]);
+  await assert.rejects(service.call("/mcp", owner, 2, "update_post", { postId: 158, status: -1 }),
+    { code: "INVALID_ARGUMENT" });
+
+  const linked = await service.call("/mcp", owner, 3, "mark_post_synced", {
+    postId: 158, platform: "wechat_mp", externalId: "https://mp.weixin.qq.com/s/example",
+    url: "https://mp.weixin.qq.com/s/example", delivery: "published",
+  });
+  assert.equal(linked.structuredContent.wechatMpSynced, true);
+  assert.equal(linked.structuredContent.platformSync[0].kind, "published");
+  assert.deepEqual(calls[1][3], {
+    platform: "wechat_mp", externalId: "https://mp.weixin.qq.com/s/example",
+    url: "https://mp.weixin.qq.com/s/example", delivery: "published",
+  });
+  await assert.rejects(service.call("/mcp", owner, 4, "mark_post_synced",
+    { postId: 158, platform: "wechat_mp", externalId: "m", url: "javascript:alert(1)" }),
+    { code: "INVALID_ARGUMENT" });
+});
+
+test("sync_wechat_pictures_to_draft links the draft to a local post when postId is given", async () => {
+  const links = [];
+  let failLink = false;
+  const blog = {
+    async linkPlatformSync(...args) {
+      if (failLink) throw new Error("文章不存在");
+      links.push(args);
+      return { id: args[1], wechatMpSynced: true };
+    },
+  };
+  const pictures = {
+    async syncPictureDraft(input) {
+      return { externalId: "wx-media-9", delivery: "draft", articleType: "newspic", appId: "wx-app", nickname: "因可", imageCount: input.assetIds.length };
+    },
+  };
+  const service = new PlatformMcpService(blog, {}, {}, {}, { unified: true }, undefined, pictures);
+  const owner = { userId: 22, clientId: "agent", scopes: ["blog:write", "wechat_mp:publish"] };
+  const args = { title: "贴图标题", caption: "说明", assetIds: [708, 709], postId: 158 };
+
+  const linked = await service.call("/mcp", owner, 1, "sync_wechat_pictures_to_draft", args);
+  assert.equal(linked.structuredContent.linked, true);
+  assert.deepEqual(links, [[22, 158, { platform: "wechat_mp", externalId: "wx-media-9", url: null, delivery: "draft" }]]);
+
+  // 草稿已建好时关联失败不能让整次调用失败，否则重试会重复建草稿。
+  failLink = true;
+  const unlinked = await service.call("/mcp", owner, 2, "sync_wechat_pictures_to_draft", args);
+  assert.equal(unlinked.structuredContent.ok, true);
+  assert.equal(unlinked.structuredContent.linked, false);
+  assert.equal(unlinked.structuredContent.externalId, "wx-media-9");
+
+  await assert.rejects(
+    service.call("/mcp", { ...owner, scopes: ["wechat_mp:publish"] }, 3, "sync_wechat_pictures_to_draft", args),
+    { code: "INSUFFICIENT_SCOPE" },
+  );
+});
+
+test("catalog discovery works for write clients and missing category never delivers", async () => {
+  const categories = [{id:"ai",name:"人工智能"}];
+  const service = new PlatformMcpService({categories:async()=>categories}, {}, {}, {}, {unified:true}, undefined, {
+    syncPictureDraft(){assert.fail("unexpected delivery");},
+  });
+  const owner = {userId:22,clientId:"agent",scopes:["blog:write","wechat_mp:publish"]};
+  assert.deepEqual((await service.call("/mcp", owner, 1, "list_categories", {})).structuredContent.categories,categories);
+  for (const name of ["sync_wechat_pictures_to_draft","create_draft","publish_post","publish_article_to_wechat_mp"]) {
+    await assert.rejects(service.call("/mcp",owner,2,name,{title:"Test",caption:"Body",content:"Body",assetIds:[7]}), /list_categories/);
+  }
 });

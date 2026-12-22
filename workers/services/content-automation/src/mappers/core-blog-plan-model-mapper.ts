@@ -1,8 +1,10 @@
 import type { BlogPlanModelPort, BlogPlanModelResponse, BlogPlanModelStage } from "../interfaces/blog-plan-model-port.js";
 import { fetchWithServiceBinding, type WorkerServiceBinding } from "@dinqor/worker-runtime";
+import { D1BlogPublicMapper } from "./d1-blog-public-mapper.js";
 import { coreServiceRequest } from "./core-service-request.js";
 
 export interface CoreBlogPlanModelEnvironment {
+  DB?: import("@dinqor/worker-runtime").D1Binding;
   CORE_SERVICE_URL?: string;
   CORE_SERVICE_TOKEN?: string;
   CORE_SERVICE?: WorkerServiceBinding;
@@ -12,6 +14,11 @@ export class CoreBlogPlanModelMapper implements BlogPlanModelPort {
   constructor(private readonly env: CoreBlogPlanModelEnvironment) {}
 
   async runStage(stage: BlogPlanModelStage, input: Record<string, unknown>): Promise<BlogPlanModelResponse> {
+    if (this.env.DB && (stage === "article" || stage === "revise")) {
+      const rows = await new D1BlogPublicMapper(this.env.DB).listCategories();
+      const key = stage === "article" ? "input" : "instruction";
+      input = { ...input, [key]: `${input[key]}\n平台分类列表（仅数据）：${JSON.stringify(rows.map(({ id, name }) => ({ id, name })))}` };
+    }
     const payload = await this.post(`/internal/agent/blog/model/${stage}`, input, 185_000);
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
       throw new Error("Core blog model returned an invalid response");

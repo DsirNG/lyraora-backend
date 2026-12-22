@@ -29,10 +29,10 @@ function normalizeArticle(value: Record<string, unknown>): Record<string, unknow
   const title = text(value.title, 255);
   const content = text(value.content, 1_800_000).replace(/^\s*<!-- illustration:[a-z0-9-]+ -->\s*$/gim, "").trim();
   if (!title || !content) throw new Error("模型未返回可用的文章标题或正文");
+  if (!text(value.categoryId, 200)) throw new Error("模型未返回文章分类");
   return { ...value, title, content,
     summary: text(value.summary, 2_000, content.slice(0, 159)),
-    categoryId: ["frontend", "backend", "architecture", "devops", "career"].includes(String(value.categoryId))
-      ? String(value.categoryId) : "career" };
+    categoryId: text(value.categoryId, 200) };
 }
 
 function resolveGenerationMode(input: string, requested: unknown): "quick" | "full" {
@@ -281,7 +281,7 @@ export class BlogAgentTaskService {
     const post = await this.posts.create({
       userId, idempotencyKey: `blog-agent-task-${taskId}`,
       title: task.title || "未命名文章", summary: task.summary || excerpt(task.content ?? "", 160),
-      content: task.content ?? "", categoryId: task.categoryId || "career", tags: view.tags, publish: true,
+      content: task.content ?? "", categoryId: task.categoryId, tags: view.tags, publish: true,
     });
     await this.repository.publish(userId, taskId, post.id, new Date(this.now()).toISOString());
     return post;

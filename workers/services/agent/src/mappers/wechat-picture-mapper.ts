@@ -3,7 +3,7 @@ import { AgentContentToolsError } from "../services/agent-content-tools-service.
 
 export class WechatPictureMapper {
   constructor(private env: AgentEnvironment) {}
-  private async call(action: "target" | "draft", body: Record<string, unknown>) {
+  private async call(action: "target" | "managed", body: Record<string, unknown>) {
     const { PLATFORM_INTEGRATION_SERVICE_URL: origin, PLATFORM_INTEGRATION_SERVICE_TOKEN: token } = this.env;
     if (!origin || !token) throw new AgentContentToolsError(409, "微信贴图服务未配置");
     const url = new URL(`/internal/platform-integration/v1/wechat-pictures/${action}`, origin);
@@ -23,10 +23,10 @@ export class WechatPictureMapper {
     if (typeof appId !== "string" || !appId || typeof nickname !== "string") throw new Error("Invalid WeChat target");
     return {appId, nickname};
   }
-  async draft(input: {userId:number; appId:string; previewId:string; title:string; caption:string; assetIds:number[]}) {
-    const result = await this.call("draft", input);
-    if (result.delivery !== "draft" || result.articleType !== "newspic" || typeof result.externalId !== "string" || !result.externalId.trim())
+  async draft(input: {userId:number; appId:string; previewId:string; categoryId:string; tags?:string[]; title:string; caption:string; assetIds:number[]}) {
+    const result = await this.call("managed", input);
+    if (!Number.isSafeInteger(result.localPostId) || (result.delivery !== "draft" && result.delivery !== "published") || result.articleType !== "newspic" || typeof result.externalId !== "string" || !result.externalId.trim())
       throw new Error("Invalid WeChat draft receipt");
-    return result.externalId;
+    return { externalId: result.externalId, localPostId: result.localPostId as number, delivery: result.delivery };
   }
 }

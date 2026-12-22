@@ -4,6 +4,7 @@ import {
   WechatMpProviderError,
   type PictureDraft,
   type PictureLedger,
+  type PictureReceipt,
   type WechatMpAccountType,
   type WechatMpAiReplyPort,
   type WechatMpArticleInput,
@@ -318,7 +319,18 @@ export class WechatMpService {
       await ledger.finish(input, receipt);
     }
     if (!receipt) throw new PlatformCredentialError(409, "该预览已提交，请先核对原公众号草稿箱，未重复投递", true);
-    const verified = await this.wechatPort.verifyPictureDraft(input, saved.appSecret, receipt).catch(() => {
+    return this.verifyReceipt(input, saved.appSecret, receipt);
+  }
+
+  async verifyHistoricalPicture(input: PictureDraft, receipt: PictureReceipt) {
+    const saved = await this.credentials.require(input.userId, "wechat_mp");
+    if (saved.authMode !== "developer_api" || !saved.appSecret || saved.appId !== input.appId)
+      throw new PlatformCredentialError(409, "公众号绑定已变更，请重新确认目标账号");
+    return this.verifyReceipt(input, saved.appSecret, receipt);
+  }
+
+  private async verifyReceipt(input: PictureDraft, secret: string, receipt: PictureReceipt) {
+    const verified = await this.wechatPort.verifyPictureDraft(input, secret, receipt).catch(() => {
       console.warn("wechat_mp.picture_readback_failed", {previewId:input.previewId});
       return false;
     });

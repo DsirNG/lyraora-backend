@@ -3,6 +3,13 @@ import type { PictureDraft, PictureReceipt, PictureLedger } from "../interfaces/
 
 export class PictureDraftLedger implements PictureLedger {
   constructor(private db: D1Binding) {}
+  async lookup(userId: number, appId: string, previewId: string) {
+    const row = await this.db.prepare(`SELECT media_id AS externalId, image_ids AS imageIds FROM wechat_picture_draft
+      WHERE user_id=? AND app_id=? AND preview_id=?`).bind(userId, appId, previewId).first<{externalId: string | null; imageIds: string | null}>();
+    if (!row) return null;
+    return row.externalId && row.imageIds ? { externalId: row.externalId, mediaIds: JSON.parse(row.imageIds) as string[] }
+      : { externalId: null };
+  }
   async claim({userId, previewId, appId}: PictureDraft) {
     const row = await this.db.prepare(`INSERT INTO wechat_picture_draft(user_id,preview_id,app_id)
       VALUES (?,?,?) ON CONFLICT DO NOTHING RETURNING preview_id`).bind(userId,previewId,appId).first();

@@ -587,6 +587,14 @@ export const ACCESS_POLICY =
       "owner": "publishing"
     },
     {
+      "id": "blog-post-like-get",
+      "match": {
+        "method": "GET",
+        "path_pattern": "/api/blog/posts/*/like"
+      },
+      "owner": "publishing"
+    },
+    {
       "id": "blog-post-detail",
       "match": {
         "method": "GET",
@@ -623,6 +631,14 @@ export const ACCESS_POLICY =
       "match": {
         "method": "GET",
         "path": "/api/blog/posts/recent"
+      },
+      "owner": "publishing"
+    },
+    {
+      "id": "blog-author-profile",
+      "match": {
+        "method": "GET",
+        "path_pattern": "/api/blog/authors/*"
       },
       "owner": "publishing"
     },
@@ -1051,6 +1067,14 @@ export const ACCESS_POLICY =
       "note": "Content-Automation 已提供可控公开入口；开关关闭时由 Core 旧入口继续兼容。"
     },
     {
+      "id": "blog-post-like-put",
+      "match": {
+        "method": "PUT",
+        "path_pattern": "/api/blog/posts/*/like"
+      },
+      "owner": "publishing"
+    },
+    {
       "id": "blog-post-update",
       "match": {
         "method": "PUT",
@@ -1063,6 +1087,14 @@ export const ACCESS_POLICY =
       "match": {
         "method": "PATCH",
         "path_pattern": "/api/blog/posts/*"
+      },
+      "owner": "publishing"
+    },
+    {
+      "id": "blog-post-like-delete",
+      "match": {
+        "method": "DELETE",
+        "path_pattern": "/api/blog/posts/*/like"
       },
       "owner": "publishing"
     },
@@ -1139,6 +1171,14 @@ export const ACCESS_POLICY =
         "path_pattern": "/api/blog-agent/tasks/*"
       },
       "owner": "blogagent"
+    },
+    {
+      "id": "agent-model-export",
+      "match": {
+        "method": "POST",
+        "path": "/api/agent/models/export"
+      },
+      "owner": "agent"
     },
     {
       "id": "agent-conversation-create",

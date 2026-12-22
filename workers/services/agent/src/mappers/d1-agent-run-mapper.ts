@@ -169,6 +169,20 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     return rows.results;
   }
 
+  async latestModel(userId:number, conversationId:number) {
+    const row = await this.db.prepare(`
+      SELECT m.content FROM agent_message m JOIN agent_conversation c ON c.id=m.conversation_id
+      WHERE c.user_id=? AND m.conversation_id=? AND m.kind='artifact'
+      ORDER BY m.id DESC LIMIT 1`).bind(userId,conversationId).first<{content:string}>();
+    if (!row) return;
+    try {
+      const value = JSON.parse(row.content);
+      const file = value.files?.[0];
+      if (((value.framework === "Sculta" && file?.language === "sculta") || (value.framework === "LyraForm 3D" && file?.language === "lyraform")) && typeof file.content === "string" && file.content.length <= 8000)
+        return file.content as string;
+    } catch { return; }
+  }
+
   async recentMessages(conversationId: number, limit = 40): Promise<AgentRunMessage[]> {
     const maxRows = Math.max(4, Math.min(240, Number.isSafeInteger(limit) ? limit : 40));
     const tailRows = maxRows - 1;

@@ -1,3 +1,5 @@
+import { scultaBinding } from "./mappers/sculta-mapper.js";
+import { exportModel } from "./controllers/sculta.js";
 import { backgroundAllowed, cutoverMode } from "./services/agent-cutover-policy.js";
 import { cutoverUnavailable, isCutoverHistoryRead } from "./controllers/agent-cutover-response.js";
 import { handleRuntimeSettings, resolveRuntimeSettings } from "@dinqor/worker-runtime/settings";
@@ -61,6 +63,9 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   if (diagnostic) return diagnostic;
   const auth = new AgentAuthService(env.JWT_SECRET, new CoreAuthMapper(env));
   const resolveUser = () => auth.currentUserId(request);
+  if (request.method === "POST" && new URL(request.url).pathname === "/api/agent/models/export") {
+    return exportModel(request,scultaBinding(env),resolveUser);
+  }
   const agentConfigService = new AgentConfigService(env, new D1AgentUserPreferencesMapper(env.DB));
   const agentConfigResponse = await handleAgentConfigRequest(request, agentConfigService, resolveUser);
   if (agentConfigResponse) return agentConfigResponse;

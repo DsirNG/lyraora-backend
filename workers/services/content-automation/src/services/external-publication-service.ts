@@ -1,3 +1,4 @@
+import { detectPostType, extractImagesFromMarkdown, extractPictureCaption } from "./blog-public-service.js";
 import { ArticleContentTooLargeError } from "../interfaces/external-publication.js";
 import type {
   BlogSyncResult,
@@ -63,7 +64,7 @@ export class ExternalPublicationService {
       tagIds?: string[] | null;
       delivery?: "draft" | "published";
     } = {},
-    options: { force?: boolean } = {},
+    options: { force?: boolean; recoveredDraftId?: string; requestedPicture?: { appId: string; title: string; caption: string; assetIds: number[] } } = {},
   ): Promise<BlogSyncResult> {
     this.validate(userId, postId, platform);
     const force = options.force === true;
@@ -73,6 +74,9 @@ export class ExternalPublicationService {
     }
     const existing = await this.repository.findSucceeded(userId, postId, platform);
     if (existing && !force) return existing;
+    if (platform === "wechat_mp" && existing?.delivery === "published") {
+      throw new ExternalPublicationError(409, "已发布的微信文章不能覆盖为草稿", "WECHAT_ALREADY_PUBLISHED");
+    }
     if (force && platform === "juejin") {
       // 掘金只有草稿能原地覆盖；已发布的文章改不回去，硬走草稿接口会拿文章 id 当草稿 id。
       if (juejinOptions.delivery !== "draft") {
@@ -124,6 +128,26 @@ export class ExternalPublicationService {
         ? await this.contentReader.read(post.contentObjectKey)
         : null);
       if (content === null) throw new ExternalPublicationError(422, "文章正文不可用", "POST_CONTENT_MISSING", false);
+      let picture;
+      const requested = options.requestedPicture;
+      const images = platform === "wechat_mp" ? extractImagesFromMarkdown(content) : [];
+      const caption = platform === "wechat_mp" ? extractPictureCaption(content, true) : "";
+      if (platform === "wechat_mp" && (post.pictureAppId || requested || detectPostType(content, images, caption) === "picture")) {
+        const urls = images.map(url => url.split(/[?#]/)[0]!);
+        if (!urls.length || urls.length > 20 || !caption || caption.length > 1000 || post.title.length > 32) {
+          throw new ExternalPublicationError(422, "贴图需要 1–20 张图、最多 32 字标题和 1–1000 字文案", "INVALID_PICTURE");
+        }
+        const assetIds = await this.repository.pictureAssets(userId, urls);
+        if (assetIds.some(id => !id) || new Set(assetIds).size !== urls.length) {
+          throw new ExternalPublicationError(422, "贴图原图不完整，请使用自己的媒体库原图", "PICTURE_ASSETS_MISSING");
+        }
+        if (requested && ((post.pictureAppId && post.pictureAppId !== requested.appId)
+          || post.title !== requested.title.trim() || caption !== requested.caption.trim()
+          || JSON.stringify(assetIds) !== JSON.stringify(requested.assetIds))) {
+          throw new ExternalPublicationError(409, "贴图参数与本地文章不一致", "PICTURE_MISMATCH");
+        }
+        picture = { appId: post.pictureAppId ?? requested?.appId, caption, assetIds };
+      }
       let coverImage = post.coverImage;
       if (this.mediaSigner) {
         if (coverImage) {
@@ -139,27 +163,31 @@ export class ExternalPublicationService {
           // Keep stored content if signing is unavailable.
         }
       }
-      const result = await this.platform.publish({
-        userId,
-        postId,
-        platform,
-        ...(platform === "juejin" ? {
-          juejinCategoryId: juejinOptions.categoryId,
-          juejinTagIds: juejinOptions.tagIds,
-        } : {}),
-        ...(force && existing ? { existingExternalId: existing.externalId } : {}),
-        ...(juejinOptions.delivery ? { delivery: juejinOptions.delivery } : {}),
-        post: {
-          id: post.id,
-          title: post.title,
-          summary: post.summary,
-          content,
-          category: post.category,
-          categoryName: post.categoryName,
-          coverImage,
-          tags: post.tags,
-        },
-      });
+      if (options.recoveredDraftId && !picture) {
+        throw new ExternalPublicationError(409, "无法匹配贴图记录", "INVALID_RECOVERY");
+      }
+      const result: BlogSyncResult = options.recoveredDraftId
+        ? { platform, externalId: options.recoveredDraftId, delivery: "draft", url: null }
+        : await this.platform.publish({
+          ...(picture ? { picture } : {}),
+          userId, postId, platform,
+          ...(platform === "juejin" ? {
+            juejinCategoryId: juejinOptions.categoryId,
+            juejinTagIds: juejinOptions.tagIds,
+          } : {}),
+          ...(force && existing ? { existingExternalId: existing.externalId } : {}),
+          ...(juejinOptions.delivery ? { delivery: juejinOptions.delivery } : {}),
+          post: {
+            id: post.id,
+            title: post.title,
+            summary: post.summary,
+            content,
+            category: post.category,
+            categoryName: post.categoryName,
+            coverImage,
+            tags: post.tags,
+          },
+        });
       if (result.platform !== platform || !result.externalId.trim()) {
         throw new ExternalPublicationError(502, "站外同步服务返回了无效结果", "INVALID_PLATFORM_RESULT", true);
       }

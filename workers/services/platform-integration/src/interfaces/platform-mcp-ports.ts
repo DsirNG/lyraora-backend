@@ -1,11 +1,19 @@
 export interface PlatformMcpBlogPort {
+  categories(userId: number): Promise<unknown>;
   list(userId: number, page: number, size: number, search: string): Promise<unknown>;
   get(userId: number, postId: number): Promise<unknown>;
   create(input: {
     userId: number; idempotencyKey: string; title: string; content: string; summary: string | null;
-    categoryId: string; tags: string[] | null; publish: boolean;
+    categoryId: string; coverImage?: string | null; tags: string[] | null; publish: boolean;
   }): Promise<unknown>;
   update(userId: number, postId: number, input: Record<string, unknown>): Promise<unknown>;
+  /** Backfill the sync record for a product that already exists on the platform; sends nothing externally. */
+  linkPlatformSync(userId: number, postId: number, input: {
+    platform: "csdn" | "juejin" | "wechat_mp";
+    externalId: string;
+    url: string | null;
+    delivery: "draft" | "published";
+  }): Promise<unknown>;
   delete(userId: number, postId: number): Promise<void>;
 }
 
@@ -58,9 +66,16 @@ export interface PlatformMcpWechatPicturePort {
     caption: string;
     assetIds: number[];
     force?: boolean;
+    postId?: number;
+    categoryId?: string;
+    tags?: string[];
+    restoreOnly?: boolean;
+    previewId?: string;
+    appId?: string;
   }): Promise<{
+    localPostId: number;
     externalId: string;
-    delivery: "draft";
+    delivery: "draft" | "published";
     articleType: "newspic";
     appId: string;
     nickname: string;
@@ -82,6 +97,12 @@ export interface PlatformMcpMediaUploadPort {
     height: number | null;
     fileName: string;
   }>;
+}
+
+export class PictureSyncError extends Error {
+  constructor(readonly localPostId: number, readonly status: number, message: string, readonly outcomeUnknown: boolean) {
+    super(message);
+  }
 }
 
 export class PlatformMcpPortError extends Error {

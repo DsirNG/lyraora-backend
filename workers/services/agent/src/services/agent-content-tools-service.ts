@@ -11,7 +11,7 @@ const UPDATE_REMINDER_ACTIONS = new Set(["PAUSE", "PAUSED", "RESUME", "DELETE"])
 const EMAIL_REMINDER_FREQUENCIES = new Set(["ONCE", "DAILY", "WEEKLY", "MONTHLY", "CUSTOM"]);
 
 const MUTATION_FIELDS: Record<string, readonly string[]> = {
-  sync_wechat_pictures: [],
+  sync_wechat_pictures: ["categoryId", "tags"],
   create_blog_draft: ["title", "summary", "content", "categoryId", "tags", "coverImage"],
   update_blog_draft: ["postId", "title", "summary", "bodyVersion", "before", "after", "restorePrevious", "categoryId", "tags", "coverImage"],
   schedule_plan: ["topic", "topics", "triggerTimes", "triggerTime", "timezone", "audience", "tone", "syncCsdn", "syncJuejin", "syncWechatMp"],
@@ -37,6 +37,8 @@ function argsObject(value: unknown): Record<string, unknown> {
 
 export class AgentContentToolsService {
   constructor(private readonly content: AgentContentToolsPort) {}
+
+  categories(userId: number) { return this.content.categories(userId); }
 
   static validateMutationArguments(toolName: string, input: unknown): Record<string, unknown> {
     const args = argsObject(input);
@@ -206,6 +208,13 @@ function validateMutation(toolName: string, args: Record<string, unknown>): void
       || !(topic as Record<string, unknown>).title
       || typeof (topic as Record<string, unknown>).platform !== "string") {
       throw new AgentContentToolsError(400, "保存选题需要 query_hot_topics 返回的完整 topic 对象");
+    }
+  }
+  if (toolName === "sync_wechat_pictures") {
+    if (typeof args.categoryId !== "string" || !args.categoryId.trim()
+      || (args.tags !== undefined && (!Array.isArray(args.tags) || args.tags.length > 8
+        || args.tags.some(t => typeof t !== "string" || t.length > 100)))) {
+      throw new AgentContentToolsError(400, "请选择贴图分类并检查标签");
     }
   }
   if (toolName === "create_blog_draft" && (typeof args.title !== "string" || !args.title.trim()

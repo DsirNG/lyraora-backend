@@ -12,6 +12,20 @@ import app
 from store import LEGACY_PURPOSES, Store, StorageError
 
 
+class VisionPreviewTest(unittest.TestCase):
+    def test_bounded_copy(self):
+        import io
+        from PIL import Image
+        raw = io.BytesIO()
+        Image.new('RGBA', (2736, 1536), (0, 0, 0, 0)).save(raw, 'PNG')
+        with Image.open(io.BytesIO(app.vision_preview(raw.getvalue()))) as result:
+            self.assertEqual(result.format, 'JPEG')
+            self.assertEqual(result.size, (1600, 898))
+            self.assertEqual(result.getpixel((0, 0)), (255, 255, 255))
+        with self.assertRaises(StorageError):
+            app.vision_preview(b'broken')
+
+
 class FakeOss:
     def __init__(self):
         self.data = {}

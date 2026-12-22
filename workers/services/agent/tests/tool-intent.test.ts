@@ -6,12 +6,14 @@ import { AgentContentToolsService } from "../src/services/agent-content-tools-se
 import { createContentMutationTool } from "../src/services/agent-content-tool-adapters.js";
 import { ContentAgentToolsMapper } from "../src/mappers/content-agent-tools-mapper.js";
 
-const draft = { title: "Agent", content: "Body" };
+const draft = { categoryId: "ai", title: "Agent", content: "Body" };
 function contentFixture() {
   const requests: { path: string; key: string | null; body: Record<string, unknown> }[] = [];
   const content = new AgentContentToolsService(new ContentAgentToolsMapper({
     CONTENT_AUTOMATION_SERVICE_URL: "https://local.invalid", CONTENT_AUTOMATION_SERVICE_TOKEN: "fixture",
     CONTENT_AUTOMATION_SERVICE: { async fetch(request: Request) {
+      if (new URL(request.url).pathname === "/api/blog/categories" && request.method === "GET")
+        return Response.json({code:200, data:[{id:"ai",name:"人工智能"}]});
       requests.push({ path: new URL(request.url).pathname, key: request.headers.get("idempotency-key"), body: await request.json() });
       return Response.json({ code: 200, data: { id: 55, title: draft.title } });
     } },
@@ -28,6 +30,7 @@ test("replayed draft and series creation pass the action key through the actual 
   await createContentMutationTool(content, 42, "create_plan_series").execute({ ...ctx, idempotencyKey: "action-2" }, {topic: "Testing", days: 3});
   assert.deepEqual(requests.map(r => r.key), ["action-1", "action-1", null]);
   assert.equal(requests[2].body.clientRequestId, "action-2");
+  assert.equal(requests[0].body.categoryId, "ai");
   assert.equal(requests[0].path, "/api/blog/posts");
 });
 
@@ -90,7 +93,7 @@ test("a delivery replay cannot create a second draft even if the model regenerat
   await assert.rejects(service.executeTurn(42, 7, version, () => {}), /interrupted/);
   repo.finishTurn = finish;
   repo.failTurn = fail;
-  const retry = runs([[call("create_blog_draft", { content: draft.content, title: draft.title })], "second"], content);
+  const retry = runs([[call("create_blog_draft", { content: draft.content, title: draft.title, categoryId: draft.categoryId })], "second"], content);
   await retry.executeTurn(42, 7, version, () => {});
   assert.equal(requests.length, 1);
   assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM agent_tool_invocation WHERE status='SUCCEEDED'").get()?.n, 1);

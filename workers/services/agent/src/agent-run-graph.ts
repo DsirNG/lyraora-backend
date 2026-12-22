@@ -1,3 +1,4 @@
+import { scultaBinding } from "./mappers/sculta-mapper.js";
 import { resolveBootstrapEnvironment } from "@dinqor/worker-runtime/settings";
 import { AgentModelMeter } from "./services/agent-model-meter.js";
 import { redispatchPending } from "./services/agent-run-outbox.js";
@@ -141,7 +142,7 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     codeSandboxService,
     pluginService,
     pluginOAuth, galleryStore, executionPolicy(env), new AgentProjectService(new D1ProjectMapper(env.DB)),
-    new D1AgentUserPreferencesMapper(env.DB),
+    new D1AgentUserPreferencesMapper(env.DB), scultaBinding(env),
   );
   approvalService.setContinuationRunner((input) => runService.continueAfterApproval(input));
   return {

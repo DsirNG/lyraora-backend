@@ -5,7 +5,7 @@ import type {
   PlatformMcpPublicationPort,
   PlatformMcpWorkspacePort,
 } from "../interfaces/platform-mcp-ports.js";
-import { PlatformMcpPortError } from "../interfaces/platform-mcp-ports.js";
+import { PictureSyncError, PlatformMcpPortError } from "../interfaces/platform-mcp-ports.js";
 import { fetchWithServiceBinding, resolveOutgoingServiceToken } from "@dinqor/worker-runtime";
 
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
@@ -14,16 +14,23 @@ const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublicationPort, PlatformMcpMediaUploadPort {
   constructor(private readonly env: PlatformEnvironment, private readonly fetcher: typeof fetch = fetch) {}
 
+  categories(userId: number) { return this.blog({ operation: "categories", userId }); }
   list(userId: number, page: number, size: number, search: string): Promise<unknown> {
     return this.blog({ operation: "list", userId, page, size, search });
   }
   get(userId: number, postId: number): Promise<unknown> { return this.blog({ operation: "get", userId, postId }); }
   create(input: {
     userId: number; idempotencyKey: string; title: string; content: string; summary: string | null;
-    categoryId: string; tags: string[] | null; publish: boolean;
+    categoryId: string; coverImage?: string | null; tags: string[] | null; publish: boolean;
   }): Promise<unknown> { return this.blog({ operation: "create", ...input }); }
   update(userId: number, postId: number, input: Record<string, unknown>): Promise<unknown> {
     return this.blog({ operation: "update", userId, postId, input });
+  }
+  linkPlatformSync(userId: number, postId: number, input: {
+    platform: "csdn" | "juejin" | "wechat_mp"; externalId: string;
+    url: string | null; delivery: "draft" | "published";
+  }): Promise<unknown> {
+    return this.blog({ operation: "link_platform_sync", userId, postId, input });
   }
   async delete(userId: number, postId: number): Promise<void> {
     await this.blog({ operation: "delete", userId, postId });
@@ -111,6 +118,18 @@ export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublica
     };
   }
 
+  async managedPicture(input: Record<string, unknown>) {
+    const data = await this.post("/internal/platform-integration/mcp/blog", { ...input, operation: "wechat-picture-v1" }, 130_000);
+    if (!isObject(data) || typeof data.localPostId !== "number" || !Number.isSafeInteger(data.localPostId)) {
+      throw new PlatformMcpPortError(502, "Invalid local picture receipt");
+    }
+    if (typeof data.externalId !== "string" || !data.externalId || !["published", "draft"].includes(String(data.delivery))) {
+      throw new PlatformMcpPortError(502, "Invalid picture delivery");
+    }
+    return { localPostId: data.localPostId, externalId: data.externalId, delivery: data.delivery as "draft" | "published",
+      url: typeof data.url === "string" ? data.url : null };
+  }
+
   private blog(body: Record<string, unknown>): Promise<unknown> {
     return this.post("/internal/platform-integration/mcp/blog", body, 15_000);
   }
@@ -148,6 +167,10 @@ export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublica
     if (!response.ok) {
       const message = isObject(payload) && typeof payload.message === "string" && payload.message.length <= 300
         ? payload.message : "Content service rejected the MCP operation";
+      if (body.operation === "wechat-picture-v1" && isObject(payload) && isObject(payload.data)
+        && typeof payload.data.localPostId === "number" && Number.isSafeInteger(payload.data.localPostId)) {
+        throw new PictureSyncError(payload.data.localPostId, response.status, message, payload.data.outcomeUnknown === true);
+      }
       throw new PlatformMcpPortError(response.status, message);
     }
     return payload;

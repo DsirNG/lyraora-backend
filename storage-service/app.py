@@ -1,5 +1,7 @@
 """Private HTTP transport. Only the Agent proxy can authenticate administrators."""
 import asyncio
+import io
+from PIL import Image, ImageOps
 import hmac
 import json
 import os
@@ -463,6 +465,26 @@ async def file_content(request: Request, identifier: str):
         return await asyncio.to_thread(read)
 
 
+vision_slots = asyncio.Semaphore(1)
+
+
+def vision_preview(data):
+    """Fixed, bounded JPEG derivative. The signed original remains unchanged."""
+    try:
+        with Image.open(io.BytesIO(data), formats=['JPEG', 'PNG', 'WEBP']) as image:
+            if image.width * image.height > 16_000_000 or getattr(image, 'is_animated', False):
+                raise StorageError(413, 'Image exceeds preview limits')
+            image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+            pixels = ImageOps.exif_transpose(image).convert('RGBA')
+            canvas = Image.new('RGB', pixels.size, 'white')
+            canvas.paste(pixels, mask=pixels.getchannel('A'))
+            out = io.BytesIO()
+            canvas.save(out, 'JPEG', quality=86)
+            return out.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise StorageError(422, 'Unsupported preview image') from exc
+
+
 @app.get('/v1/local-media/{space_id}/{object_key:path}')
 async def local_media(request: Request, space_id: str, object_key: str):
     """Serves HMAC-signed objects stored in a local_disk space without exposing service tokens."""
@@ -476,22 +498,28 @@ async def local_media(request: Request, space_id: str, object_key: str):
     storage = store()
     if not storage.local_adapter.verify(space_id, object_key, exp, sig, dl):
         raise StorageError(403, 'Invalid or expired signature')
+    preview = request.query_params.get('preview') == 'vision' and not dl
+
     def read():
         space, _ = storage.space(space_id)
         if space.get('provider') != 'local_disk':
             raise StorageError(404, 'Object not found')
-        value = storage.local_adapter.read_object(space, None, object_key, 100 * 1024 * 1024)
+        value = storage.local_adapter.read_object(space, None, object_key, (20 if preview else 100) * 1024 * 1024)
         if value is None:
             raise StorageError(404, 'Object not found')
         data, content_type = value
+        if preview:
+            if content_type not in ('image/jpeg', 'image/png', 'image/webp'):
+                raise StorageError(415, 'Unsupported preview type')
+            data, content_type = vision_preview(data), 'image/jpeg'
         headers = {
             'access-control-allow-origin': '*',
             'cross-origin-resource-policy': 'cross-origin',
             'x-content-type-options': 'nosniff',
-            'cache-control': 'private, no-store' if dl else 'public, max-age=3600',
+            'cache-control': 'private, no-store' if dl or preview else 'public, max-age=3600',
         }
         if dl:
             headers['content-disposition'] = "attachment; filename*=UTF-8''" + quote(dl, safe='')
         return Response(content=data, media_type=content_type, headers=headers)
-    async with reserve_slot(url_slots):
+    async with reserve_slot(vision_slots if preview else url_slots):
         return await asyncio.to_thread(read)

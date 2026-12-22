@@ -25,7 +25,7 @@ interface ManagedCountRow {
 function postSelect(includeContent = false): string {
   const contentColumns = includeContent
     ? "p.content_inline AS contentInline, p.content_object_key AS contentObjectKey,"
-    : "";
+    : "p.content_inline AS contentInline,";
   return `
   SELECT p.id,
          p.title,
@@ -78,9 +78,14 @@ export class D1BlogPublicMapper implements BlogPublicRepository {
     category: string;
     tag: string;
     search: string;
+    userId?: number | null;
   }): Promise<BlogPostPage> {
     const filters = ["p.status = 1"];
     const values: SqlValue[] = [];
+    if (typeof input.userId === "number" && Number.isSafeInteger(input.userId) && input.userId > 0) {
+      filters.push("p.user_id = ?");
+      values.push(input.userId);
+    }
     if (input.category.trim()) {
       filters.push("p.category_id = ?");
       values.push(input.category);
@@ -181,6 +186,16 @@ export class D1BlogPublicMapper implements BlogPublicRepository {
       "SELECT COUNT(*) AS count FROM blog_post WHERE user_id = ? AND status IN (0, 1)",
     ).bind(userId).first<ManagedCountRow>();
     return result?.count ?? 0;
+  }
+
+  async addCategory(id: string, name: string) {
+    const result = await this.db.prepare(`
+      INSERT INTO blog_category(id, name, sort)
+      SELECT ?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM blog_category)
+      WHERE NOT EXISTS (SELECT 1 FROM blog_category WHERE id = ? OR name = ? COLLATE NOCASE)
+      ON CONFLICT(id) DO NOTHING
+    `).bind(id, name, id, name).run();
+    return result.meta.changes === 1;
   }
 
   async listCategories(): Promise<BlogCategoryRecord[]> {

@@ -27,7 +27,9 @@ const routeToService = {
   "admin-put-admin-virtual-pay-settings": "payment",
 };
 const workersOwnedRoutes = [
+  { method: "POST", path: "/api/agent/models/export", service: "agent" },
   { method: "GET", path: "/api/agent/projects", service: "agent" },
+  { method: "GET", path: "/api/blog/authors/{handle}", service: "content-automation" },
   { method: "POST", path: "/api/agent/projects", service: "agent" },
   { method: "GET", path: "/api/agent/projects/{id}/knowledge", service: "agent" },
   { method: "GET", path: "/api/agent/projects/{id}/documents", service: "agent" },
@@ -108,6 +110,7 @@ const workersOwnedRoutes = [
   { method: "GET", path: "/api/admin/agent-conversations/*", service: "agent" },
   { method: "GET", path: "/api/admin/operations/payment", service: "payment" },
   { method: "GET", path: "/api/admin/operations/content", service: "content-automation" },
+  { method: "POST", path: "/api/admin/blog/categories", service: "content-automation" },
   ...["GET", "POST"].map(method => ({ method, path: "/api/admin/domains", service: "content-automation" })),
   { method: "POST", path: "/api/admin/domains/batch", service: "content-automation" },
   ...["PUT", "DELETE"].map(method => ({ method, path: "/api/admin/domains/{id}", service: "content-automation" })),
@@ -188,6 +191,9 @@ const workersOwnedRoutes = [
   { method: "GET", path: "/api/blog-plan-series", service: "content-automation" },
   { method: "POST", path: "/api/blog-plan-series", service: "content-automation" },
   { method: "ANY", path: "/api/blog-plan-series/**", service: "content-automation" },
+  { method: "GET", path: "/api/blog/posts/{id}/like", service: "content-automation" },
+  { method: "PUT", path: "/api/blog/posts/{id}/like", service: "content-automation" },
+  { method: "DELETE", path: "/api/blog/posts/{id}/like", service: "content-automation" },
   // 平台账号下的文章删除：平台上的文章可能从没经过本站，所以不挂在本站文章 id 上。
   { method: "DELETE", path: "/api/blog/posts/mine/{platform}/articles", service: "content-automation" },
   { method: "POST", path: "/api/publishing/csdn/connection/test", service: "platform-integration" },

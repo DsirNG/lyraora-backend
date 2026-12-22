@@ -1,7 +1,7 @@
 import type { D1Binding } from "@dinqor/worker-runtime";
 import type {
   BodyChange, BlogManagementPage, BlogManagementRepository, BlogManagementStats, BlogPublishRhythm,
-  ManagedBlogPost, ManagedPlatformSync,
+  ManagedBlogPost, ManagedPlatformSync, PlatformSyncLink,
 } from "../interfaces/blog-management-repository.js";
 
 type ManagedRow = Omit<ManagedBlogPost, "csdnSynced" | "juejinSynced" | "wechatMpSynced" | "platformSync"> & {
@@ -29,6 +29,9 @@ const SYNC_KIND: Record<string, ManagedPlatformSync["kind"]> = {
 
 const selectPost = (includePrevious: boolean) => `SELECT p.body_version AS bodyVersion,
   ${includePrevious ? "p.previous_body_inline AS previousBodyInline, p.previous_body_key AS previousBodyKey," : ""}
+  (p.idempotency_key LIKE 'wxpic:%') AS nativePicture,
+  (SELECT r.status FROM blog_publish_record r WHERE r.task_id = -p.id AND r.user_id = p.user_id
+    AND r.platform = 'wechat_mp') AS wechatMpStatus,
   p.id, p.title, p.summary, p.content_inline AS contentInline,
   p.content_object_key AS contentObjectKey, p.category_id AS category, c.name AS categoryName,
   p.cover_image AS coverImage, p.user_id AS userId, p.author, p.published_at AS date,
@@ -86,6 +89,14 @@ function map(row: ManagedRow): ManagedBlogPost {
 
 export class D1BlogManagementMapper implements BlogManagementRepository {
   constructor(private readonly db: D1Binding) {}
+
+  async saveWechatLink(userId: number, postId: number, externalId: string, url: string) {
+    const result = await this.db.prepare(`UPDATE blog_publish_record
+      SET url = ?, delivery = 'published', updated_at = ?
+      WHERE user_id = ? AND task_id = ? AND platform = 'wechat_mp' AND status = 'SUCCEEDED' AND external_id = ?`)
+      .bind(url, new Date().toISOString(), userId, -postId, externalId).run();
+    return result.success && result.meta.changes === 1;
+  }
 
   async categoryExists(categoryId: string): Promise<boolean> {
     const row = await this.db.prepare("SELECT 1 AS found FROM blog_category WHERE id = ?")
@@ -210,6 +221,29 @@ export class D1BlogManagementMapper implements BlogManagementRepository {
     });
     const total = days.reduce((sum, item) => sum + item.count, 0);
     return { weekStart, dailyAverage: Math.round(total / 7 * 10) / 10, days };
+  }
+
+  async linkPlatformSync(userId: number, postId: number, link: PlatformSyncLink, now: string): Promise<boolean> {
+    // 与真实同步共用同一条 (task_id, platform) 记录：回填即覆盖为成功态，
+    // 之后再走真实同步时 claimAttempt 的 SUCCEEDED 守卫仍会拦住重复投递（force 除外）。
+    const result = await this.db.prepare(`
+      INSERT INTO blog_publish_record
+        (task_id, user_id, platform, status, external_id, url, delivery, attempts,
+         error_code, error_message, attempt_token, lease_until, published_at, created_at, updated_at)
+      SELECT ?, ?, ?, 'SUCCEEDED', ?, ?, ?, 0, NULL, NULL, NULL, NULL, ?, ?, ?
+       WHERE EXISTS (SELECT 1 FROM blog_post WHERE id = ? AND user_id = ? AND status IN (0,1))
+      ON CONFLICT(task_id, platform) DO UPDATE SET
+        status = 'SUCCEEDED', external_id = excluded.external_id, url = excluded.url,
+        delivery = excluded.delivery, error_code = NULL, error_message = NULL,
+        attempt_token = NULL, lease_until = NULL,
+        published_at = excluded.published_at, updated_at = excluded.updated_at
+       WHERE blog_publish_record.user_id = excluded.user_id
+         AND blog_publish_record.status <> 'PENDING'
+         AND (blog_publish_record.status <> 'SUCCEEDED' OR blog_publish_record.external_id = excluded.external_id)
+         AND (COALESCE(blog_publish_record.delivery, '') <> 'published' OR excluded.delivery = 'published')
+    `).bind(-postId, userId, link.platform, link.externalId, link.url, link.delivery,
+      now, now, now, postId, userId).run();
+    return result.meta.changes === 1;
   }
 
   async syncedExternalIds(userId: number, platform: "csdn" | "juejin" | "wechat_mp"): Promise<Map<string, number>> {

@@ -23,7 +23,10 @@ export interface BlogSyncResult {
   inlineImageUploadedCount?: number;
 }
 
+export interface NativePicture { appId?: string; caption: string; assetIds: number[] }
+
 export interface OwnedBlogPost {
+  pictureAppId?: string;
   id: number;
   userId: number;
   title: string;
@@ -37,6 +40,7 @@ export interface OwnedBlogPost {
 }
 
 export interface ContentPublicationRepository {
+  pictureAssets(userId: number, urls: string[]): Promise<number[]>;
   findOwnedPost(userId: number, postId: number): Promise<OwnedBlogPost | null>;
   findSucceeded(userId: number, postId: number, platform: ExternalPublicationPlatform): Promise<BlogSyncResult | null>;
   countCsdnPublishedSince(userId: number, startOfDay: string, startOfNextDay: string): Promise<number>;
@@ -123,6 +127,7 @@ export interface PlatformPublicationPort {
     existingExternalId?: string | null;
     /** 未指定时按平台原有默认形态投放。 */
     delivery?: PublicationDelivery;
+    picture?: NativePicture;
     post: {
       id: number;
       title: string;

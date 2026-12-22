@@ -263,3 +263,30 @@ test('Claude-style structured compaction emits compaction_start before summarizi
   }), '', [{ id: 1, role: 'user', content: '制作三集动漫分镜', attachmentsJson: null }]);
   assert.equal(rejected, null);
 });
+
+test("LyraForm sends a bounded vision copy to both protocols and keeps the original intact", async t => {
+  const { runs } = turnFixture(t);
+  const service = runs([]);
+  (service as any).callModel.mock.restore();
+  const url = "https://api-ppt.dsircity.top/v1/local-media/local/test.png?exp=123&sig=test";
+  const image = { id:297, mediaAssetId:1, contentType:"image/png", url, name:"ref.png", size:7146818 };
+  const bodies: any[] = [];
+  let previews = 0;
+  t.mock.method(globalThis, "fetch", async (input: string | URL, init: RequestInit) => {
+    if (input instanceof URL) {
+      previews++;
+      assert.equal(input.searchParams.get("preview"), "vision");
+      assert.equal(init.redirect,"manual");
+      return new Response(new Uint8Array([255,216,255,217]),{headers:{"content-type":"image/jpeg","content-length":"4"}});
+    }
+    bodies.push(JSON.parse(String(init.body)));
+    return bodies.length === 1 ? new Response("", {status:502}) : stream("ok");
+  });
+  await (service as any).callModel([endpoint,{...endpoint,apiStyle:"CHAT_COMPLETIONS"}],
+    [{role:"user",historical:true,content:"请按图建模",attachments:[image]},{role:"user",content:"调整尺寸"}],async()=>{},new AbortController().signal,
+    [{name:"generate_3d_model",description:"3D",parameters:{type:"object"}}]);
+  assert.equal(previews,1);
+  assert.equal(image.url,url);
+  assert.equal(bodies[0].input[0].content[1].image_url,"data:image/jpeg;base64,/9j/2Q==");
+  assert.equal(bodies[1].messages[0].content[1].image_url.url,"data:image/jpeg;base64,/9j/2Q==");
+});

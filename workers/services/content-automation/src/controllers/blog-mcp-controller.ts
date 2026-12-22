@@ -18,6 +18,7 @@ export async function handleBlogMcpRequest(
     }
     const userId = body.userId;
     switch (body.operation) {
+      case "categories": return jsonResponse(await service.categories());
       case "list": {
         const page = integer(body.page, 1, 1, 10);
         const size = integer(body.size, 10, 1, 10);
@@ -30,11 +31,19 @@ export async function handleBlogMcpRequest(
         const result = await service.get(userId, postId);
         return result ? jsonResponse(result) : apiError(404, "文章不存在");
       }
+      case "wechat-picture-v1": {
+        const result = await service.picture(userId, body);
+        if (result.status !== undefined) return apiError(result.status, result.error, {
+          localPostId: result.localPostId, outcomeUnknown: result.outcomeUnknown,
+        });
+        return jsonResponse(result);
+      }
       case "create": {
         if (typeof body.idempotencyKey !== "string" || !/^[A-Za-z0-9._:-]{1,200}$/.test(body.idempotencyKey)
           || typeof body.title !== "string" || typeof body.content !== "string"
           || (body.summary !== undefined && body.summary !== null && typeof body.summary !== "string")
           || (body.categoryId !== undefined && body.categoryId !== null && typeof body.categoryId !== "string")
+          || (body.coverImage !== undefined && body.coverImage !== null && typeof body.coverImage !== "string")
           || (body.tags !== undefined && body.tags !== null
             && (!Array.isArray(body.tags) || body.tags.some((tag) => typeof tag !== "string")))
           || typeof body.publish !== "boolean") {
@@ -42,7 +51,9 @@ export async function handleBlogMcpRequest(
         }
         return jsonResponse(await service.create(userId, {
           idempotencyKey: body.idempotencyKey, title: body.title, content: body.content,
-          summary: body.summary as string | null | undefined, categoryId: body.categoryId as string | null | undefined,
+          summary: body.summary as string | null | undefined,
+          categoryId: body.categoryId as string | null | undefined,
+          coverImage: body.coverImage as string | null | undefined,
           tags: body.tags as string[] | null | undefined, publish: body.publish,
         }));
       }
@@ -50,6 +61,11 @@ export async function handleBlogMcpRequest(
         const postId = positiveInteger(body.postId);
         if (postId === null || !isObject(body.input)) return apiError(400, "文章更新参数格式不正确");
         return jsonResponse(await service.update(userId, postId, body.input));
+      }
+      case "link_platform_sync": {
+        const postId = positiveInteger(body.postId);
+        if (postId === null || !isObject(body.input)) return apiError(400, "同步关联参数格式不正确");
+        return jsonResponse(await service.linkPlatformSync(userId, postId, body.input));
       }
       case "delete": {
         const postId = positiveInteger(body.postId);

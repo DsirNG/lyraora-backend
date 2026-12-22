@@ -4,6 +4,9 @@ import { handleAdminReportRequest } from "./controllers/admin-report-controller.
 import { AdminReportService } from "./services/admin-report-service.js";
 import { D1AdminReportMapper } from "./mappers/d1-admin-report-mapper.js";
 import { apiError, createBusinessService, type WorkerExecutionContextLike } from "@dinqor/worker-runtime";
+import { handlePostLike } from "./controllers/post-like.js";
+import { D1PostLikes } from "./mappers/post-like.js";
+import { PostLikeService } from "./services/post-like.js";
 import { handleBlogPublicRequest } from "./controllers/blog-public-controller.js";
 import { handleBlogPostCreationRequest } from "./controllers/blog-post-creation-controller.js";
 import { handleExternalPublicationRequest } from "./controllers/external-publication-controller.js";
@@ -107,11 +110,6 @@ const contentService = createBusinessService<ContentEnvironment>("content-automa
     privateOssMediaSigner.signUrl,
     privateOssMediaSigner.signContent,
   );
-  const blogMcpResponse = await handleBlogMcpRequest(
-    request, new BlogMcpService(postCreationService, blogManagementServiceForMcp),
-  );
-  if (blogMcpResponse) return blogMcpResponse;
-
   const publicationService = new ExternalPublicationService(
     new D1ContentPublicationMapper(env.DB),
     contentReader,
@@ -119,6 +117,11 @@ const contentService = createBusinessService<ContentEnvironment>("content-automa
     undefined,
     privateOssMediaSigner,
   );
+  const blogMcpResponse = await handleBlogMcpRequest(
+    request, new BlogMcpService(postCreationService, blogManagementServiceForMcp, new D1BlogMediaMapper(env.DB), publicationService, new D1BlogPublicMapper(env.DB)),
+  );
+  if (blogMcpResponse) return blogMcpResponse;
+
   const publicationResponse = await handleExternalPublicationRequest(request, publicationService);
   if (publicationResponse) return publicationResponse;
 
@@ -150,12 +153,87 @@ const contentService = createBusinessService<ContentEnvironment>("content-automa
   const planResponse = await handleBlogPlanRequest(request, plans, planExecution, context);
   if (planResponse) return planResponse;
 
+  const fetchCoreProfiles = async (body: Record<string, unknown>) => {
+    const coreOrigin = env.CORE_SERVICE_URL?.trim();
+    const coreToken = env.CORE_SERVICE_TOKEN?.trim();
+    if (!coreOrigin || !coreToken) return [];
+    const response = await fetch(new URL("/internal/core/v1/users/public-profiles", coreOrigin), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-dinqor-service-token": coreToken,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) return [];
+    const payload = await response.json() as {
+      profiles?: Array<{
+        userId: number;
+        handle: string;
+        name: string;
+        avatar: string | null;
+        bio?: string | null;
+        email?: string | null;
+        tier?: string | null;
+        verified?: boolean;
+      }>;
+    };
+    return payload.profiles ?? [];
+  };
+  const loadAuthorProfiles = async (userIds: number[]) => {
+    const map = new Map<number, {
+      userId: number;
+      handle: string;
+      name: string;
+      avatar: string | null;
+      bio: string | null;
+      email: string | null;
+      tier: string | null;
+      verified: boolean;
+    }>();
+    if (userIds.length === 0) return map;
+    for (const item of await fetchCoreProfiles({ userIds })) {
+      if (typeof item.userId === "number" && typeof item.name === "string") {
+        map.set(item.userId, {
+          userId: item.userId,
+          handle: item.handle || String(item.userId),
+          name: item.name,
+          avatar: item.avatar ?? null,
+          bio: item.bio ?? null,
+          email: item.email ?? null,
+          tier: item.tier ?? null,
+          verified: Boolean(item.verified),
+        });
+      }
+    }
+    return map;
+  };
+  const resolveAuthorByHandle = async (handle: string) => {
+    const list = await fetchCoreProfiles({ handle });
+    const item = list[0];
+    if (!item || typeof item.userId !== "number") return null;
+    return {
+      userId: item.userId,
+      handle: item.handle || handle,
+      name: item.name,
+      avatar: item.avatar ?? null,
+      bio: item.bio ?? null,
+      email: item.email ?? null,
+      tier: item.tier ?? null,
+      verified: Boolean(item.verified),
+    };
+  };
+  const likeResponse = await handlePostLike(request, new PostLikeService(new D1PostLikes(env.DB)));
+  if (likeResponse) return likeResponse;
   const blogPublicService = new BlogPublicService(
     new D1BlogPublicMapper(env.DB),
     contentReader,
     undefined,
     privateOssMediaSigner.signUrl,
     privateOssMediaSigner.signContent,
+    loadAuthorProfiles,
+    resolveAuthorByHandle,
   );
   const blogManagementService = blogManagementServiceForMcp;
   const platformArticleService = new PlatformArticleService(

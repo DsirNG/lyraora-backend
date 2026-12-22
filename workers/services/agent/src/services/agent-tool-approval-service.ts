@@ -395,7 +395,7 @@ export class AgentToolApprovalService {
       if (!this.pictures || !preview || preview.turn >= runVersion) throw new AgentApprovalError(409, "请先查看本集微信贴图预览，再确认同步");
       const { snapshot } = preview;
       const target = await this.pictures.platform.target(userId);
-      args = { previewId: snapshot.id, title: snapshot.title, count: snapshot.items.length, ...target };
+      args = { ...args, previewId: snapshot.id, title: snapshot.title, count: snapshot.items.length, ...target };
     }
     const isSeriesApproval = toolName === "activate_plan_series" || toolName === "retry_plan_series";
     const seriesSnapshot = isSeriesApproval ? await this.readSeriesSnapshot(userId, Number(args.seriesId)) : null;
@@ -843,10 +843,11 @@ export class AgentToolApprovalService {
     const {id, title, wechatCaption, items} = preview.snapshot;
     if (typeof wechatCaption !== "string" || !items.length || items.some(p => p.missing || !p.assetId))
       throw new AgentContentToolsError(409, "贴图原图不完整，请重新预览");
-    const externalId = await this.pictures.platform.draft({userId, appId:args.appId, previewId:id, title,
-      caption:wechatCaption, assetIds:items.map(p => p.assetId!)});
-    return {data:{ok:true, externalId, platform:"wechat_mp", delivery:"draft", articleType:"newspic", previewId:id, title, count:items.length},
-      answer:`《${title}》已同步至公众号「${args.nickname}」草稿箱，共 ${items.length} 张图片，未公开发表。`};
+    const {externalId, localPostId, delivery} = await this.pictures.platform.draft({userId, appId:args.appId, previewId:id, title,
+      categoryId:args.categoryId as string, tags:args.tags as string[] | undefined, caption:wechatCaption, assetIds:items.map(p => p.assetId!)});
+    return {data:{ok:true, externalId, localPostId, platform:"wechat_mp", delivery, articleType:"newspic", previewId:id, title, count:items.length},
+      answer: delivery === "published" ? `《${title}》本地文章 #${localPostId} 已登记发布链接，未重复投递。`
+        : `《${title}》已保存为本地文章 #${localPostId}，已同步至公众号「${args.nickname}」草稿箱，共 ${items.length} 张图片，未公开发表。`};
   }
 
   private async decideContentMutation(
