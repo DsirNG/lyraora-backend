@@ -48,6 +48,12 @@ async function readTurnRequest(request: Request): Promise<TurnRequest | Response
   if (body.content !== undefined && body.content !== null && typeof body.content !== "string") {
     return apiError(400, "请求内容格式不正确");
   }
+  for (const selection of [body.requestedTools,body.requestedCapabilities]) {
+    if (selection !== undefined && (!Array.isArray(selection) ||
+        selection.some(name=>typeof name !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(name)))) {
+      return apiError(400,"工具名称无效");
+    }
+  }
   const content = typeof body.content === "string" ? body.content.trim() : "";
   let edit: TurnRequest["edit"];
   if (body.edit !== undefined) {
@@ -79,6 +85,8 @@ async function readTurnRequest(request: Request): Promise<TurnRequest | Response
   const attachments = Array.isArray(body.attachments) ? body.attachments : [];
   if (!content && attachments.length === 0) return apiError(400, "消息内容和附件不能同时为空");
   return {
+    requestedTools: body.requestedTools as string[] | undefined,
+    requestedCapabilities: body.requestedCapabilities as string[] | undefined,
     content, attachments, edit, clientTurnId: body.clientTurnId, deepThinking: body.deepThinking === true,
     locale: body.locale as AgentLanguagePreferences["locale"],
     replyLanguage: body.replyLanguage as AgentLanguagePreferences["replyLanguage"],
@@ -323,6 +331,8 @@ export async function handleAgentRunRequest(
     const turnRequest = await readTurnRequest(request);
     if (turnRequest instanceof Response) return turnRequest;
     const language: AgentLanguagePreferences = {
+      ...(turnRequest.requestedTools?.length && {requestedTools:turnRequest.requestedTools}),
+      ...(turnRequest.requestedCapabilities?.length && {requestedCapabilities:turnRequest.requestedCapabilities}),
       locale: turnRequest.locale, replyLanguage: turnRequest.replyLanguage, timeZone: turnRequest.timeZone,
     };
     const content = turnRequest.content || "请分析我上传的附件。";

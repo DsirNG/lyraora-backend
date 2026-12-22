@@ -4,6 +4,12 @@ import { AgentToolExecutionError, type AgentTool } from "./agent-tool-runtime.js
 const triple = { type: "array", minItems: 3, maxItems: 3, items: { type: "number" } };
 export const modelDefinition = {
   name: "generate_3d_model", readOnly: false,
+  manifest: {
+    category: "modeling", brief: "生成和修改实体3D模型",
+    aliases: ["3D建模","三维建模","3D printing","Sculta","LyraForm"],
+    accepts: ["text","model_3d"], produces: ["model_3d"],
+    risk: {readOnly:false,billable:"unknown",effect:"workspace"},
+  } as const,
   description: "用 LyraForm 3D 生成可旋转、可下载 GLB/STL 的实体 3D 模型。毫米，Z 向上，基元中心 at，rot 是 XYZ 欧拉角（度），先旋转后平移。首件 add，依序 add 并集或 cut 减孔，连接处略重叠。修改时提交完整的新版本。最后单独调用。",
   parameters: { type: "object", additionalProperties: false, required: ["name","parts"], properties: {
     name: {type:"string",maxLength:60}, color: {...triple, description:"RGB 0–1"},

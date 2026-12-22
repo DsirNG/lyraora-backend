@@ -841,3 +841,8 @@ Workers remove deployment values for every editable field in SETTINGS_FIELDS bef
 全局 shared 配置新增 STORAGE_SERVICE_URL 与 STORAGE_SERVICE_TOKEN，由 Core 加密持久化并通过现有服务认证同步到五个存储使用方。地址和业务令牌成组继承或覆盖，任何本地连接字段都会使整个连接采用本地值，缺失部分不混用全局凭据。清除两个本地字段恢复全局连接。接管开关保持各服务独立，STORAGE_ADMIN_TOKEN 只由 Agent 保存，不在共享目录中分发。OSS 与邮件继续支持共享字段和服务覆盖；所有可编辑业务参数仅来自管理端数据库。
 
 动态服务探测白名单 SERVICE_REGISTRY_ALLOWED_HOSTS 由 Core 管理端 runtime 设置持久化；管理请求与定时探测均读取已解析设置，不使用环境默认。
+
+
+## Agent Runtime V2
+
+[工具注册、渐进加载、范围审批、任务恢复与验收](agent-runtime-v2/README.md)

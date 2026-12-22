@@ -1,3 +1,11 @@
+/** Metadata only. Content remains behind the owning service and its version checks. */
+export interface ArtifactReference {
+  messageId: number;
+  kind: "model_3d" | "gallery" | "document" | "presentation" | "code";
+  version: number;
+  editableBy: string[];
+}
+
 import type { AgentTurnCharge } from "./agent-billing-port.js";
 export interface AgentConversationRecord {
   projectId?: number | null;
@@ -93,6 +101,8 @@ export interface AgentTurnRepository {
   loadToolBatch?(userId: number, conversationId: number, runVersion: number): Promise<string | null>;
   findClientTurn?(conversationId: number, clientTurnId: string): Promise<number | null>;
   activeBlogRuns?(conversationId: number, runVersion: number): Promise<string[]>;
+  activeArtifact?(userId:number, conversationId:number):Promise<ArtifactReference | undefined>;
+  recentToolNames?(userId:number, conversationId:number, runVersion:number):Promise<string[]>;
   latestModel?(userId:number, conversationId:number):Promise<string | undefined>;
   recentMessages(conversationId: number, limit?: number): Promise<AgentRunMessage[]>;
   previousImageReceipts?(userId:number,conversationId:number,runVersion:number):Promise<{tool:string;prompt:string;assetId:number}[]>;

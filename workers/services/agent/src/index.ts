@@ -108,7 +108,7 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   const runResponse = await handleAgentRunRequest(request, graph.runService, resolveUser, context, createAgentRunDispatcher(env));
   if (runResponse) return runResponse;
 
-  const skillResponse = await handleAgentSkillRequest(request, graph.skillService, resolveUser);
+  const skillResponse = await handleAgentSkillRequest(request, graph.skillService, resolveUser, id => graph.runService.runtimeCatalog(id));
   if (skillResponse) return skillResponse;
   const pluginOAuthCallback = await handleAgentPluginOAuthCallbackRequest(request, graph.pluginService);
   if (pluginOAuthCallback) return pluginOAuthCallback;

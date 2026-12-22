@@ -426,7 +426,6 @@ export const DELEGATE_SUBTASK_TOOLS: AgentFunctionTool[] = [{
 }];
 
 export const SUBTASK_MAX_STEPS = 5;
-export const SUBTASK_MAX_CALLS_PER_STEP = 4;
 export const SUBTASK_MAX_FINDINGS_CHARS = 4000;
 export const SUBTASK_MAX_OBSERVATION_CHARS = 1200;
 export const SUBTASK_READ_ONLY_TOOLS = new Set([

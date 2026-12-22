@@ -169,6 +169,37 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     return rows.results;
   }
 
+  async activeArtifact(userId:number, conversationId:number): Promise<import("../interfaces/agent-run-repository.js").ArtifactReference | undefined> {
+    const row = await this.db.prepare(`SELECT m.id AS messageId,
+      json_extract(m.content,'$.framework') AS framework,
+      json_extract(m.content,'$.kind') AS kind,
+      json_extract(m.content,'$.version') AS version
+      FROM agent_message m JOIN agent_conversation c ON c.id=m.conversation_id
+      WHERE c.user_id=? AND c.id=? AND m.kind='artifact' AND json_valid(m.content)
+      ORDER BY m.id DESC LIMIT 1`).bind(userId,conversationId)
+      .first<{messageId:number;framework:string;kind:string;version:number}>();
+    if (!row) return;
+    const kind = row.framework === "Sculta" || row.framework === "LyraForm 3D" ? "model_3d" : row.kind;
+    if (kind !== "model_3d" && kind !== "gallery" && kind !== "document" && kind !== "presentation" && kind !== "code") return;
+    const editors = {
+      model_3d:["generate_3d_model"], gallery:["update_gallery","list_conversation_media"],
+      document:["generate_document","run_python"], presentation:["get_presentation","revise_presentation_slide"],
+      code:["emit_artifact"],
+    };
+    return {messageId:row.messageId, kind, editableBy:editors[kind],
+      version:Number.isSafeInteger(row.version) && row.version > 0 ? row.version : row.messageId};
+  }
+
+  async recentToolNames(userId:number, conversationId:number, runVersion:number) {
+    const rows = await this.db.prepare(`SELECT i.tool_name AS name
+      FROM agent_tool_invocation i JOIN agent_conversation c ON c.id=i.conversation_id
+      WHERE c.user_id=? AND c.id=? AND i.run_version BETWEEN ? AND ?
+        AND i.status='SUCCEEDED' AND i.tool_name NOT IN ('load_tools','search_tools')
+      GROUP BY i.tool_name ORDER BY MAX(i.id) DESC LIMIT 6`)
+      .bind(userId,conversationId,runVersion-4,runVersion-1).all<{name:string}>();
+    return rows.results.map(row=>row.name);
+  }
+
   async latestModel(userId:number, conversationId:number) {
     const row = await this.db.prepare(`
       SELECT m.content FROM agent_message m JOIN agent_conversation c ON c.id=m.conversation_id

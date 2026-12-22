@@ -250,3 +250,18 @@ test("Tavily fetchConsoleAccount parses /api/account billing usage and classifie
   assert.equal(expiredRes.errorCode, "SESSION_EXPIRED");
   assert.ok(!expiredRes.errorMessage.includes("eyJ.secret.session"));
 });
+
+test("continuous research renews only after new evidence and never on repeated failure", async () => {
+  const service = new AgentWebResearchService({
+    async search() { throw new Error("unavailable"); },
+    async read(url) { return {url,content:"evidence ".repeat(1600)}; },
+  });
+  const live = service.createSession({continuous:true});
+  for(let i=0;i<16;i++) {
+    const result = await live.read({url:`https://example.com/${i}`},signal());
+    assert.equal(result.evidenceType,"page_content");
+  }
+  const empty = service.createSession({continuous:true});
+  for(let i=0;i<3;i++) await assert.rejects(empty.search({query:String(i)},signal()));
+  await assert.rejects(empty.search({query:"next"},signal()),{code:"WEB_SEARCH_BUDGET"});
+});

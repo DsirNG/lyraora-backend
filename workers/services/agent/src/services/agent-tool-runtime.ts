@@ -42,7 +42,27 @@ export interface AgentToolCall {
   invocationId?: string;
 }
 
+/** The approval owner constructs this from the accepted snapshot, never from model output. */
+export function scopedBatchGrant(
+  owner: Pick<AgentToolContext,"userId"|"conversationId"|"runVersion">,
+  expiresAt: number,
+  approved: readonly AgentToolCall[],
+) {
+  const {userId,conversationId,runVersion} = owner;
+  const snapshot = new Map<string,string>();
+  for (const call of approved) {
+    if (!call.invocationId || snapshot.has(call.invocationId)) throw new Error("Invalid approved invocation");
+    snapshot.set(call.invocationId,JSON.stringify([call.name,call.arguments]));
+  }
+  return (call:AgentToolCall, context:AgentToolContext) =>
+    Number.isFinite(expiresAt) && Date.now() < expiresAt &&
+    userId === context.userId && conversationId === context.conversationId && runVersion === context.runVersion &&
+    call.invocationId === context.invocationId &&
+    snapshot.get(context.invocationId) === JSON.stringify([call.name,call.arguments]);
+}
+
 export interface AgentToolExecutionHooks {
+  approvedScope?: ReturnType<typeof scopedBatchGrant>;
   onStart?(call: AgentToolCall, context: AgentToolContext): Promise<void> | void;
   onResult?(call: AgentToolCall, result: AgentToolResult, context: AgentToolContext): Promise<void> | void;
   onError?(call: AgentToolCall, error: unknown, context: AgentToolContext): Promise<void> | void;
@@ -73,6 +93,7 @@ export class AgentToolExecutionPipeline {
   ): Promise<boolean> {
     const def = tool.definition();
     if (def.approvalPolicy === "always") return true;
+    if (this.hooks.approvedScope && !this.hooks.approvedScope(call,context)) return true;
     if (await def.requiresApproval?.(args, context)) return true;
     if (await this.hooks.requiresApproval?.(tool, call, context)) return true;
     if (this.hooks.defaultDenyWrites && def.readOnly !== true && def.approvalPolicy !== "session" && def.approvalPolicy !== "none") {
@@ -135,18 +156,30 @@ export class AgentToolExecutionPipeline {
       return tool;
     });
     const validatedArgs = calls.map((call, index) => this.validateCallArguments(tools[index], call.arguments));
-    const approvals = await Promise.all(
-      calls.map((call, index) => this.checkApprovalRequired(tools[index], call, validatedArgs[index], context)),
-    );
-    if (approvals.some(Boolean)) throw new AgentToolExecutionError("APPROVAL_REQUIRED", "包含需要审批的工具调用，批次未执行");
-    const readOnly = tools.every((tool) => tool.definition().readOnly === true);
-    return readOnly ? Promise.all(calls.map((call) => this.execute(call, context)))
-      : this.executeSerial(calls, context);
-  }
-
-  private async executeSerial(calls: readonly AgentToolCall[], context: AgentToolContext): Promise<AgentToolResult[]> {
+    const contexts = calls.map((call,index) => ({
+      ...context,
+      invocationId: call.invocationId ?? context.invocationId + ":" + index,
+      idempotencyKey: context.idempotencyKey + ":" + (call.invocationId ?? index),
+    }));
+    const identities = new Set(contexts.map(item=>item.invocationId));
+    if (identities.size !== calls.length) throw new AgentToolExecutionError("INVALID_ARGUMENTS","Duplicate invocation identity");
+    for (const [index,call] of calls.entries()) {
+      if (await this.checkApprovalRequired(tools[index],call,validatedArgs[index],contexts[index])) {
+        throw new AgentToolExecutionError("APPROVAL_REQUIRED", "包含需要审批的工具调用，批次未执行");
+      }
+    }
+    const parallel = tools.every(tool => {
+      const def = tool.definition();
+      return def.readOnly === true && !def.manifest?.risk?.billable;
+    });
     const results: AgentToolResult[] = [];
-    for (const call of calls) results.push(await this.execute(call, context));
+    const width = parallel ? 6 : 1;
+    for (let start=0; start<calls.length; start+=width) {
+      context.signal.throwIfAborted();
+      const part = await Promise.all(calls.slice(start,start+width).map((call,index) =>
+        this.execute(call,contexts[start+index])));
+      results.push(...part);
+    }
     return results;
   }
 }

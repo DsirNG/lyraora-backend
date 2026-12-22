@@ -39,3 +39,17 @@ export function shouldRequireApproval(
   if (toolName === "update_email_reminder" && action === "DELETE") return true;
   return false;
 }
+
+/** Scope is one authorized turn. The journal and dispatcher must agree about who owns the intent. */
+export function approvalRequiredForCall(
+  mode: AgentApprovalMode,
+  name: string,
+  args: Record<string,unknown>,
+  remoteName: string | undefined,
+  contentNeedsApproval: boolean,
+): boolean {
+  if (name === "get_user_location") return true;
+  if (name === "publish_post") return shouldRequireApproval(mode,"publish_post",name,args);
+  if (name.startsWith("mcp__")) return !remoteName || shouldRequireApproval(mode,"mcp_remote",remoteName,args);
+  return contentNeedsApproval && shouldRequireApproval(mode,"content_mutation",name,args);
+}

@@ -48,13 +48,17 @@ export class AgentWebResearchService {
       this.nativeSearch = false;
     }
   }
-  createSession(options?: { deepThinking?: boolean }): AgentWebResearchSession | undefined {
+  createSession(options?: { deepThinking?: boolean; continuous?: boolean }): AgentWebResearchSession | undefined {
     const budget = options?.deepThinking ? DEEP_WEB_RESEARCH_BUDGET : WEB_RESEARCH_BUDGET;
-    return this.provider ? new AgentWebResearchSession(this.provider, budget) : undefined;
+    return this.provider ? new AgentWebResearchSession(this.provider, budget, options?.continuous) : undefined;
   }
 }
 
 export class AgentWebResearchSession {
+  // A fresh evidence window is earned only by new sources, not attempts or cache hits.
+  private searchWatermark = 0;
+  private readWatermark = 0;
+  private imageWatermark = 0;
   private imageSearches = 0;
   private readonly imageCandidates = new Map<string, { url: string; description: string; sourceUrl: string }>();
   private searches = 0;
@@ -67,6 +71,7 @@ export class AgentWebResearchSession {
   constructor(
     private readonly provider: AgentWebResearchPort,
     readonly budget: WebResearchBudget = WEB_RESEARCH_BUDGET,
+    private readonly continuous = false,
   ) {
     this.remainingContent = budget.contentCharacters;
   }
@@ -75,6 +80,10 @@ export class AgentWebResearchSession {
     const query = typeof args.query === "string" ? clean(args.query, 501) : "";
     if (!query || query.length > 500) throw new AgentWebResearchError("WEB_INVALID_ARGUMENTS", "搜索关键词需要 1 至 500 个字符");
     if (!this.provider.images) throw new AgentWebResearchError("WEB_PROVIDER_UNAVAILABLE", "图片搜索服务尚未配置");
+    if (this.continuous && this.imageSearches >= this.budget.imageSearches && this.imageCandidates.size > this.imageWatermark) {
+      this.imageWatermark = this.imageCandidates.size;
+      this.imageSearches = 0;
+    }
     if (++this.imageSearches > this.budget.imageSearches) throw new AgentWebResearchError("WEB_SEARCH_BUDGET", "本轮图片搜索预算已用完");
     const domains = Array.isArray(args.domains) ? args.domains.slice(0, 5).map(value => new URL(publicWebUrl(`https://${value}`)).hostname) : undefined;
     const raw = await this.provider.images({ query, limit: 8, domains }, signal);
@@ -116,6 +125,10 @@ export class AgentWebResearchSession {
     const key = JSON.stringify(input);
     let results = this.searchCache.get(key);
     if (!results) {
+      if (this.continuous && this.searches >= this.budget.searches && this.sources.size > this.searchWatermark) {
+        this.searchWatermark = this.sources.size;
+        this.searches = 0;
+      }
       if (this.searches >= this.budget.searches) throw new AgentWebResearchError("WEB_SEARCH_BUDGET", "本轮搜索次数已用完，请基于已有资料回答并说明未确认事项");
       this.searches++;
       const raw = await this.provider.search(input, signal);
@@ -140,6 +153,12 @@ export class AgentWebResearchSession {
     const key = `${url}:${maxChars}`;
     let source = this.readCache.get(key);
     if (!source) {
+      if (this.continuous && (this.reads >= this.budget.reads || this.remainingContent <= 0)
+          && this.readCache.size > this.readWatermark) {
+        this.readWatermark = this.readCache.size;
+        this.reads = 0;
+        this.remainingContent = this.budget.contentCharacters;
+      }
       if (this.reads >= this.budget.reads || this.remainingContent <= 0) throw new AgentWebResearchError("WEB_READ_BUDGET", "本轮网页读取预算已用完，请基于已有资料回答");
       this.reads++;
       const raw = await this.provider.read(url, signal);

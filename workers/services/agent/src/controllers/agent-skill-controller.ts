@@ -85,6 +85,7 @@ export async function handleAgentSkillRequest(
   request: Request,
   service: AgentSkillService,
   resolveUser: UserResolver,
+  runtimeCatalog?: (userId:number) => Promise<unknown>,
 ): Promise<Response | null> {
   const url = new URL(request.url);
   const basePath = "/api/agent/skills";
@@ -102,6 +103,7 @@ export async function handleAgentSkillRequest(
   if (userId instanceof Response) return userId;
   try {
     if (request.method === "GET" && isCollection) return success(await service.list(userId));
+    if (isTools && url.searchParams.get("view") === "runtime" && runtimeCatalog) return success(await runtimeCatalog(userId));
     if (request.method === "GET" && isTools) return success(service.listToolOptions());
     if (request.method === "DELETE" && archiveMatch) {
       const skillId = positiveId(archiveMatch[1]);

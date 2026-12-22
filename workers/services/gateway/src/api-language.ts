@@ -36,6 +36,9 @@ const notices: Record<string, string> = {
 
 // Exact notices retain actionable validation details without interpreting user content.
 const chineseNotices: Record<string, string> = {
+  "PPT 预览格式无效": "Invalid presentation preview format",
+  "PPT 版本未完成或预览不完整": "The presentation version is unfinished or missing previews",
+  "工具名称无效": "Invalid tool name",
   "今日爆款选题功能未启用": "Daily hot topics are not enabled",
   "爆款选题服务暂时不可用": "The hot topics service is temporarily unavailable",
   "爆款选题服务返回了无效响应": "The hot topics service returned an invalid response",

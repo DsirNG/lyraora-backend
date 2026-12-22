@@ -292,3 +292,69 @@ for (const style of ['CHAT_COMPLETIONS','RESPONSES']) {
     assert.match(stored,/正文 1 段，提供原图 1 张/);
   });
 }
+
+for (const count of [30,100,300]) {
+  test(`Runtime V2 executes ${count} distinct authorized calls without truncation`, async t => {
+    const script = Array.from({length:count}, (_,i) => ({
+      name:'search_project_history', args:{messageId:101,offset:i*800},
+    }));
+    const batchSize = count === 300 ? 300 : 30;
+    const f = localTurn(t,128000,'CHAT_COMPLETIONS',script,batchSize);
+    f.db.raw.exec(`INSERT INTO agent_conversation(id,user_id,title) VALUES(8,42,'source');
+      INSERT INTO agent_project(id,user_id,name) VALUES(1,42,'research');
+      INSERT INTO agent_project_binding VALUES(7,1),(8,1);
+      INSERT INTO agent_message(id,conversation_id,role,kind,content) VALUES(101,8,'user','message',printf('%0250000d',1))`);
+    const version = await f.stub.claimTurn(42,7,'继续核对项目历史',[]);
+    for (let segment=0; ; segment++) {
+      assert.ok(segment < 60, 'checkpoint must advance');
+      const owner = crypto.randomUUID();
+      assert.ok(await f.stub.claimRunLease(42,7,version,owner));
+      const result = await f.stub.executeTurn(42,7,version,()=>{},false,new AbortController(),{},undefined,undefined,owner,true);
+      assert.equal(result.ok,true);
+      if (!result.handoff) break;
+      await f.stub.releaseRunLease(42,7,version,owner);
+    }
+    const row = f.db.raw.prepare("SELECT COUNT(*) AS n FROM agent_tool_invocation WHERE tool_name='search_project_history' AND status='SUCCEEDED'").get();
+    assert.equal(row?.n,count);
+    assert.equal(f.requests.length,Math.ceil(count/batchSize)+1);
+  });
+}
+
+test("Runtime V2 keeps the active artifact owner-scoped and excludes raw files", async t => {
+  const {db,repo} = turnFixture(t);
+  db.raw.exec(`INSERT INTO agent_message(id,conversation_id,role,kind,content)
+    VALUES(22,7,'assistant','artifact','{"framework":"Sculta","kind":"code","version":2,"files":[{"content":"private"}]}')`);
+  assert.equal(await repo.activeArtifact(77,7),undefined);
+  assert.deepEqual(await repo.activeArtifact(42,7),
+    {messageId:22,kind:"model_3d",version:2,editableBy:["generate_3d_model"]});
+});
+
+test("Runtime V2 tool selection does not introduce absent definitions", async t => {
+  const f = localTurn(t,32768,'CHAT_COMPLETIONS');
+  f.stub.webResearch = {initialize:async()=>{},createSession:()=>({}),nativeSearchAllowed:false};
+  const version = await f.stub.claimTurn(42,7,'hello',[]);
+  await f.stub.executeTurn(42,7,version,()=>{},false,new AbortController(),{
+    requestedTools:['unknown_adapter','read_webpage'],
+  });
+  assert.ok(f.tools(0).includes('read_webpage'), JSON.stringify(f.tools(0)));
+  assert.ok(!f.tools(0).includes('unknown_adapter'));
+});
+
+test("Runtime V2 directory enforces user-specific plugin restrictions and omits schemas", async t => {
+  const {db} = turnFixture(t);
+  const {runService} = createAgentRunGraph({DB:db} as any);
+  const s = runService as any;
+  assert.ok(!(await runService.runtimeCatalog(42)).some(t=>t.name==="read_webpage"));
+  s.webResearch = {initialize:async()=>{},available:true};
+  s.plugins = {toolPolicy: async (userId:number) =>
+    ({blockedTools:new Set(userId===42?['read_webpage']:[]),publishPlatforms:null})};
+  s.mcp = {toolsForUser:async(userId:number)=>userId===42
+    ? [{fullName:'mcp__private__search',description:'private search',inputSchema:{secretField:{}}}] : []};
+  const first = await runService.runtimeCatalog(42);
+  const second = await runService.runtimeCatalog(99);
+  assert.ok(first.some(tool=>tool.name==='mcp__private__search'));
+  assert.ok(!second.some(tool=>tool.name==='mcp__private__search'));
+  assert.ok(!first.some(tool=>tool.name==='read_webpage'));
+  assert.ok(second.some(tool=>tool.name==='read_webpage'));
+  assert.doesNotMatch(JSON.stringify(first),/secretField|parameters/);
+});

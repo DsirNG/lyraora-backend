@@ -1,4 +1,6 @@
 export interface AgentLanguagePreferences {
+  requestedTools?: string[];
+  requestedCapabilities?: string[];
   locale?: "zh" | "en";
   replyLanguage?: "auto" | "zh" | "en";
   /** Per-request browser time zone; deliberately not saved to conversation history. */

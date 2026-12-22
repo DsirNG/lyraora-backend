@@ -1,9 +1,13 @@
+import { manifestOf, type ToolManifest } from "./agent-tool-catalog.js";
 import type { AgentTool } from "./agent-tool-runtime.js";
 
 export interface AgentToolDefinition {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
+  /** Trusted provider metadata, never accepted from model arguments. */
+  manifest?: Partial<Omit<ToolManifest,"name">>;
+
 }
 
 export interface AgentToolSource {
@@ -16,12 +20,16 @@ export interface AgentToolSource {
  * the user, conversation, enabled services, skills, and MCP connections.
  */
 export class AgentToolRegistry {
+  readonly rejected: {name:string;reason:"invalid"|"duplicate"}[] = [];
   private readonly definitions = new Map<string, AgentToolDefinition>();
   private readonly executors = new Map<string, AgentTool>();
 
   constructor(definitions: readonly AgentToolDefinition[], executors?: ReadonlyMap<string, AgentTool>) {
     for (const definition of definitions) {
-      if (!definition.name || definition.name.length > 64 || this.definitions.has(definition.name)) continue;
+      if (!definition.name || definition.name.length > 64 || this.definitions.has(definition.name)) {
+        this.rejected.push({name:definition.name,reason:this.definitions.has(definition.name) ? "duplicate" : "invalid"});
+        continue;
+      }
       this.definitions.set(definition.name, definition);
     }
     for (const [name, tool] of executors ?? []) {
@@ -39,6 +47,10 @@ export class AgentToolRegistry {
       }
     }
     return new AgentToolRegistry(definitions);
+  }
+
+  manifests(): ToolManifest[] {
+    return this.list().map(manifestOf);
   }
 
   list(): AgentToolDefinition[] {

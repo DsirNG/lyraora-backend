@@ -4,46 +4,7 @@ import type { AgentToolDefinition } from "./agent-tool-registry.js";
 import { AgentToolExecutionError, type AgentTool } from "./agent-tool-runtime.js";
 
 // This is a projection of the already policy-filtered registry, never a source of permissions.
-const routes = {
-  article: /博客|文章|草稿|正文|整理笔记|发文|配图|封面|公众号|掘金|csdn|\b(?:blogs?|posts?|articles?|drafts?)\b/i,
-  publish: /贴图|小绿书|草稿箱|发布|同步|推送|投递|发到|公众号|掘金|csdn|\b(?:publish|sync|crosspost)\b/i,
-  schedule: /计划|定时|系列|每天|每日|每周|自动发|\b(?:schedule|plans?|series|daily)\b/i,
-  email: /邮件|邮箱|提醒|发信|\b(?:e?mail|remind\w*)\b/i,
-  image:
-    /贴图|小绿书|叠放|叠加卡片|叠图|图库|图集|画廊|轮播|相册|宫格|gallery|carousel|配图|封面|图片|图文|画一|出图|图像|照片|素材|形象照|原图|海报|插画|生成一个|\b(?:images?|photos?|pictures?|draw|cover|poster)\b/i,
-  presentation: /pptx?|powerpoint|演示文稿|幻灯片|presentation|汇报材料/i,
-  document: /3d|三维|建模|lyraform|sculta|stl|glb|python|代码沙箱|文件|文档|下载|导出|网页|网站|表格|附件|\b(?:docx?|word|pdf|xlsx?|html|site|files?|documents?)\b/i,
-  audio: /音频|语音|乐谱|录音|歌曲|audio|transcri|music/i,
-  research:
-    /搜索|查询|最新|检索|查找|核实|核对|调研|研究|热点|热搜|爆款|选题|蹭热点|天气|联网|来源|https?:|search|latest|research|weather|verify/i,
-  project: /项目|知识库|分集|伏笔|续作|继续|接着|设定|原稿|第.{1,5}集|project|workspace|resume|continue/i,
-  knowledge: /知识|测验|测试题|答题|考我|我答|做题|我保存的|submit_quiz|quiz|knowledge|questions/i,
-  memory: /记住|偏好|记忆|忘掉|忘记|以后|remember|memor(y|ies)|prefer|forget/i,
-  workflow: /任务|计划|步骤|分工|并行|调研|研究|流程|\b(?:steps?|tasks?|multistep|research|delegate|migration)\b/i,
-  integrations: /插件|日历|日程|仓库|mcp|notion|github|gmail|calendar|search/i,
-};
-type Group = keyof typeof routes;
-const groups = Object.keys(routes) as Group[];
-const base = new Set(["recall_history", "recall_memory", "read_skill"]);
-
-function groupOf(name: string): Group {
-  if (name.startsWith("mcp__")) return "integrations";
-  if (name === "list_projects" || name === "open_project" || name === "search_project_history" || name === "search_project_media" || name === "search_project_files" || name === "read_project_file" || name === "read_project_image" || name.includes("_project_document")) return "project";
-  if (name === "plan_tasks" || name === "delegate_subtask") return "workflow";
-  if (name.includes("presentation")) return "presentation";
-  if (name === "preview_wechat_pictures" || name.endsWith("_gallery") || name === "list_conversation_media" || name.startsWith("image_") || name === "query_media_assets") return "image";
-  if (name.includes("email")) return "email";
-  if (name === "sync_wechat_pictures" || name === "publish_post" || name === "query_platform_connections" || name === "query_unsynced_posts")
-    return "publish";
-  if (name.includes("plan")) return "schedule";
-  if (name === "query_posts" || name.includes("blog_")) return "article";
-  if (name === "read_audio" || name === "transcribe_music") return "audio";
-  if (name === "search_web" || name === "read_webpage" || name === "query_hot_topics" || name === "save_hot_topic") return "research";
-  if (name === "remember" || base.has(name)) return "memory";
-  if (name.includes("knowledge") || name === "emit_quiz") return "knowledge";
-  if (name === "generate_3d_model" || name === "run_python" || name.includes("document") || name === "emit_artifact") return "document";
-  return "integrations";
-}
+import { AgentToolCatalog, routes, groups, base, type Group } from "./agent-tool-catalog.js";
 
 // Hints name capabilities, never invoke them. All candidates must still be in
 // the current user's policy-filtered registry and fit the model's schema budget.
@@ -77,6 +38,33 @@ export class AgentToolRouter {
   private selected?: string;
   private readonly costs = new Map<string, number>();
   readonly loader: AgentTool;
+  readonly searcher: AgentTool;
+  readonly catalog: AgentToolCatalog;
+  private preferred: string[] = [];
+  private pins = new Set<string>();
+  private explicit = new Set<string>();
+
+  request(names: readonly string[]) {
+    this.explicit = new Set(names);
+    this.include(names);
+  }
+
+  pin(names: readonly string[]) {
+    const allowed = new Set(this.allowed.map(tool => tool.name));
+    this.pins = new Set(names.filter(name => allowed.has(name)));
+  }
+
+  prioritize(names: readonly string[]) {
+    const valid = new Set(this.allowed.map(t => t.name));
+    this.preferred = [...new Set(names.filter(name => valid.has(name)))];
+    this.include(this.preferred);
+  }
+
+  directory() {
+    return this.catalog.directory() + (this.hasSearch() ? "\nUse search_tools to find tools by name or purpose, then load_tools." : "");
+  }
+
+  private hasSearch() { return this.allowed.length >= 80 || this.active.has("integrations") && this.allowed.some(t => t.name.startsWith("mcp__")); }
 
   constructor(
     private readonly allowed: readonly AgentToolDefinition[],
@@ -84,10 +72,11 @@ export class AgentToolRouter {
     private readonly context: AgentModelContext = DEFAULT_CONTEXT,
     nativeSearch = false,
   ) {
+    this.catalog = new AgentToolCatalog(allowed);
     this.available = groups.filter(
       (group) =>
         (nativeSearch && group === "research") ||
-        allowed.some((tool) => groupOf(tool.name) === group && !base.has(tool.name)),
+        allowed.some((tool) => this.catalog.category(tool.name) === group && !base.has(tool.name)),
     );
     for (const group of groups) {
       if (group === "project" && !this.available.includes(group)) continue;
@@ -96,33 +85,58 @@ export class AgentToolRouter {
     if (this.active.has("publish") || this.active.has("schedule")) this.active.add("article");
     if (this.active.size > 1) this.active.add("workflow");
     if (this.active.has("presentation")) this.active.add("research");
+    this.searcher = {
+      definition: () => ({
+        name: "search_tools", readOnly: true, description: "Search authorized tool summaries. Does not execute or grant access.",
+        parameters: { type:"object", required:["query"], additionalProperties:false,
+          properties:{query:{type:"string",minLength:1,maxLength:200}} },
+      }),
+      execute: async (_ctx,args) => ({ok:true,data:{matches:this.catalog.search(String(args.query))}}),
+    };
     this.loader = {
       definition: () => ({
         name: "load_tools",
         readOnly: true,
         description:
-          "按需加载本轮缺少的工具组，下一步使用；小窗口可指定组内 tool 名优先加载。仅加载，不执行操作或授予权限。",
+          "按 names 或 capabilities 加载，或用 group 和可选 tool。用 query 搜索。仅加载，不执行操作或授予权限。",
         parameters: {
           type: "object",
-          required: ["group"],
+          required: [],
           additionalProperties: false,
           properties: {
             group: { type: "string", enum: this.available },
+            query: {type:"string",minLength:1,maxLength:200},
+            names: {type:"array",items:{type:"string",maxLength:64},minItems:1},
+            capabilities: {type:"array",items:{type:"string",enum:this.available},minItems:1},
             tool: { type: "string", maxLength: 64 },
           },
         },
       }),
       execute: async (_ctx, args) => {
+        if (typeof args.query === "string") return {ok:true,data:{matches:this.catalog.search(args.query)}};
+        if (Array.isArray(args.names) || Array.isArray(args.capabilities)) {
+          const requested = new Set(Array.isArray(args.names) ? args.names : []);
+          const capabilities = new Set(Array.isArray(args.capabilities) ? args.capabilities : []);
+          const names = allowed.filter(t => requested.has(t.name) || capabilities.has(this.catalog.category(t.name)))
+            .map(t => t.name).sort((a,b) => Number(requested.has(b))-Number(requested.has(a)));
+          if (!names.length) throw new AgentToolExecutionError("INVALID_ARGUMENTS", "No matching available tools");
+          this.prioritize(names);
+          this.selected = names[0];
+          this.focus = this.catalog.category(names[0]);
+          const visible = new Set(this.visible().map(t => t.name));
+          return {ok:true,data:{activated:names,loaded:names.filter(n=>visible.has(n)),deferred:names.filter(n=>!visible.has(n))}};
+        }
+        this.preferred = [];
         // Correct the common sandbox lookup mistake without expanding the allowed registry.
         const group = args.group === "project" && args.tool === "run_python"
-          && allowed.some(tool => tool.name === "run_python") ? groupOf("run_python") : args.group as Group;
+          && allowed.some(tool => tool.name === "run_python") ? this.catalog.category("run_python") : args.group as Group;
         if (!this.available.includes(group)) {
           throw new AgentToolExecutionError(
             "INVALID_ARGUMENTS",
             `当前没有工具组 ${String(group)}，可用工具组：${this.available.join(", ")}`,
           );
         }
-        const names = allowed.filter((t) => groupOf(t.name) === group).map((t) => t.name);
+        const names = allowed.filter((t) => this.catalog.category(t.name) === group).map((t) => t.name);
         if (args.tool !== undefined && (typeof args.tool !== "string" || !names.includes(args.tool))) {
           throw new AgentToolExecutionError(
             "INVALID_ARGUMENTS",
@@ -147,11 +161,11 @@ export class AgentToolRouter {
   }
 
   has(group: Group) {
-    return this.active.has(group);
+    return this.active.has(group) || [...this.pins].some(name=>this.catalog.category(name) === group);
   }
 
   include(names: readonly string[]) {
-    for (const tool of this.allowed) if (names.includes(tool.name)) this.active.add(groupOf(tool.name));
+    for (const tool of this.allowed) if (names.includes(tool.name)) this.active.add(this.catalog.category(tool.name));
   }
 
   discover(failed:string, text:string, blocked:(name:string)=>boolean):string[] {
@@ -163,20 +177,21 @@ export class AgentToolRouter {
     if (!names.length) return [];
     this.include(names);
     this.selected = names[0];
-    this.focus = groupOf(names[0]);
+    this.focus = this.catalog.category(names[0]);
     const shown = new Set(this.visible().map(t=>t.name));
     return names.filter(name=>shown.has(name));
   }
 
   snapshot() {
-    return {groups:[...this.active].filter(group=>this.available.includes(group)),focus:this.focus,selected:this.selected};
+    return {preferred:this.preferred,groups:[...this.active].filter(group=>this.available.includes(group)),focus:this.focus,selected:this.selected};
   }
 
-  restore(saved?:{groups:string[];focus?:string;selected?:string}) {
+  restore(saved?:{preferred?:string[];groups:string[];focus?:string;selected?:string}) {
     if (!saved || !Array.isArray(saved.groups)) return;
+    if (Array.isArray(saved.preferred)) this.prioritize(saved.preferred);
     for (const group of this.available) if (saved.groups.includes(group)) this.active.add(group);
     this.focus = this.available.find(group=>group===saved.focus && this.active.has(group));
-    this.selected = this.allowed.find(t=>t.name===saved.selected && groupOf(t.name)===this.focus)?.name;
+    this.selected = this.allowed.find(t=>t.name===saved.selected && this.catalog.category(t.name)===this.focus)?.name;
   }
 
   /** Never truncate a memory into a different instruction. Oversized skill text can be read on demand. */
@@ -208,13 +223,18 @@ export class AgentToolRouter {
   visible(): AgentToolDefinition[] {
     const loader = this.loader.definition();
     const { window, output } = this.context;
+    const meta = this.hasSearch() ? [loader,this.searcher.definition()] : [loader];
     // Reserve space for instructions, input, results and follow-ups before offering optional schemas.
-    let remaining = Math.floor((window * 0.95 - output) * 0.45) - estimateText(JSON.stringify(loader));
+    let remaining = Math.floor((window * 0.95 - output) * 0.45) - estimateText(JSON.stringify(meta));
     const priority = (name: string) =>
-      this.selected === name ? 0 : this.focus === groupOf(name) ? 1 : base.has(name) ? 2 : 3;
-    const candidates = this.allowed.filter((t) => base.has(t.name) || this.active.has(groupOf(t.name)));
+      this.selected === name ? 0 : this.explicit.has(name) ? 1 : this.preferred.includes(name) ? 2
+        : base.has(name) ? 3 : this.focus === this.catalog.category(name) ? 4 : this.pins.has(name) ? 5 : 6;
+    const candidates = this.allowed.filter((t) => base.has(t.name) || this.pins.has(t.name) || this.active.has(this.catalog.category(t.name)));
     const shown = new Set<string>();
+    // Mixed workflows need room for several small native capability sets.
+    const target = this.active.size > 1 ? Math.min(36, 12 + this.active.size * 5) : 16;
     for (const tool of candidates.slice().sort((a, b) => priority(a.name) - priority(b.name))) {
+      if (shown.size >= target - meta.length) break;
       const cost = this.costs.get(tool.name) ?? estimateText(JSON.stringify(tool)) + 24;
       this.costs.set(tool.name, cost);
       if (cost > remaining) continue;
@@ -222,9 +242,9 @@ export class AgentToolRouter {
       shown.add(tool.name);
     }
     // Keep authorization and budget selection unchanged. Registry discovery order can vary.
-    const visible = candidates.filter(t => shown.has(t.name));
+    const visible = candidates.filter(t => shown.has(t.name)).map(({manifest:_,...tool}) => tool);
     const rank = (name: string) => base.has(name) ? 0 : name === loader.name ? 1 : 2;
-    return [...visible, loader].sort((a, b) => rank(a.name) - rank(b.name)
+    return [...visible, ...meta].sort((a, b) => rank(a.name) - rank(b.name)
       || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 }

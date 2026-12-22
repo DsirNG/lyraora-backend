@@ -34,7 +34,7 @@ export interface PlannedAction {
 export interface ToolBatchCheckpoint {
   schema: 1;
   segment?: number;
-  routing?: {groups:string[];focus?:string;selected?:string};
+  routing?: {groups:string[];focus?:string;selected?:string;preferred?:string[]};
   reviewsUsed?: number;
   unfinishedSteps?: number;
   visualEdits?: number;
