@@ -302,3 +302,52 @@ test("saveSettings can auto-generate trial QR code and completeJob backfills tri
     db.close();
   }
 });
+
+test("controller accepts settings payloads larger than 8KB (private key + QR data URL) and rejects payloads over 320KB", async () => {
+  const db = testD1(new URL("../migrations/", import.meta.url));
+  try {
+    const repository = new D1MiniprogramReleaseMapper(db.binding);
+    const service = new MiniprogramReleaseService(
+      repository,
+      { async dispatch() {} },
+      { PLATFORM_CREDENTIAL_ENCRYPTION_KEY: encryptionKey },
+    );
+    const largeQr = `data:image/png;base64,${"A".repeat(16_000)}`;
+    const okResp = await handleMiniprogramReleaseRequest(
+      new Request("https://test/api/admin/miniprogram-release/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-user-id": "1", "x-user-role": "ADMIN" },
+        body: JSON.stringify({
+          appid: "wx63b2e6732ff75cc8",
+          githubRepo: "DsirNG/xander-lab-miniprogram",
+          githubWorkflow: "miniprogram-release.yml",
+          defaultBranch: "master",
+          defaultRobot: 1,
+          callbackBaseUrl: "https://api.xiaodongding.dpdns.org",
+          privateKey: samplePrivateKey,
+          experienceQrcodeDataUrl: largeQr,
+        }),
+      }),
+      service,
+    );
+    assert.equal(okResp.status, 200);
+    const okJson = await okResp.json();
+    assert.equal(okJson.data.privateKeyConfigured, true);
+    assert.equal(okJson.data.experienceQrcodeDataUrl, largeQr);
+
+    const tooLargeResp = await handleMiniprogramReleaseRequest(
+      new Request("https://test/api/admin/miniprogram-release/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-user-id": "1", "x-user-role": "ADMIN" },
+        body: JSON.stringify({
+          appid: "wx63b2e6732ff75cc8",
+          experienceQrcodeDataUrl: `data:image/png;base64,${"A".repeat(330_000)}`,
+        }),
+      }),
+      service,
+    );
+    assert.equal(tooLargeResp.status, 413);
+  } finally {
+    db.close();
+  }
+});

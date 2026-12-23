@@ -636,6 +636,7 @@ export function maskSecret(raw: string | null | undefined): string | null {
 }
 export async function adminObject(
   request: Request,
+  maxBytes = 8192,
 ): Promise<Record<string, unknown> | Response> {
   if (!request.body) return apiError(400, "请求内容格式不正确");
   const reader = request.body.getReader();
@@ -647,7 +648,7 @@ export async function adminObject(
       const item = await reader.read();
       if (item.done) break;
       count += item.value.length;
-      if (count > 8192) return apiError(413, "请求内容过大");
+      if (count > maxBytes) return apiError(413, "请求内容过大");
       raw += decoder.decode(item.value, { stream: true });
     }
     const value: unknown = JSON.parse(raw + decoder.decode());

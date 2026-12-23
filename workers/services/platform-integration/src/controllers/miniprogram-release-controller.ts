@@ -9,6 +9,8 @@ import {
   type MiniprogramReleaseService,
 } from "../services/miniprogram-release-service.js";
 
+const MAX_SETTINGS_BODY_BYTES = 320_000;
+
 function bearerToken(request: Request): string {
   const header = request.headers.get("authorization") ?? "";
   return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
@@ -72,7 +74,7 @@ export async function handleMiniprogramReleaseRequest(
       if (request.method === "GET") {
         return adminSuccess(await service.getSettings());
       }
-      const body = await adminObject(request);
+      const body = await adminObject(request, MAX_SETTINGS_BODY_BYTES);
       if (body instanceof Response) return body;
       return adminSuccess(await service.saveSettings(body, admin));
     }
