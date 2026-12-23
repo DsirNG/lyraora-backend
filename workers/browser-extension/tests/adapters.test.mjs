@@ -189,3 +189,88 @@ test("Zhihu adapter falls back to binary multipart upload for webp/redirected im
   assert.match(payload.content, /<figure><img/);
   assert.doesNotMatch(payload.content, /<p[^>]*>\s*<figure>/i);
 });
+
+test("Douyin imageText sync runs in background tab, verifies image upload, and closes tab on draft save", async (context) => {
+  const origFetch = globalThis.fetch;
+  const origChrome = globalThis.chrome;
+  context.after(() => {
+    globalThis.fetch = origFetch;
+    globalThis.chrome = origChrome;
+  });
+
+  let createdOptions = null;
+  let removedTabId = null;
+  let updatedTab = null;
+  let scriptStep = 0;
+
+  globalThis.fetch = async (url) => {
+    if (url === "https://cdn.example.com/slide1.png") {
+      return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  globalThis.chrome = {
+    cookies: {
+      getAll: async () => [{ value: "douyin-session-ok" }],
+    },
+    tabs: {
+      create: async (opts) => {
+        createdOptions = opts;
+        return { id: 77, url: opts.url, status: "complete" };
+      },
+      get: async (id) => ({ id, status: "complete", url: "https://creator.douyin.com/creator-micro/content/upload?default-tab=3" }),
+      update: async (id, opts) => {
+        updatedTab = { id, opts };
+      },
+      remove: async (id) => {
+        removedTabId = id;
+      },
+    },
+    scripting: {
+      executeScript: async ({ args = [] }) => {
+        scriptStep += 1;
+        // 1: uploadInputReady check
+        if (scriptStep === 1) return [{ result: { ready: true } }];
+        // 2: push file into __dinqorPendingFiles
+        if (scriptStep === 2) return [{ result: undefined }];
+        // 3: baseline snapshot
+        if (scriptStep === 3) return [{ result: { previewCount: 0, hadEmptyPrompt: true } }];
+        // 4: inject files into input
+        if (scriptStep === 4) return [{ result: { ok: true, count: 1 } }];
+        // 5: checkUploadAccepted -> accepted!
+        if (scriptStep === 5) return [{ result: { accepted: true, previewCount: 1, emptyPromptVisible: false } }];
+        // 6: clear __dinqorPendingFiles
+        if (scriptStep === 6) return [{ result: undefined }];
+        // 7: fill title & desc
+        if (scriptStep === 7) {
+          return [{ result: { filled: true, url: "https://creator.douyin.com/creator-micro/content/upload?default-tab=3" } }];
+        }
+        // 8: clickDouyinActionButton("暂存离开")
+        if (args[0] === "暂存离开") {
+          return [{ result: { clicked: true, url: "https://creator.douyin.com/creator-micro/content/manage" } }];
+        }
+        return [{ result: null }];
+      },
+    },
+  };
+
+  const res = await runLocalPlatformAdapter(
+    "douyin",
+    {
+      title: "Devin出手机App了",
+      markdown: "正文内容\n![slide](https://cdn.example.com/slide1.png)",
+    },
+    { mode: "draft", format: "imageText" },
+  );
+
+  assert.equal(createdOptions?.active, false, "Douyin imageText sync must open tab in background without jumping");
+  assert.equal(updatedTab, null, "Must not steal focus when draft save succeeds");
+  assert.equal(removedTabId, 77, "Background tab should be closed after draft save");
+  assert.equal(res.ok, true);
+  assert.equal(res.deliveryMode, "editor_draft");
+  assert.equal(res.draftOnly, true);
+});

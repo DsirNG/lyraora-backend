@@ -8,7 +8,6 @@ import {
 } from "./config.js";
 import { runLocalPlatformAdapter } from "./adapters/index.js";
 
-const EXTENSION_VERSION = "0.5.7";
 const TASKS_KEY = "authorizationTasks";
 const LOCAL_AUTH_CACHE_KEY = "localPlatformAuthCache";
 const LOCAL_AUTH_TTL_MS = 3 * 60_000;
@@ -40,7 +39,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "PING") {
     sendResponse({
       available: true,
-      version: EXTENSION_VERSION,
+      version: chrome.runtime.getManifest().version,
       localSyncSupported: true,
       tavilyConsoleSupported: true,
     });

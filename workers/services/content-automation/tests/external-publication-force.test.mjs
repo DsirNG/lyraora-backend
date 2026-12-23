@@ -4,7 +4,7 @@ import { ExternalPublicationService } from "../.test-build/services/external-pub
 import { PlatformPublicationError } from "../.test-build/mappers/platform-integration-publication-mapper.js";
 
 function harness({
-  publishImpl, publishedToday = 0, alreadySynced = true, now,
+  postStatus = 1, publishImpl, publishedToday = 0, alreadySynced = true, now,
   recordPlatform = "wechat_mp", recordDelivery,
 } = {}) {
   const state = {
@@ -17,7 +17,7 @@ function harness({
   };
   const repository = {
     async findOwnedPost(userId, postId) {
-      return { id: postId, userId, title: "标题", summary: "", contentInline: "正文", contentObjectKey: null,
+      return { id: postId, status: postStatus, userId, title: "标题", summary: "", contentInline: "正文", contentObjectKey: null,
         category: "career", categoryName: "职场成长", coverImage: "https://cdn.test/cover.png", tags: [] };
     },
     async findSucceeded() {
@@ -167,4 +167,32 @@ test("a platform quota code survives into the ledger instead of a generic failur
     return true;
   });
   assert.equal(state.record.status, "FAILED");
+});
+
+test("source links require explicit opt-in, a public post and a supported destination", async () => {
+  for (const [platform, postStatus, includeSourceLink, expected] of [
+    ["csdn", 1, true, true], ["juejin", 1, true, true], ["csdn", 1, undefined, false],
+    ["wechat_mp", 1, true, false],
+  ]) {
+    const { service, state } = harness({
+      alreadySynced: false, postStatus,
+      publishImpl: async () => ({ platform, externalId: "new-id", url: null }),
+    });
+    await service.sync(1, 132, platform, {}, { includeSourceLink });
+    const { content } = state.publishCalls[0].post;
+    if (expected) assert.ok(content.endsWith("[阅读原文](https://www.lyraora.com/blog/132)"));
+    else assert.equal(content, "正文");
+  }
+});
+
+test("requested source link blocks nonpublic posts before claiming or delivering", async () => {
+  for (const platform of ["csdn", "juejin"]) {
+    for (const postStatus of [0, -1]) {
+      const { service, state } = harness({ alreadySynced: false, postStatus });
+      await assert.rejects(service.sync(1, 132, platform, {}, { includeSourceLink: true }),
+        (error) => error.status === 409 && error.code === "SOURCE_POST_NOT_PUBLIC");
+      assert.equal(state.record.status, "NONE");
+      assert.equal(state.publishCalls.length, 0);
+    }
+  }
 });

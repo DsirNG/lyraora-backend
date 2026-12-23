@@ -16,11 +16,13 @@ export class PlatformBlogSyncService {
     juejinTagIds?: string[] | null;
     delivery?: SyncDelivery;
     force?: boolean;
+    includeSourceLink?: boolean;
   }) {
     if (!Number.isSafeInteger(input.userId) || input.userId < 1
       || !Number.isSafeInteger(input.postId) || input.postId < 1
       || (input.platform !== "csdn" && input.platform !== "juejin" && input.platform !== "wechat_mp")
       || (input.delivery !== undefined && input.delivery !== "draft" && input.delivery !== "published")
+      || (input.includeSourceLink !== undefined && typeof input.includeSourceLink !== "boolean")
       || (input.force !== undefined && typeof input.force !== "boolean")) {
       throw new PlatformBlogSyncError(400, "站外同步请求参数非法");
     }

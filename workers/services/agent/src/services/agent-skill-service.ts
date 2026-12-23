@@ -1,4 +1,4 @@
-import type { AgentSkillCreate, AgentSkillRecord, AgentSkillRepository } from "../interfaces/agent-skill-repository.js";
+import type { AgentSkillRecord, AgentSkillRepository } from "../interfaces/agent-skill-repository.js";
 import { mergeBuiltinSkills } from "./builtin-agent-skills.js";
 
 const SKILL_KEY = /^[a-z][a-z0-9-]{1,79}$/;

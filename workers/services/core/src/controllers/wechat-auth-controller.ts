@@ -20,6 +20,7 @@ export interface WechatAuthEnvironment {
   WECHAT_MINIAPP_APP_SECRET?: string;
   WECHAT_CREDENTIAL_ENCRYPTION_KEY?: string;
   WECHAT_MINIAPP_CODE2SESSION_URL?: string;
+  WECHAT_MINIAPP_PHONE_BIND_REQUIRED?: string;
 }
 
 export interface WechatAuthControllerDependencies {
@@ -104,10 +105,11 @@ async function wechatLogin(
     endpoint: env.WECHAT_MINIAPP_CODE2SESSION_URL,
   });
   if (exchanged.kind !== "success") return exchangeError(exchanged.kind);
+  const phoneBindRequired = env.WECHAT_MINIAPP_PHONE_BIND_REQUIRED === "true";
   const user = await dependencies.accounts.findByOpenId(exchanged.openid);
   if (user) {
     if (user.status !== 1) return businessError(1001, "账号已被禁用，请联系管理员");
-    if (!hasVerifiedPhoneAccess(user)) {
+    if (phoneBindRequired && !hasVerifiedPhoneAccess(user)) {
       const pendingToken = await dependencies.phoneBinding.createPendingBind({
         kind: "existing_user",
         userId: user.id,
@@ -128,6 +130,21 @@ async function wechatLogin(
     }
     await dependencies.grantRegistrationPoints(user.id);
     return dependencies.createTokenResponse(user);
+  }
+
+  if (!phoneBindRequired) {
+    if (!env.AUTH_PASSWORD_PEPPER || new TextEncoder().encode(env.AUTH_PASSWORD_PEPPER).byteLength < 32) {
+      return apiError(503, "身份服务尚未配置");
+    }
+    const created = await dependencies.accounts.createWechatAccount(
+      exchanged.openid,
+      null,
+      env.AUTH_PASSWORD_PEPPER,
+    );
+    if (!created) return apiError(409, "账号创建失败，请重试");
+    if (created.status !== 1) return businessError(1001, "账号已被禁用，请联系管理员");
+    await dependencies.grantRegistrationPoints(created.id);
+    return dependencies.createTokenResponse(created);
   }
 
   const pendingToken = await dependencies.phoneBinding.createPendingBind({

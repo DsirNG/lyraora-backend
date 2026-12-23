@@ -1,7 +1,7 @@
 /** Metadata only. Content remains behind the owning service and its version checks. */
 export interface ArtifactReference {
   messageId: number;
-  kind: "model_3d" | "gallery" | "document" | "presentation" | "code";
+  kind: "storybook" | "model_3d" | "gallery" | "document" | "presentation" | "code";
   version: number;
   editableBy: string[];
 }
@@ -103,6 +103,7 @@ export interface AgentTurnRepository {
   activeBlogRuns?(conversationId: number, runVersion: number): Promise<string[]>;
   activeArtifact?(userId:number, conversationId:number):Promise<ArtifactReference | undefined>;
   recentToolNames?(userId:number, conversationId:number, runVersion:number):Promise<string[]>;
+  latestStorybook?(userId:number, conversationId:number):Promise<{base:number;content:string}|undefined>;
   latestModel?(userId:number, conversationId:number):Promise<string | undefined>;
   recentMessages(conversationId: number, limit?: number): Promise<AgentRunMessage[]>;
   previousImageReceipts?(userId:number,conversationId:number,runVersion:number):Promise<{tool:string;prompt:string;assetId:number}[]>;

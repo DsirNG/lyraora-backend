@@ -222,7 +222,7 @@ export class PlatformMcpService {
     ];
     const csdnTools: McpToolDefinition[] = [
       { name: "get_csdn_auth_status", description: "Returns whether the current user has authorized CSDN sync.", inputSchema: schema({}) },
-      { name: "sync_post_to_csdn", description: "Synchronizes one owned blog post to CSDN.", inputSchema: schema({ postId: { type: "integer" } }, ["postId"]) },
+      { name: "sync_post_to_csdn", description: "Synchronizes one owned blog post to CSDN.", inputSchema: schema({ ...syncOptionsSchema, postId: { type: "integer" } }, ["postId"]) },
     ];
     const juejinTools: McpToolDefinition[] = [
       { name: "get_juejin_auth_status", description: "Returns whether the current user has an active Juejin account binding.", inputSchema: schema({}) },
@@ -232,7 +232,7 @@ export class PlatformMcpService {
         juejinTagIds: { type: "array", items: { type: "string" } },
       }, ["title", "categoryId"]) },
       { name: "sync_post_to_juejin", description: "Synchronizes one owned local blog post to Juejin.", inputSchema: schema({
-        postId: { type: "integer" }, juejinCategoryId: { type: "string" },
+        ...syncOptionsSchema, postId: { type: "integer" }, juejinCategoryId: { type: "string" },
         juejinTagIds: { type: "array", items: { type: "string" } },
       }, ["postId"]) },
     ];
@@ -263,6 +263,7 @@ export class PlatformMcpService {
     ];
     const dualTools: McpToolDefinition[] = [
       { name: "publish_to_both", description: "Publishes one article to the local blog and its bound CSDN account.", inputSchema: schema({
+        ...sourceLinkSchema,
         title: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" },
         summary: { type: "string" }, ...creationMetadata,
       }, ["title", "categoryId"]) },
@@ -681,9 +682,9 @@ export class PlatformMcpService {
     if (name === "sync_post_to_csdn") {
       this.requireScope(principal, "csdn:publish");
       const postId = positiveIntegerArg(args.postId);
-      const publication = await this.publication.sync({ userId: principal.userId, postId, platform: "csdn" });
+      const publication = await this.publication.sync({ userId: principal.userId, postId, platform: "csdn", ...syncOptions(args) });
       await this.bill(principal.userId, postId, "csdn-publish", "CSDN 发布成功");
-      return result({ ok: true, platform: publication.platform, externalId: publication.externalId, url: publication.url });
+      return result({ ok: true, platform: publication.platform, externalId: publication.externalId, url: publication.url, delivery: publication.delivery });
     }
     throw new McpToolError("UNKNOWN_TOOL", `Unknown CSDN tool: ${name}`);
   }
@@ -698,15 +699,18 @@ export class PlatformMcpService {
       this.requireScope(principal, "juejin:publish");
       const postId = positiveIntegerArg(args.postId);
       const publication = await this.publication.sync({
-        userId: principal.userId, postId, platform: "juejin",
+        userId: principal.userId, postId, platform: "juejin", ...syncOptions(args),
         categoryId: optionalString(args.juejinCategoryId, 200) ?? null, tagIds: stringArray(args.juejinTagIds, 50, 200) ?? null,
       });
       await this.bill(principal.userId, postId, "juejin-publish", "掘金发布成功");
-      return result({ ok: true, externalId: publication.externalId, url: publication.url });
+      return result({ ok: true, externalId: publication.externalId, url: publication.url, delivery: publication.delivery });
     }
     if (name === "publish_article_to_juejin") {
       this.requireScope(principal, "juejin:publish");
       this.requireScope(principal, "blog:write");
+      if (sourceLinkOptions(args).includeSourceLink) {
+        throw new McpToolError("INVALID_ARGUMENT", "Publish the local post first, then use sync_post_to_juejin with includeSourceLink.");
+      }
       const content = readContent(args);
       const title = stringArg(args.title, "", 300, true);
       const summary = optionalString(args.summary, 2_000) ?? null;
@@ -838,6 +842,7 @@ export class PlatformMcpService {
   private async callDual(principal: McpPrincipal, callId: string | number, name: string, args: Record<string, unknown>) {
     if (name === "publish_to_both") {
       this.requireScope(principal, "publish:dual");
+      const linkOptions = sourceLinkOptions(args);
       this.requireScope(principal, "blog:write");
       this.requireScope(principal, "csdn:publish");
       const content = readContent(args);
@@ -852,7 +857,7 @@ export class PlatformMcpService {
       });
       const localPostId = objectId(post);
       try {
-        const publication = await this.publication.sync({ userId: principal.userId, postId: localPostId, platform: "csdn" });
+        const publication = await this.publication.sync({ userId: principal.userId, postId: localPostId, platform: "csdn", ...linkOptions });
         await this.bill(principal.userId, localPostId, "csdn-publish", "CSDN 发布成功");
         return result({ ok: true, localPostId, csdnPublished: true, csdnExternalId: publication.externalId, csdnUrl: publication.url, csdnError: null });
       } catch (error) {
@@ -895,6 +900,33 @@ const creationMetadata = {
   categoryId: { type: "string", minLength: 1, maxLength: 200, description: "Local category id from list_categories. Required for new posts. Omit when linking by postId." },
   tags: { type: "array", maxItems: 8, items: { type: "string", maxLength: 100 } },
 };
+
+const sourceLinkSchema = {
+  includeSourceLink: {
+    type: "boolean", default: false,
+    description: "Append the Lyraora article URL to the outgoing copy. Requires a published local post.",
+  },
+};
+
+const syncOptionsSchema = {
+  ...sourceLinkSchema,
+  delivery: { type: "string", enum: ["draft", "published"], default: "published" },
+};
+
+function syncOptions(args: Record<string, unknown>) {
+  const delivery = args.delivery;
+  if (delivery !== undefined && delivery !== "draft" && delivery !== "published") {
+    throw new McpToolError("INVALID_ARGUMENT", "delivery must be draft or published");
+  }
+  return { ...sourceLinkOptions(args), ...(delivery ? { delivery } as const : {}) };
+}
+
+function sourceLinkOptions(args: Record<string, unknown>) {
+  if (args.includeSourceLink !== undefined && typeof args.includeSourceLink !== "boolean") {
+    throw new McpToolError("INVALID_ARGUMENT", "includeSourceLink must be a boolean");
+  }
+  return args.includeSourceLink === true ? { includeSourceLink: true } : {};
+}
 
 function schema(properties: Record<string, unknown>, required: string[] = []): Record<string, unknown> {
   return { type: "object", properties, ...(required.length ? { required } : {}) };

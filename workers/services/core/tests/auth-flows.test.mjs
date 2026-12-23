@@ -467,26 +467,25 @@ test("password changes require the current password and invalidate existing sess
   assert.equal((await newLogin.json()).code, 200);
 });
 
-test("WeChat first login requires phone binding and rejects skipping without creating an empty account", async () => {
+test("WeChat first login signs in directly when phone binding is disabled by default and keeps /wechat-skip retired", async () => {
   const { env } = environment();
   const firstLogin = await coreWorker.fetch(request("/api/auth/wechat-login", {
     method: "POST",
     body: { code: "mock-login-code" },
   }), env);
   assert.equal(firstLogin.status, 200);
-  const pending = await firstLogin.json();
-  assert.equal(pending.data.pendingBind, true);
-  assert.equal(pending.data.pendingPhoneBind, true);
-  assert.equal(pending.data.accessToken, null);
-  assert.equal(pending.data.userInfo, null);
-  assert.equal(env.DB.users.length, 0);
+  const direct = await firstLogin.json();
+  assert.equal(direct.data.pendingBind, false);
+  assert.equal(direct.data.pendingPhoneBind, false);
+  assert.ok(direct.data.accessToken);
+  assert.ok(direct.data.userInfo);
+  assert.equal(env.DB.users.length, 1);
 
   const skipped = await coreWorker.fetch(request("/api/auth/wechat-skip", {
     method: "POST",
-    body: { pendingBindToken: pending.data.pendingBindToken },
+    body: { pendingBindToken: "unused" },
   }), env);
   assert.equal(skipped.status, 410);
-  assert.equal(env.DB.users.length, 0);
 });
 
 test("QR login confirms an active mini-program session and exchanges once", async () => {

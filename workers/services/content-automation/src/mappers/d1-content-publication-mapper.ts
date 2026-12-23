@@ -12,6 +12,7 @@ interface OwnedPostRow {
   userId: number;
   title: string;
   summary: string;
+  status: number;
   contentInline: string | null;
   contentObjectKey: string | null;
   category: string;
@@ -47,7 +48,7 @@ export class D1ContentPublicationMapper implements ContentPublicationRepository 
 
   async findOwnedPost(userId: number, postId: number): Promise<OwnedBlogPost | null> {
     const row = await this.db.prepare(`
-      SELECT p.id, p.idempotency_key AS idempotencyKey, p.user_id AS userId, p.title, p.summary,
+      SELECT p.id, p.idempotency_key AS idempotencyKey, p.user_id AS userId, p.title, p.summary, p.status,
              p.content_inline AS contentInline,
              p.content_object_key AS contentObjectKey,
              p.category_id AS category, c.name AS categoryName,
@@ -72,6 +73,7 @@ export class D1ContentPublicationMapper implements ContentPublicationRepository 
       userId: row.userId,
       title: row.title,
       summary: row.summary,
+      status: row.status,
       contentInline: row.contentInline,
       contentObjectKey: row.contentObjectKey,
       category: row.category,

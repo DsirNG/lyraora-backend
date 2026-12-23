@@ -37,6 +37,7 @@ export class ContentBlogPublicationMapper implements PlatformBlogSyncPort {
             juejinTagIds: input.juejinTagIds,
           } : {}),
           ...(input.delivery ? { delivery: input.delivery } : {}),
+          ...(input.includeSourceLink ? { includeSourceLink: true } : {}),
           ...(input.force ? { force: true } : {}),
         }),
         redirect: "manual",

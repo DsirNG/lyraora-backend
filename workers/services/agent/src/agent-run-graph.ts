@@ -1,3 +1,4 @@
+import { storybookRenderer } from "./mappers/storybook-renderer.js";
 import { scultaBinding } from "./mappers/sculta-mapper.js";
 import { resolveBootstrapEnvironment } from "@dinqor/worker-runtime/settings";
 import { AgentModelMeter } from "./services/agent-model-meter.js";
@@ -84,7 +85,7 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     documentConverter,
   );
   const turnRepository = new D1AgentRunMapper(env.DB);
-  const mcpService = new AgentMcpService(new D1AgentMcpMapper(env.DB), new McpHttpClientMapper(env), env);
+  const mcpService = new AgentMcpService(new D1AgentMcpMapper(env.DB), new McpHttpClientMapper(), env);
   const contentTools = new AgentContentToolsService(new ContentAgentToolsMapper(env));
   const weather = new AgentWeatherService(env);
   const approvalService = new AgentToolApprovalService(
@@ -142,7 +143,7 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     codeSandboxService,
     pluginService,
     pluginOAuth, galleryStore, executionPolicy(env), new AgentProjectService(new D1ProjectMapper(env.DB)),
-    new D1AgentUserPreferencesMapper(env.DB), scultaBinding(env),
+    new D1AgentUserPreferencesMapper(env.DB), scultaBinding(env), storybookRenderer(env),
   );
   approvalService.setContinuationRunner((input) => runService.continueAfterApproval(input));
   return {

@@ -1,4 +1,3 @@
-import type { AgentEnvironment } from "../interfaces/agent-environment.js";
 import type { AgentMcpConnection } from "../interfaces/agent-mcp-connection.js";
 import type { AgentMcpRemoteTool, AgentMcpServerRecord } from "../interfaces/agent-mcp-repository.js";
 
@@ -108,8 +107,6 @@ async function readBody(response: Response): Promise<unknown> {
 
 /** Streamable HTTP MCP transport with strict bounds, no redirects, and no D1/network coupling. */
 export class McpHttpClientMapper implements AgentMcpConnection {
-  constructor(private readonly env: AgentEnvironment) {}
-
   async listTools(server: AgentMcpServerRecord, headers: Record<string, string>): Promise<AgentMcpRemoteTool[]> {
     const client = await this.initialize(server, headers);
     const result = await this.rpc(server, headers, client.sessionId, client.version, 2, "tools/list", {});

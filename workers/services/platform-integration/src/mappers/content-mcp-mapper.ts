@@ -38,14 +38,17 @@ export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublica
 
   async sync(input: {
     userId: number; postId: number; platform: "csdn" | "juejin" | "wechat_mp";
-    categoryId?: string | null; tagIds?: string[] | null; force?: boolean;
-  }): Promise<{ platform: "csdn" | "juejin" | "wechat_mp"; externalId: string; url: string | null }> {
+    categoryId?: string | null; tagIds?: string[] | null; force?: boolean; includeSourceLink?: boolean;
+    delivery?: "draft" | "published";
+  }): Promise<{ platform: "csdn" | "juejin" | "wechat_mp"; externalId: string; url: string | null; delivery?: "draft" | "published" }> {
     const body = await this.post(
       `/internal/agent/publications/${input.postId}/sync/${input.platform}`,
       {
         userId: input.userId,
         postId: input.postId,
         ...(input.platform === "juejin" ? { juejinCategoryId: input.categoryId, juejinTagIds: input.tagIds } : {}),
+        ...(input.delivery ? { delivery: input.delivery } : {}),
+        ...(input.includeSourceLink === true ? { includeSourceLink: true } : {}),
         ...(input.force === true ? { force: true } : {}),
       },
       30_000,
@@ -54,7 +57,10 @@ export class ContentMcpMapper implements PlatformMcpBlogPort, PlatformMcpPublica
       || !body.externalId || (body.url !== null && body.url !== undefined && typeof body.url !== "string")) {
       throw new PlatformMcpPortError(502, "Content returned an invalid publication result");
     }
-    return { platform: input.platform, externalId: body.externalId, url: typeof body.url === "string" ? body.url : null };
+    return {
+      platform: input.platform, externalId: body.externalId, url: typeof body.url === "string" ? body.url : null,
+      ...(body.delivery === "draft" || body.delivery === "published" ? { delivery: body.delivery } as const : {}),
+    };
   }
 
   async uploadImage(input: {

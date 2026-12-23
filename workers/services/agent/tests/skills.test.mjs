@@ -186,4 +186,5 @@ test("builtin skill merge tolerates a legacy record with no skill key", async ()
   ], 42);
   assert.ok(merged.some((item) => item.name === "Legacy"));
   assert.ok(merged.some((item) => item.skillKey === "editorial-cover-design"));
+  assert.ok(merged.some((item) => item.skillKey === "ai-storybook"));
 });

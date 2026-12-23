@@ -1,0 +1,63 @@
+{
+  "title": "月亮掉进了湖里",
+  "language": "zh-CN",
+  "actor": "fox",
+  "scenes": [
+    {
+      "narration": "小狐狸跑到湖边，忽然停住了。",
+      "place": "lake",
+      "action": "run",
+      "light": "night",
+      "focus": "moon"
+    },
+    {
+      "narration": "水里有个月亮，碎成了好多片！",
+      "place": "lake",
+      "action": "look",
+      "light": "night",
+      "focus": "reflection"
+    },
+    {
+      "narration": "它跳起来，想把月亮捞回去。",
+      "place": "lake",
+      "action": "jump",
+      "light": "night",
+      "focus": "reflection"
+    },
+    {
+      "narration": "可它越着急，水里的月亮就碎得越厉害。",
+      "place": "lake",
+      "action": "run",
+      "light": "night",
+      "focus": "reflection"
+    },
+    {
+      "narration": "一只萤火虫飞过来，在它鼻尖前停住了。",
+      "place": "lake",
+      "action": "wait",
+      "light": "night",
+      "focus": "firefly"
+    },
+    {
+      "narration": "小狐狸也一动不动。风停了，水面慢慢静了。",
+      "place": "lake",
+      "action": "wait",
+      "light": "night",
+      "focus": "reflection"
+    },
+    {
+      "narration": "看，月亮自己圆了回来！",
+      "place": "lake",
+      "action": "look",
+      "light": "night",
+      "focus": "reflection"
+    },
+    {
+      "narration": "它一抬头，天上那个月亮，也在对它笑呢。",
+      "place": "lake",
+      "action": "look",
+      "light": "night",
+      "focus": "moon"
+    }
+  ]
+}

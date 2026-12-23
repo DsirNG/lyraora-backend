@@ -31,6 +31,7 @@ export interface OwnedBlogPost {
   userId: number;
   title: string;
   summary: string;
+  status: number;
   contentInline: string | null;
   contentObjectKey: string | null;
   category: string;

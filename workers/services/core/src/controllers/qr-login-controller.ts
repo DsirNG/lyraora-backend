@@ -11,6 +11,7 @@ export interface QrLoginControllerDependencies {
   service: QrLoginService;
   qrImages: WechatLoginQrRepository;
   sessions: IdentitySessionService;
+  allowUnboundWechat?: boolean;
   resolveUser(request: Request): Promise<IdentityUser | Response>;
   createTokenResponse(user: IdentityUser): Promise<Response>;
   enforceRateLimit(request: Request, namespace: string, limit: number): Promise<Response | null>;
@@ -48,7 +49,9 @@ export async function handleQrLoginRequest(
     if (!/^[a-f0-9]{32}$/.test(ticket)) return apiError(400, "QR ticket is invalid");
     const user = await dependencies.resolveUser(request);
     if (user instanceof Response) return user;
-    if (!hasVerifiedPhoneAccess(user)) return apiError(403, "请先绑定手机号后再确认扫码登录");
+    if (!hasVerifiedPhoneAccess(user, { allowUnboundWechat: dependencies.allowUnboundWechat })) {
+      return apiError(403, "请先绑定手机号后再确认扫码登录");
+    }
     const confirmed = await dependencies.service.confirm(ticket, user.id);
     return confirmed
       ? success(null)
@@ -64,7 +67,7 @@ export async function handleQrLoginRequest(
     const userId = await dependencies.service.exchange(ticket, exchangeCode);
     if (userId === null) return apiError(400, "Login credential is invalid or already used");
     const user = await dependencies.sessions.findActiveUserById(userId);
-    return user && hasVerifiedPhoneAccess(user)
+    return user && hasVerifiedPhoneAccess(user, { allowUnboundWechat: dependencies.allowUnboundWechat })
       ? dependencies.createTokenResponse(user)
       : apiError(401, LOGIN_EXPIRED_MESSAGE);
   }

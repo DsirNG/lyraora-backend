@@ -8,6 +8,7 @@ import { fingerprintAccessToken, hasVerifiedPhoneAccess } from "./identity-auth-
 
 export interface IdentitySessionSettings {
   adminOnly?: boolean;
+  allowUnboundWechat?: boolean;
   jwtSecret?: string;
   refreshProtocolEnabled?: string;
   refreshEncryptionKey?: string;
@@ -192,7 +193,9 @@ export class IdentitySessionService {
     if (!claims) return { kind: "invalid" };
     const user = await this.sessions.findActiveUserById(Number(claims.sub));
     const tokenVersion = claims.ver === undefined ? 0 : claims.ver;
-    if (!user || (settings.adminOnly && user.role !== "ADMIN") || !hasVerifiedPhoneAccess(user) || !Number.isSafeInteger(tokenVersion)
+    if (!user || (settings.adminOnly && user.role !== "ADMIN")
+      || !hasVerifiedPhoneAccess(user, { allowUnboundWechat: settings.allowUnboundWechat })
+      || !Number.isSafeInteger(tokenVersion)
       || tokenVersion !== (user.authVersion ?? 0)) {
       return { kind: "invalid" };
     }
@@ -218,7 +221,9 @@ export class IdentitySessionService {
     const session = await this.sessions.findRefreshSession(parsed.sid);
     if (!session) return { kind: "invalid" };
     const user = await this.sessions.findActiveUserById(session.accountId);
-    if (!user || (settings.adminOnly && user.role !== "ADMIN") || !hasVerifiedPhoneAccess(user) || session.status !== "ACTIVE"
+    if (!user || (settings.adminOnly && user.role !== "ADMIN")
+      || !hasVerifiedPhoneAccess(user, { allowUnboundWechat: settings.allowUnboundWechat })
+      || session.status !== "ACTIVE"
       || Date.parse(session.expiresAt) <= this.now()) {
       return { kind: "invalid" };
     }

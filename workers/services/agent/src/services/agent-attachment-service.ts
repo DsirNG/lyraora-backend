@@ -52,17 +52,18 @@ export class AgentAttachmentService {
     private readonly converter?: AgentDocumentConverter,
   ) {}
 
-  async upload(userId: number, file: { name: string; type: string; size: number; bytes: Uint8Array }, signal?: AbortSignal, origin?: "sandbox"): Promise<AgentAttachmentReference> {
+  async upload(userId: number, file: { name: string; type: string; size: number; bytes: Uint8Array }, signal?: AbortSignal, origin?: "sandbox" | "storybook"): Promise<AgentAttachmentReference> {
     signal?.throwIfAborted();
     if (!Number.isSafeInteger(userId) || userId <= 0) throw new AgentAttachmentError("用户身份无效", 401);
     if (file.size <= 0 || file.bytes.byteLength !== file.size) throw new AgentAttachmentError("附件不能为空");
     if (file.size > MAX_BYTES) throw new AgentAttachmentError("单个附件不能超过20MB", 413);
     const name = file.name.trim().slice(0, MAX_NAME_LENGTH) || "attachment";
     const extension = name.toLowerCase().split(".").at(-1) ?? "";
+    const movie = origin === "storybook" && extension === "mp4" && file.type === "video/mp4";
     const sandboxZip = origin === "sandbox" && extension === "zip" && file.type === "application/zip";
     // Managed storage owns the purpose whitelist; retain defaults for legacy OSS.
     if (!name.includes(".") || !/^[a-z0-9]{1,20}$/.test(extension)
-      || (!this.storage.usesConfiguredFileRules && !sandboxZip && !ALLOWED_EXTENSIONS.has(extension))) {
+      || (!this.storage.usesConfiguredFileRules && !movie && !sandboxZip && !ALLOWED_EXTENSIONS.has(extension))) {
       throw new AgentAttachmentError("暂不支持该附件格式");
     }
     const contentType = file.type.trim().slice(0, 120) || "application/octet-stream";

@@ -13,6 +13,7 @@ export interface PlatformBlogSyncPort {
     delivery?: SyncDelivery;
     /** 已同步过时原地覆盖，只有草稿形态支持。 */
     force?: boolean;
+    includeSourceLink?: boolean;
   }): Promise<{
     platform: SyncableBlogPlatform;
     externalId: string;

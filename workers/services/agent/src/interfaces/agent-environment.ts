@@ -12,6 +12,8 @@ export interface AgentRunQueueProducer {
 }
 
 export interface AgentEnvironment extends ServiceEnvironment, AgentModelEnvironment, AgentImageModelEnvironment, AgentWebResearchEnvironment, ContentAgentPublicationEnvironment {
+  STORYBOOK_SERVICE_URL?: string;
+  STORYBOOK_SERVICE_TOKEN?: string;
   SCULTA_SERVICE_URL?: string;
   SCULTA_SERVICE_TOKEN?: string;
   SCULTA_SERVICE?: import("@dinqor/worker-runtime").WorkerServiceBinding;

@@ -20,8 +20,9 @@ export interface PlatformMcpBlogPort {
 export interface PlatformMcpPublicationPort {
   sync(input: {
     userId: number; postId: number; platform: "csdn" | "juejin" | "wechat_mp";
-    categoryId?: string | null; tagIds?: string[] | null; force?: boolean;
-  }): Promise<{ platform: "csdn" | "juejin" | "wechat_mp"; externalId: string; url: string | null }>;
+    categoryId?: string | null; tagIds?: string[] | null; force?: boolean; includeSourceLink?: boolean;
+    delivery?: "draft" | "published";
+  }): Promise<{ platform: "csdn" | "juejin" | "wechat_mp"; externalId: string; url: string | null; delivery?: "draft" | "published" }>;
 }
 
 export interface PlatformMcpBillingPort {

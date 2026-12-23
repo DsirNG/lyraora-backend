@@ -64,7 +64,7 @@ export class ExternalPublicationService {
       tagIds?: string[] | null;
       delivery?: "draft" | "published";
     } = {},
-    options: { force?: boolean; recoveredDraftId?: string; requestedPicture?: { appId: string; title: string; caption: string; assetIds: number[] } } = {},
+    options: { includeSourceLink?: boolean; force?: boolean; recoveredDraftId?: string; requestedPicture?: { appId: string; title: string; caption: string; assetIds: number[] } } = {},
   ): Promise<BlogSyncResult> {
     this.validate(userId, postId, platform);
     const force = options.force === true;
@@ -73,7 +73,8 @@ export class ExternalPublicationService {
       throw new ExternalPublicationError(400, "CSDN 重复同步会新增一篇公开文章，暂不支持原地更新", "FORCE_SYNC_UNSUPPORTED");
     }
     const existing = await this.repository.findSucceeded(userId, postId, platform);
-    if (existing && !force) return existing;
+    const includeSourceLink = options.includeSourceLink === true && (platform === "csdn" || platform === "juejin");
+    if (existing && !force && !includeSourceLink) return existing;
     if (platform === "wechat_mp" && existing?.delivery === "published") {
       throw new ExternalPublicationError(409, "已发布的微信文章不能覆盖为草稿", "WECHAT_ALREADY_PUBLISHED");
     }
@@ -89,6 +90,11 @@ export class ExternalPublicationService {
 
     const post = await this.repository.findOwnedPost(userId, postId);
     if (!post) throw new ExternalPublicationError(404, "文章不存在", "POST_NOT_FOUND");
+
+    if (includeSourceLink && post.status !== 1) {
+      throw new ExternalPublicationError(409, "请先在本站公开文章，或取消勾选附加原文链接", "SOURCE_POST_NOT_PUBLIC");
+    }
+    if (existing && !force) return existing;
 
     const now = this.now();
     const nowText = now.toISOString();
@@ -130,6 +136,12 @@ export class ExternalPublicationService {
       if (content === null) throw new ExternalPublicationError(422, "文章正文不可用", "POST_CONTENT_MISSING", false);
       let picture;
       const requested = options.requestedPicture;
+      if (includeSourceLink) {
+        const url = `https://www.lyraora.com/blog/${post.id}`;
+        if (!content.includes(`(${url})`)) {
+          content += `\n\n---\n\n本文首发于 [Lyraora](https://www.lyraora.com/)，欢迎访问本站阅读更多文章。\n\n[阅读原文](${url})`;
+        }
+      }
       const images = platform === "wechat_mp" ? extractImagesFromMarkdown(content) : [];
       const caption = platform === "wechat_mp" ? extractPictureCaption(content, true) : "";
       if (platform === "wechat_mp" && (post.pictureAppId || requested || detectPostType(content, images, caption) === "picture")) {

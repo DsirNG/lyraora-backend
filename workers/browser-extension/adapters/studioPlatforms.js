@@ -268,8 +268,8 @@ async function syncDouyinImageText(article, { mode = "draft", onProgress, signal
     throw new Error("抖音图文模式需要文章至少包含 1 张图片，请切换为「长文」模式或先添加图片");
   }
 
-  onProgress?.({ stage: "opening_editor", message: "正在打开抖音发布图文页面…" });
-  const createdTab = await chrome.tabs.create({ url: DOUYIN_IMAGE_UPLOAD_PAGE, active: true });
+  onProgress?.({ stage: "opening_editor", message: "正在后台打开抖音发布图文页面…" });
+  const createdTab = await chrome.tabs.create({ url: DOUYIN_IMAGE_UPLOAD_PAGE, active: false });
   const tabId = createdTab.id;
   try {
     await waitForTabComplete(tabId, 30000);
@@ -280,7 +280,18 @@ async function syncDouyinImageText(article, { mode = "draft", onProgress, signal
       checkDouyinAbort(signal);
       const check = await runInTab(tabId, () => {
         const inputs = [...document.querySelectorAll('input[type="file"]')];
-        const imgInput = inputs.find((el) => /image/i.test(el.accept || "")) || inputs[0];
+        const isVideoOnly = (el) => /video/i.test(el.accept || "") && !/image|jpe?g|png/i.test(el.accept || "");
+        const isCoverInput = (el) => {
+          let cur = el.parentElement;
+          for (let depth = 0; cur && depth < 6; depth += 1, cur = cur.parentElement) {
+            const text = (cur.textContent || "").trim();
+            if (text.includes("封面设置") || text.includes("选择一张图片作为封面")) return true;
+          }
+          return false;
+        };
+        const imgInput = inputs.find((el) => !isVideoOnly(el) && !isCoverInput(el) && el.multiple)
+          || inputs.find((el) => !isVideoOnly(el) && !isCoverInput(el) && /image|jpe?g|png/i.test(el.accept || ""))
+          || inputs.find((el) => !isVideoOnly(el) && !isCoverInput(el));
         if (!imgInput) return { ready: false };
         window.__dinqorPendingFiles = [];
         return { ready: true };
@@ -348,34 +359,170 @@ async function syncDouyinImageText(article, { mode = "draft", onProgress, signal
       const file = validFiles[i];
       await runInTab(
         tabId,
-        (name, mimeType, base64) => {
+        async (name, mimeType, base64) => {
           const bin = atob(base64);
           const bytes = new Uint8Array(bin.length);
           for (let k = 0; k < bin.length; k += 1) bytes[k] = bin.charCodeAt(k);
+          const lowerMime = String(mimeType || "").toLowerCase().split(";")[0].trim();
+          let finalFile = null;
+          // Douyin image-text uploader reliably accepts JPEG/PNG; transcode WebP/AVIF/GIF/unknown via canvas.
+          if (lowerMime === "image/jpeg" || lowerMime === "image/jpg" || lowerMime === "image/png") {
+            const normalizedMime = lowerMime === "image/jpg" ? "image/jpeg" : lowerMime;
+            finalFile = new File([bytes], name, { type: normalizedMime });
+          } else {
+            try {
+              const rawBlob = new Blob([bytes], { type: lowerMime || "image/jpeg" });
+              const bitmap = await createImageBitmap(rawBlob);
+              const canvas = document.createElement("canvas");
+              canvas.width = bitmap.width;
+              canvas.height = bitmap.height;
+              const ctx = canvas.getContext("2d");
+              ctx.fillStyle = "#ffffff";
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              ctx.drawImage(bitmap, 0, 0);
+              bitmap.close?.();
+              const jpegBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+              if (jpegBlob) {
+                const jpgName = name.replace(/\.[^.]+$/, "") + ".jpg";
+                finalFile = new File([jpegBlob], jpgName, { type: "image/jpeg" });
+              }
+            } catch {
+              // Fall back to original bytes if canvas transcoding is unavailable.
+            }
+          }
+          if (!finalFile) {
+            finalFile = new File([bytes], name, { type: lowerMime || "image/jpeg" });
+          }
           if (!Array.isArray(window.__dinqorPendingFiles)) window.__dinqorPendingFiles = [];
-          window.__dinqorPendingFiles.push(new File([bytes], name, { type: mimeType }));
+          window.__dinqorPendingFiles.push(finalFile);
         },
         [file.name, file.mimeType, file.base64],
       );
     }
 
     checkDouyinAbort(signal);
+    const baseline = await runInTab(tabId, () => {
+      const countPreviews = () =>
+        document.querySelectorAll(
+          'img[src^="blob:"], [class*="upload"] img[src^="http"], [class*="preview"] img, [class*="image-list"] img, [class*="pic"] img[src^="blob:"]',
+        ).length;
+      const hasEmptyPrompt = () =>
+        [...document.querySelectorAll("div, span, p")].some((el) => {
+          const text = (el.textContent || "").trim();
+          if (!text.includes("或直接将图片文件拖入此区域")) return false;
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        });
+      return { previewCount: countPreviews(), hadEmptyPrompt: hasEmptyPrompt() };
+    }).catch(() => ({ previewCount: 0, hadEmptyPrompt: true }));
+
     const triggered = await runInTab(tabId, () => {
       const inputs = [...document.querySelectorAll('input[type="file"]')];
-      const imgInput = inputs.find((el) => /image/i.test(el.accept || "")) || inputs[0];
+      const isVideoOnly = (el) => /video/i.test(el.accept || "") && !/image|jpe?g|png/i.test(el.accept || "");
+      const isCoverInput = (el) => {
+        let cur = el.parentElement;
+        for (let depth = 0; cur && depth < 6; depth += 1, cur = cur.parentElement) {
+          const text = (cur.textContent || "").trim();
+          if (text.includes("封面设置") || text.includes("选择一张图片作为封面")) return true;
+        }
+        return false;
+      };
+      const isInDropArea = (el) => {
+        let cur = el.parentElement;
+        for (let depth = 0; cur && depth < 8; depth += 1, cur = cur.parentElement) {
+          const text = (cur.textContent || "").trim();
+          if (text.includes("拖入此区域") || text.includes("上传图文") || text.includes("上传图片")) {
+            const rect = cur.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) return true;
+          }
+        }
+        return false;
+      };
+      const candidates = inputs.filter((el) => !isVideoOnly(el) && !isCoverInput(el));
+      const imgInput =
+        candidates.find((el) => el.multiple && isInDropArea(el)) ||
+        candidates.find((el) => isInDropArea(el)) ||
+        candidates.find((el) => el.multiple && /image|jpe?g|png/i.test(el.accept || "")) ||
+        candidates.find((el) => el.multiple) ||
+        candidates.find((el) => /image|jpe?g|png/i.test(el.accept || "")) ||
+        candidates[0];
       if (!imgInput || !Array.isArray(window.__dinqorPendingFiles) || window.__dinqorPendingFiles.length === 0) {
         return { ok: false, error: "上传控件不可用" };
       }
       const dt = new DataTransfer();
       for (const f of window.__dinqorPendingFiles) dt.items.add(f);
-      window.__dinqorPendingFiles = [];
-      imgInput.files = dt.files;
+      const filesSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "files")?.set;
+      if (filesSetter) filesSetter.call(imgInput, dt.files);
+      else imgInput.files = dt.files;
+      imgInput._valueTracker?.setValue?.("");
       imgInput.dispatchEvent(new Event("input", { bubbles: true }));
       imgInput.dispatchEvent(new Event("change", { bubbles: true }));
       return { ok: true, count: dt.files.length };
     });
     if (!triggered?.ok) {
       throw new Error(triggered?.error || "向抖音图文页注入图片失败");
+    }
+
+    const checkUploadAccepted = async (attempts = 7) => {
+      for (let i = 0; i < attempts; i += 1) {
+        checkDouyinAbort(signal);
+        const state = await runInTab(
+          tabId,
+          (baseCount, hadEmpty) => {
+            const previewCount = document.querySelectorAll(
+              'img[src^="blob:"], [class*="upload"] img[src^="http"], [class*="preview"] img, [class*="image-list"] img, [class*="pic"] img[src^="blob:"]',
+            ).length;
+            const emptyPromptVisible = [...document.querySelectorAll("div, span, p")].some((el) => {
+              const text = (el.textContent || "").trim();
+              if (!text.includes("或直接将图片文件拖入此区域")) return false;
+              const rect = el.getBoundingClientRect();
+              return rect.width > 0 && rect.height > 0;
+            });
+            const hasUploadingText = (document.body?.innerText || "").includes("上传中");
+            return {
+              accepted: previewCount > baseCount || (hadEmpty && !emptyPromptVisible) || hasUploadingText,
+              previewCount,
+              emptyPromptVisible,
+            };
+          },
+          [baseline?.previewCount ?? 0, Boolean(baseline?.hadEmptyPrompt)],
+        ).catch(() => null);
+        if (state?.accepted) return true;
+        await delay(500);
+      }
+      return false;
+    };
+
+    let imagesAccepted = await checkUploadAccepted(7);
+    if (!imagesAccepted) {
+      // Fallback: dispatch synthetic DragEvent("drop") onto the visible upload drop zone.
+      await runInTab(tabId, () => {
+        if (!Array.isArray(window.__dinqorPendingFiles) || window.__dinqorPendingFiles.length === 0) return false;
+        const dropTarget = [...document.querySelectorAll("div, section, label")].find((el) => {
+          const text = (el.textContent || "").trim();
+          if (!text.includes("拖入此区域") && !text.includes("点击上传")) return false;
+          const rect = el.getBoundingClientRect();
+          return rect.width >= 120 && rect.height >= 120;
+        });
+        if (!dropTarget) return false;
+        const dt = new DataTransfer();
+        for (const f of window.__dinqorPendingFiles) dt.items.add(f);
+        for (const type of ["dragenter", "dragover", "drop"]) {
+          const evt = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt });
+          dropTarget.dispatchEvent(evt);
+        }
+        return true;
+      }).catch(() => false);
+      imagesAccepted = await checkUploadAccepted(12);
+    }
+
+    await runInTab(tabId, () => {
+      window.__dinqorPendingFiles = [];
+    }).catch(() => {});
+
+    if (!imagesAccepted) {
+      await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+      throw new Error("抖音图文页面未能接收上传图片，请检查已打开的抖音发布页或手动拖入图片后重试");
     }
 
     onProgress?.({ stage: "saving_draft", message: "正在等待抖音图文编辑页就绪并填充标题与文案…" });
@@ -432,6 +579,8 @@ async function syncDouyinImageText(article, { mode = "draft", onProgress, signal
       await delay(1500);
       const res = await clickDouyinActionButton(tabId, "发布", { maxAttempts: 60, signal });
       if (res.clicked) {
+        await delay(1500);
+        await chrome.tabs.remove(tabId).catch(() => {});
         return {
           ok: true,
           deliveryMode: "editor_published",
@@ -444,6 +593,8 @@ async function syncDouyinImageText(article, { mode = "draft", onProgress, signal
       await delay(1200);
       const res = await clickDouyinActionButton(tabId, "暂存离开", { maxAttempts: 40, signal });
       if (res.clicked) {
+        await delay(1500);
+        await chrome.tabs.remove(tabId).catch(() => {});
         return {
           ok: true,
           deliveryMode: "editor_draft",
@@ -454,6 +605,7 @@ async function syncDouyinImageText(article, { mode = "draft", onProgress, signal
     }
 
     const finalTab = await chrome.tabs.get(tabId).catch(() => null);
+    await chrome.tabs.update(tabId, { active: true }).catch(() => {});
     return {
       ok: true,
       deliveryMode: "editor_autofill",

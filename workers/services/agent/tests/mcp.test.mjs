@@ -138,7 +138,7 @@ test("MCP HTTP mapper performs a Streamable HTTP handshake and carries the negot
       { name: "lookup", description: "lookup text", inputSchema: { type: "object", properties: { q: { type: "string" } } } },
     ] } });
   });
-  const mapper = new McpHttpClientMapper({});
+  const mapper = new McpHttpClientMapper();
   const server = { id: 4, endpointUrl: "https://mcp.example/tools" };
   const tools = await mapper.listTools(server, { Authorization: "Bearer encrypted-header-value" });
   assert.deepEqual(tools, [{ name: "lookup", description: "lookup text", inputSchema: { type: "object", properties: { q: { type: "string" } } } }]);
@@ -158,7 +158,7 @@ test("MCP HTTP mapper refuses redirects and private literal destinations before 
     remoteCalls += 1;
     return new Response(null, { status: 302, headers: { location: "http://127.0.0.1/admin" } });
   });
-  const mapper = new McpHttpClientMapper({});
+  const mapper = new McpHttpClientMapper();
   await assert.rejects(mapper.listTools({ id: 4, endpointUrl: "https://mcp.example/tools" }, {}), /重定向已拒绝/);
   assert.equal(remoteCalls, 1);
   await assert.rejects(mapper.listTools({ id: 5, endpointUrl: "https://127.0.0.1/tools" }, {}), /非公网/);

@@ -17,6 +17,7 @@ function fixture() {
   const calls = [];
   const principalByToken = new Map([
     ["full", { userId: 22, clientId: "client-a", scopes: ["blog:write", "blog:read", "csdn:publish", "csdn:status", "csdn:authorize", "wechat_mp:status", "wechat_mp:publish"] }],
+    ["publisher", { userId: 22, clientId: "publisher", scopes: ["csdn:publish", "juejin:publish","blog:write","publish:dual"] }],
     ["read", { userId: 23, clientId: "client-b", scopes: ["blog:read"] }],
     ["wechat_status", { userId: 24, clientId: "client-c", scopes: ["wechat_mp:status"] }],
   ]);
@@ -489,4 +490,44 @@ test("catalog discovery works for write clients and missing category never deliv
   for (const name of ["sync_wechat_pictures_to_draft","create_draft","publish_post","publish_article_to_wechat_mp"]) {
     await assert.rejects(service.call("/mcp",owner,2,name,{title:"Test",caption:"Body",content:"Body",assetIds:[7]}), /list_categories/);
   }
+});
+
+test("MCP source links are independent of destination delivery", async () => {
+  for (const [platform, delivery] of [["csdn", "draft"], ["juejin", "published"]]) {
+    const { calls, oauth, service } = fixture();
+    const path = "/api/mcp/" + platform;
+    const name = "sync_post_to_" + platform;
+    const list = await handleMcpTransportRequest(request(path, "tools/list", 1, {}, "publisher"), oauth, service);
+    const tool = (await list.json()).result.tools.find((item) => item.name === name);
+    assert.equal(tool.inputSchema.properties.includeSourceLink.default, false);
+    for (const args of [{ includeSourceLink: "true" }, { delivery: "invalid" }]) {
+      const bad = await handleMcpTransportRequest(request(path, "tools/call", 2, {
+        name, arguments: { postId: 88, ...args },
+      }, "publisher"), oauth, service);
+      assert.equal((await bad.json()).result.isError, true);
+    }
+    assert.deepEqual(calls, []);
+    const response = await handleMcpTransportRequest(request(path, "tools/call", 3, {
+      name, arguments: { postId: 88, includeSourceLink: true, delivery },
+    }, "publisher"), oauth, service);
+    assert.equal((await response.json()).result.structuredContent.delivery, delivery);
+    const input = calls.find(([key]) => key === "sync")[1];
+    assert.equal(input.includeSourceLink, true);
+    assert.equal(input.delivery, delivery);
+  }
+});
+
+test("Content MCP mapper sends the link flag and returns actual delivery", async () => {
+  const { ContentMcpMapper } = await import("../.test-build/mappers/content-mcp-mapper.js");
+  let sent;
+  const mapper = new ContentMcpMapper({
+    CONTENT_AUTOMATION_SERVICE_URL: "https://content.test", CONTENT_AUTOMATION_SERVICE_TOKEN: "test",
+  }, async (_, init) => {
+    sent = JSON.parse(init.body);
+    return Response.json({ platform: "csdn", externalId: "receipt", delivery: "draft" });
+  });
+  const receipt = await mapper.sync({ userId: 22, postId: 88, platform: "csdn", includeSourceLink: true, delivery: "draft" });
+  assert.equal(sent.includeSourceLink, true);
+  assert.equal(sent.delivery, "draft");
+  assert.equal(receipt.delivery, "draft");
 });

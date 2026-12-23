@@ -179,10 +179,10 @@ export class D1AgentRunMapper implements AgentTurnRepository {
       ORDER BY m.id DESC LIMIT 1`).bind(userId,conversationId)
       .first<{messageId:number;framework:string;kind:string;version:number}>();
     if (!row) return;
-    const kind = row.framework === "Sculta" || row.framework === "LyraForm 3D" ? "model_3d" : row.kind;
-    if (kind !== "model_3d" && kind !== "gallery" && kind !== "document" && kind !== "presentation" && kind !== "code") return;
+    const kind = row.framework === "AI Storybook" ? "storybook" : row.framework === "Sculta" || row.framework === "LyraForm 3D" ? "model_3d" : row.kind;
+    if (kind !== "storybook" && kind !== "model_3d" && kind !== "gallery" && kind !== "document" && kind !== "presentation" && kind !== "code") return;
     const editors = {
-      model_3d:["generate_3d_model"], gallery:["update_gallery","list_conversation_media"],
+      storybook:["edit_storybook"], model_3d:["generate_3d_model"], gallery:["update_gallery","list_conversation_media"],
       document:["generate_document","run_python"], presentation:["get_presentation","revise_presentation_slide"],
       code:["emit_artifact"],
     };
@@ -198,6 +198,16 @@ export class D1AgentRunMapper implements AgentTurnRepository {
       GROUP BY i.tool_name ORDER BY MAX(i.id) DESC LIMIT 6`)
       .bind(userId,conversationId,runVersion-4,runVersion-1).all<{name:string}>();
     return rows.results.map(row=>row.name);
+  }
+
+  async latestStorybook(userId:number, conversationId:number) {
+    const row=await this.db.prepare(`SELECT m.id AS base,json_extract(m.content,'$.story') AS content
+      FROM agent_message m JOIN agent_conversation c ON c.id=m.conversation_id
+      WHERE c.user_id=? AND c.id=? AND m.kind='artifact' AND json_valid(m.content)
+        AND json_extract(m.content,'$.framework')='AI Storybook'
+        AND json_extract(m.content,'$.files[0].language')='mp4'
+      ORDER BY m.id DESC LIMIT 1`).bind(userId,conversationId).first<{base:number;content:string}>();
+    return row ?? undefined;
   }
 
   async latestModel(userId:number, conversationId:number) {

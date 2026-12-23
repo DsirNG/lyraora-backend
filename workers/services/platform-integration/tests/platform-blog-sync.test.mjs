@@ -52,12 +52,13 @@ test("public sync forwards the delivery and force chosen in the modal", async ()
   });
   for (const platform of ["csdn", "juejin", "wechat_mp"]) {
     const response = await handlePlatformBlogSyncRequest(request(`/api/blog/posts/81/sync/${platform}`, {
-      body: { delivery: "draft", force: true },
+      body: { delivery: "draft", force: true, includeSourceLink: true },
     }), service);
     assert.equal(response.status, 200);
     const payload = await response.json();
     assert.equal(payload.data.delivery, "draft");
   }
+  assert.deepEqual(calls.map((call) => call.includeSourceLink), [true, true, undefined]);
   // 三个平台都要带，不能只对掘金解析 body。
   assert.deepEqual(calls.map((call) => [call.platform, call.delivery, call.force]), [
     ["csdn", "draft", true],
@@ -116,12 +117,12 @@ test("Content publication mapper carries delivery and force into the ledger call
     });
   });
   const result = await mapper.sync({
-    userId: 42, postId: 81, platform: "juejin", delivery: "draft", force: true,
+    userId: 42, postId: 81, platform: "juejin", delivery: "draft", force: true, includeSourceLink: true,
   });
   // 形态要从下游带回来，前端靠它判断这次落的是草稿还是已发布。
   assert.equal(result.delivery, "draft");
   assert.deepEqual(JSON.parse(requests[0].init.body), {
-    userId: 42, postId: 81, delivery: "draft", force: true,
+    userId: 42, postId: 81, delivery: "draft", force: true, includeSourceLink: true,
   });
 
   const plain = await new ContentBlogPublicationMapper(env, async (url, init) => {

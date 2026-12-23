@@ -189,6 +189,36 @@ test("new email login holds pending identity until SMS phone binding, then creat
 
 test("phone-registered primary account U100 links new WeChat and new email after explicit confirmation and shares points", async (t) => {
   const h = createTestHarness(t);
+  h.env.RUNTIME_SETTINGS_ENABLED = "true";
+  h.env.RUNTIME_SETTINGS_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+  h.db.sqlite.exec(`
+    INSERT INTO sys_user (id, username, email, nickname, role, status)
+    VALUES (999, 'admin-toggle', 'admin-toggle@example.com', 'Admin', 'ADMIN', 1);
+  `);
+  const adminToken = await signJwtToken("999", jwtSecret, { role: "ADMIN", ver: 0, type: "access" }, 600);
+  const currentSettings = await (await h.call("/api/admin/settings/core/all", { token: adminToken })).json();
+  const enableBindRes = await h.call("/api/admin/settings/core/all", {
+    method: "PUT",
+    token: adminToken,
+    body: {
+      revision: currentSettings.data.revision,
+      values: {
+        WECHAT_MINIAPP_APP_ID: "wx-app-id",
+        WECHAT_MINIAPP_APP_SECRET: "wx-app-secret",
+        WECHAT_MINIAPP_PHONE_BIND_REQUIRED: "true",
+        ALIYUN_PNVS_ENABLED: "true",
+        ALIYUN_PNVS_ACCESS_KEY_ID: "ak-id",
+        ALIYUN_PNVS_ACCESS_KEY_SECRET: "ak-secret",
+        ALIYUN_PNVS_SIGN_NAME: "Lyraora",
+        ALIYUN_PNVS_TEMPLATE_CODE: "100001",
+        ALIYUN_PNVS_PRIVACY_URL: "https://dinqor.cn/privacy",
+        ALIYUN_PNVS_TERMS_URL: "https://dinqor.cn/terms",
+      },
+      reset: [],
+    },
+  });
+  assert.equal(enableBindRes.status, 200);
+  h.db.sqlite.exec("DELETE FROM sys_user WHERE id = 999;");
 
   // 1. Register U100 via SMS phone login.
   const sms1 = await (await h.call("/api/auth/sms/send", {
@@ -200,7 +230,7 @@ test("phone-registered primary account U100 links new WeChat and new email after
     body: { phone: "13900139222", code: "123456", challenge: sms1.data.challenge, consent: true },
   })).json();
   assert.ok(u100Login.data.accessToken);
-  const u100Id = h.db.sqlite.prepare("SELECT id FROM sys_user").get().id;
+  const u100Id = h.db.sqlite.prepare("SELECT id FROM sys_user WHERE role = 'USER'").get().id;
 
   // Advance SMS window by clearing challenge/limit rows for deterministic next send on same phone.
   h.db.sqlite.exec("DELETE FROM auth_sms_challenge; DELETE FROM auth_sms_limit;");
@@ -383,4 +413,91 @@ test("existing unbound account binds an unused phone, rejects colliding phones, 
   assert.ok(payload.data.accessToken);
   assert.equal(payload.data.userInfo.email, "legacy@example.com");
   assert.equal(payload.data.userInfo.phoneMasked, "136****6200");
+});
+
+test("admin toggle WECHAT_MINIAPP_PHONE_BIND_REQUIRED defaults to false and controls whether mini-program login requires phone binding", async (t) => {
+  const h = createTestHarness(t);
+  h.env.RUNTIME_SETTINGS_ENABLED = "true";
+  h.env.RUNTIME_SETTINGS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
+  h.db.sqlite.exec(`
+    INSERT INTO sys_user (id, username, email, nickname, role, status)
+    VALUES (1, 'admin', 'admin@example.com', 'Admin', 'ADMIN', 1),
+           (300, 'emailonly@example.com', 'emailonly@example.com', 'EmailOnly', 'USER', 1);
+  `);
+  const adminToken = await signJwtToken("1", jwtSecret, { role: "ADMIN", ver: 0, type: "access" }, 600);
+
+  // 1. Admin wechat settings section exposes WECHAT_MINIAPP_PHONE_BIND_REQUIRED defaulting to "false".
+  const viewRes = await h.call("/api/admin/settings/core/wechat", { token: adminToken });
+  assert.equal(viewRes.status, 200);
+  const viewBody = await viewRes.json();
+  const toggleField = viewBody.data.fields.find((f) => f.key === "WECHAT_MINIAPP_PHONE_BIND_REQUIRED");
+  assert.ok(toggleField, "wechat section must expose WECHAT_MINIAPP_PHONE_BIND_REQUIRED");
+  assert.equal(toggleField.type, "boolean");
+  assert.equal(toggleField.value, "false");
+
+  // Save WeChat app credentials while keeping phone binding OFF (default).
+  const initRes = await h.call("/api/admin/settings/core/wechat", {
+    method: "PUT",
+    token: adminToken,
+    body: {
+      revision: viewBody.data.revision,
+      values: {
+        WECHAT_MINIAPP_APP_ID: "wx-app-id",
+        WECHAT_MINIAPP_APP_SECRET: "wx-app-secret",
+        WECHAT_MINIAPP_PHONE_BIND_REQUIRED: "false",
+      },
+      reset: [],
+    },
+  });
+  assert.equal(initRes.status, 200);
+  const initBody = await initRes.json();
+
+  // 2. With default OFF, new WeChat user logs in directly without phone binding and receives formal tokens.
+  h.setWechatOpenId("openid-no-phone-toggle");
+  const wxLoginRes = await h.call("/api/auth/wechat-login", {
+    method: "POST",
+    body: { code: "wx-code-direct" },
+  });
+  assert.equal(wxLoginRes.status, 200);
+  const wxLogin = await wxLoginRes.json();
+  assert.equal(wxLogin.data.pendingPhoneBind, false);
+  assert.ok(wxLogin.data.accessToken);
+  assert.ok(wxLogin.data.refreshToken);
+
+  // 3. Resulting token works for /api/auth/me and /api/auth/refresh.
+  const meRes = await h.call("/api/auth/me", { token: wxLogin.data.accessToken });
+  assert.equal(meRes.status, 200);
+  const refreshRes = await h.call("/api/auth/refresh", {
+    method: "POST",
+    body: { refreshToken: wxLogin.data.refreshToken },
+  });
+  assert.equal(refreshRes.status, 200);
+
+  // 4. Email-only unbound users are still blocked (toggle only applies to WeChat mini-program login).
+  const emailOnlyToken = await signJwtToken("300", jwtSecret, { role: "USER", ver: 0, type: "access" }, 600);
+  const emailMeRes = await h.call("/api/auth/me", { token: emailOnlyToken });
+  assert.equal(emailMeRes.status, 401);
+
+  // 5. Admin turns mandatory phone binding ON -> unbound WeChat login requires phone binding.
+  const enableRes = await h.call("/api/admin/settings/core/wechat", {
+    method: "PUT",
+    token: adminToken,
+    body: {
+      revision: initBody.data.revision,
+      values: {
+        WECHAT_MINIAPP_PHONE_BIND_REQUIRED: "true",
+      },
+      reset: [],
+    },
+  });
+  assert.equal(enableRes.status, 200);
+
+  const blockedMeRes = await h.call("/api/auth/me", { token: wxLogin.data.accessToken });
+  assert.equal(blockedMeRes.status, 401);
+  const blockedLogin = await (await h.call("/api/auth/wechat-login", {
+    method: "POST",
+    body: { code: "wx-code-direct-2" },
+  })).json();
+  assert.equal(blockedLogin.data.pendingPhoneBind, true);
+  assert.ok(blockedLogin.data.pendingBindToken);
 });

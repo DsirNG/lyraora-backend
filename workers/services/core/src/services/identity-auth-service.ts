@@ -11,12 +11,23 @@ export async function fingerprintAccessToken(token: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function hasVerifiedPhoneAccess(user: IdentityUser): boolean {
-  return Boolean(user.phoneHash) || user.role === "ADMIN";
+export interface PhoneAccessOptions {
+  allowUnboundWechat?: boolean | (() => Promise<boolean>);
+}
+
+export function hasVerifiedPhoneAccess(
+  user: IdentityUser,
+  options: { allowUnboundWechat?: boolean } = {},
+): boolean {
+  if (Boolean(user.phoneHash) || user.role === "ADMIN") return true;
+  return Boolean(options.allowUnboundWechat && user.openid);
 }
 
 export class IdentityAuthService {
-  constructor(private readonly identities: IdentityRepository) {}
+  constructor(
+    private readonly identities: IdentityRepository,
+    private readonly options: PhoneAccessOptions = {},
+  ) {}
 
   async authenticateAccessToken(
     token: string,
@@ -34,10 +45,17 @@ export class IdentityAuthService {
       Date.now(),
     );
     const tokenVersion = claims.ver === undefined ? 0 : claims.ver;
-    if (!user || user.status !== 1 || !hasVerifiedPhoneAccess(user)
+    if (!user || user.status !== 1
       || !Number.isSafeInteger(tokenVersion)
       || tokenVersion !== (user.authVersion ?? 0)) {
       return { kind: "invalid" };
+    }
+    if (!hasVerifiedPhoneAccess(user)) {
+      if (!user.openid) return { kind: "invalid" };
+      const allow = typeof this.options.allowUnboundWechat === "function"
+        ? await this.options.allowUnboundWechat()
+        : Boolean(this.options.allowUnboundWechat);
+      if (!allow) return { kind: "invalid" };
     }
     return { kind: "authenticated", user };
   }

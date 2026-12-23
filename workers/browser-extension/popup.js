@@ -219,7 +219,7 @@ async function refreshStatuses(forceRefresh = false) {
 }
 
 async function openOrFocusDinqorUrl(targetPath) {
-  const targetUrl = `https://lyraora.com${targetPath}`;
+  const targetUrl = `https://www.lyraora.com${targetPath}`;
   try {
     const tabs = await chrome.tabs.query({ url: ["https://lyraora.com/*", "https://www.lyraora.com/*", "https://dinqor.cn/*", "https://www.dinqor.cn/*"] });
     const existing = tabs.find((t) => Number.isInteger(t.id));

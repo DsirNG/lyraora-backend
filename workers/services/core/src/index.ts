@@ -160,6 +160,7 @@ interface CoreEnvironment extends ServiceEnvironment, SmsLoginSettings, ConfigCe
   WECHAT_MINIAPP_LOGIN_PAGE?: string;
   WECHAT_MINIAPP_ENV_VERSION?: string;
   WECHAT_MINIAPP_CODE2SESSION_URL?: string;
+  WECHAT_MINIAPP_PHONE_BIND_REQUIRED?: string;
   WECHAT_CREDENTIAL_ENCRYPTION_KEY?: string;
   MODEL_PROVIDER_ENCRYPTION_KEY?: string;
   AUTHENTICATOR_ENCRYPTION_KEY?: string;
@@ -195,6 +196,7 @@ function configuredPositiveInteger(value: string | undefined, fallback: number):
 function refreshSettings(env: CoreEnvironment) {
   return {
     jwtSecret: env.JWT_SECRET,
+    allowUnboundWechat: env.WECHAT_MINIAPP_PHONE_BIND_REQUIRED !== "true",
     refreshProtocolEnabled: env.AUTH_REFRESH_PROTOCOL_ENABLED,
     refreshEncryptionKey: env.AUTH_REFRESH_ENCRYPTION_KEY,
     accessTtlSeconds: env.JWT_ACCESS_TTL_SECONDS,
@@ -227,12 +229,22 @@ async function enforceAuthLimits(
   return null;
 }
 
+async function resolveWechatPhoneBindRequired(env: CoreEnvironment): Promise<boolean> {
+  if (env.WECHAT_MINIAPP_PHONE_BIND_REQUIRED === "true") return true;
+  try {
+    const resolved = await resolveRuntimeSettings(env, "core");
+    return resolved.WECHAT_MINIAPP_PHONE_BIND_REQUIRED === "true";
+  } catch {
+    return env.WECHAT_MINIAPP_PHONE_BIND_REQUIRED === "true";
+  }
+}
+
 async function createTokenResponse(
   user: UserRow,
   env: CoreEnvironment,
   sessions: IdentitySessionService,
 ): Promise<Response> {
-  if (!hasVerifiedPhoneAccess(user)) {
+  if (!hasVerifiedPhoneAccess(user, { allowUnboundWechat: env.WECHAT_MINIAPP_PHONE_BIND_REQUIRED !== "true" })) {
     return apiError(403, "请先绑定已验证手机号");
   }
   if (!env.JWT_SECRET || new TextEncoder().encode(env.JWT_SECRET).byteLength < 32) {
@@ -294,7 +306,9 @@ async function handleCoreRequest(
     // They must not depend on unrelated runtime configuration or its decryption.
     const url = new URL(request.url);
     const identityMapper = new D1IdentityMapper(env.DB);
-    const identityAuth = new IdentityAuthService(identityMapper);
+    const identityAuth = new IdentityAuthService(identityMapper, {
+      allowUnboundWechat: async () => !(await resolveWechatPhoneBindRequired(env)),
+    });
     const internalAuthResolve = await handleInternalAgentAuthResolve(request, env, identityAuth);
     if (internalAuthResolve) return internalAuthResolve;
     const identityAuthResponse = await handleIdentityAuthRequest(request, env, identityAuth, adminAuth);
@@ -435,6 +449,7 @@ async function handleCoreRequest(
       service: qrLoginService,
       qrImages: wechatLoginQr,
       sessions: identitySessions,
+      allowUnboundWechat: env.WECHAT_MINIAPP_PHONE_BIND_REQUIRED !== "true",
       resolveUser: (authRequest) => resolveCurrentUser(authRequest, env, identityAuth),
       createTokenResponse: issueIdentity,
       enforceRateLimit: (limitedRequest, namespace, limit) => enforceAuthLimits(

@@ -29,6 +29,7 @@ async function readSyncOptions(
   juejinTagIds?: string[] | null;
   delivery?: "draft" | "published";
   force?: boolean;
+  includeSourceLink?: boolean;
 } | Response> {
   const declared = request.headers.get("content-length");
   if (declared && (!/^\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) {
@@ -64,12 +65,14 @@ async function readSyncOptions(
     return apiError(400, "站外同步请求参数非法");
   }
   const force = value.force;
-  if (force !== undefined && typeof force !== "boolean") {
+  if ((value.includeSourceLink !== undefined && typeof value.includeSourceLink !== "boolean")
+    || (force !== undefined && typeof force !== "boolean")) {
     return apiError(400, "站外同步请求参数非法");
   }
   const normalizedDelivery: "draft" | "published" | undefined =
     delivery === "draft" || delivery === "published" ? delivery : undefined;
   const shared = {
+    ...(platform !== "wechat_mp" && value.includeSourceLink === true ? { includeSourceLink: true } : {}),
     ...(normalizedDelivery ? { delivery: normalizedDelivery } : {}),
     ...(force === true ? { force: true as const } : {}),
   };

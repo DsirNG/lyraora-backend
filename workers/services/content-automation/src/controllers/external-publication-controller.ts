@@ -112,6 +112,7 @@ export async function handleExternalPublicationRequest(
           || tagIds.some((value) => typeof value !== "string" || value.length > 200)))
       || (delivery !== undefined && delivery !== null
         && delivery !== "draft" && delivery !== "published")
+      || (body.includeSourceLink !== undefined && typeof body.includeSourceLink !== "boolean")
       || (body.force !== undefined && typeof body.force !== "boolean")) {
       throw new ExternalPublicationError(400, "站外同步请求参数非法", "INVALID_PUBLICATION_REQUEST");
     }
@@ -119,7 +120,7 @@ export async function handleExternalPublicationRequest(
       categoryId: categoryId as string | null | undefined,
       tagIds: tagIds as string[] | null | undefined,
       delivery: delivery === "draft" || delivery === "published" ? delivery : undefined,
-    }, { force: body.force === true }));
+    }, { force: body.force === true, includeSourceLink: body.includeSourceLink === true }));
   } catch (error) {
     return errorResponse(error);
   }

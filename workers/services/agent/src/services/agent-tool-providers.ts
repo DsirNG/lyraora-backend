@@ -1,6 +1,7 @@
 import { AgentToolRegistry, type AgentToolDefinition } from "./agent-tool-registry.js";
 import type { AgentTool } from "./agent-tool-runtime.js";
 import { applyPluginToolPolicy, type AgentPluginToolPolicy } from "./agent-plugin-policy.js";
+import { storybookTools } from "./storybook.js";
 import { createModelTool } from "./sculta.js";
 import type { WorkerServiceBinding } from "@dinqor/worker-runtime";
 import type { PresentationPort } from "../interfaces/agent-presentation.js";
@@ -55,8 +56,10 @@ export function turnDefinitions(input: TurnProviders, policy: AgentPluginToolPol
 
 export function artifactTools(userId:number,conversationId:number,runVersion:number,
     documents?:DocumentArtifactService,sculta?:WorkerServiceBinding,
-    presentations?:PresentationPort,attachments?:AgentAttachmentService) {
+    presentations?:PresentationPort,attachments?:AgentAttachmentService, loadBook?:Parameters<typeof storybookTools>[0],
+    renderer?:Parameters<typeof storybookTools>[1]) {
   return [
+    ...storybookTools(loadBook,renderer,attachments),
     ...(documents ? createDocumentTools(documents,userId,conversationId,runVersion) : []),
     ...(sculta ? [createModelTool(sculta)] : []),
     ...(presentations && attachments ? [presentationPdfTool(presentations,attachments)] : []),

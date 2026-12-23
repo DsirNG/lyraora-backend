@@ -123,6 +123,7 @@ export const SETTINGS_FIELDS: Record<SettingsOwner, Field[]> = {
     field("WECHAT_MINIAPP_LOGIN_PAGE"),
     field("WECHAT_MINIAPP_CODE2SESSION_URL", "url"),
     field("WECHAT_MINIAPP_ENV_VERSION"),
+    { ...field("WECHAT_MINIAPP_PHONE_BIND_REQUIRED", "boolean"), defaultValue: "false" },
   ],
   agent: [
     ...oss,

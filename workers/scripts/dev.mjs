@@ -136,6 +136,9 @@ const paymentMessageToken = randomBytes(32).toString("hex");
 const createdFiles = [];
 const createdConfigs = [];
 const children = [];
+const localMovie = process.argv.includes("--storybook");
+const movieOrigin = localMovie ? "http://127.0.0.1:8796" : process.env.STORYBOOK_SERVICE_URL;
+const movieToken = localMovie ? randomBytes(32).toString("hex") : process.env.STORYBOOK_SERVICE_TOKEN;
 let stopping = false;
 
 async function exists(path) {
@@ -287,6 +290,10 @@ async function localConfigFor(service) {
     // the config has a secrets block. Keep optional model credentials local:
     // the production Agent uses Core-managed providers, while the local smoke
     // suite may inject a deterministic mock provider through the dev runner.
+    if (movieOrigin && movieToken) {
+      config.vars = { ...config.vars, STORYBOOK_SERVICE_URL: movieOrigin };
+      config.secrets = { ...config.secrets, required: [...new Set([...(config.secrets?.required ?? []), "STORYBOOK_SERVICE_TOKEN"])] };
+    }
     if (process.env.AGENT_MODEL_API_KEY) {
       config.secrets = {
         ...config.secrets,
@@ -501,6 +508,15 @@ try {
   const pnpmEntry = process.env.npm_execpath;
   if (!pnpmEntry) throw new Error("Start this command with `pnpm dev` so the pnpm executable is available.");
 
+  if (localMovie) {
+    const child = spawn(process.platform === "win32" ? "python" : "python3", ["server.py"], {
+      cwd: resolve(workspace, "../storybook-renderer"), windowsHide: true, stdio: "inherit",
+      env: { ...process.env, STORYBOOK_SERVICE_TOKEN: movieToken },
+    });
+    children.push(child);
+    child.on("error", () => { console.error("Storybook renderer could not start."); void stop(1); });
+    child.on("exit", () => { if (!stopping) void stop(1); });
+  }
   console.log("Applying pending local D1 migrations...");
   for (const service of services) await applyLocalMigrations(service, pnpmEntry);
 
@@ -562,6 +578,7 @@ try {
             PLATFORM_INTEGRATION_SERVICE_TOKEN: tokens["platform-integration"],
             CONTENT_AUTOMATION_SERVICE_URL: `http://127.0.0.1:${services.find((target) => target.name === "content-automation").port}`,
             CONTENT_AUTOMATION_SERVICE_TOKEN: tokens["content-automation"],
+            ...(movieOrigin && movieToken ? { STORYBOOK_SERVICE_TOKEN: movieToken } : {}),
             ...Object.fromEntries(agentOssEnvironmentKeys.flatMap((key) =>
               process.env[key] ? [[key, process.env[key]]] : [])),
             ...Object.fromEntries(agentModelEnvironmentKeys.flatMap((key) =>

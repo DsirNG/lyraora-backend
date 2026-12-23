@@ -207,3 +207,29 @@ test("waits for pushed LOCAL_SYNC_RESULT when background acknowledges accepted=t
   assert.equal(postedMessages[0].ok, true);
   assert.equal(postedMessages[0].platform, "douyin");
 });
+
+test("Lyraora production pages load the bridge and receive a connector reply", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
+  const bridge = manifest.content_scripts.find(entry => entry.js.includes("content-bridge.js"));
+  const source = await readFile(new URL("../content-bridge.js", import.meta.url), "utf8");
+  for (const origin of ["https://www.lyraora.com", "https://lyraora.com"]) {
+    assert.ok(bridge.matches.includes(origin + "/*"));
+    assert.ok(manifest.host_permissions.includes(origin + "/*"));
+    let listen, reply;
+    const window = {
+      location: { origin },
+      addEventListener(name, handler) { if (name === "message") listen = handler; },
+      postMessage(message) { reply = message; },
+    };
+    const chrome = { runtime: {
+      id: "connector", onMessage: { addListener() {} },
+      sendMessage(_, done) { done({ available: true, version: manifest.version, localSyncSupported: true }); },
+    } };
+    runInNewContext(source, { chrome, window });
+    listen({ source: window, origin, data: { channel: "dinqorai-platform-connector", type: "PING", requestId: "probe" } });
+    assert.equal(reply.type, "PONG");
+    assert.equal(reply.available, true);
+    assert.equal(reply.localSyncSupported, true);
+    assert.equal(reply.version, manifest.version);
+  }
+});
