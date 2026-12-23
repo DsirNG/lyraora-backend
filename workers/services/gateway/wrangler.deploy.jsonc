@@ -14,6 +14,7 @@
 			"PLATFORM_INTEGRATION_SERVICE_TOKEN",
 			"CONTENT_AUTOMATION_SERVICE_TOKEN",
 			"BLOGHTML_PREVIEW_SERVICE_TOKEN",
+			"SMS_SERVICE_TOKEN",
 			"PAYMENT_SERVICE_TOKEN"
 		]
 	},
@@ -56,6 +57,11 @@
 		{
 			"binding": "BLOGHTML_PREVIEW_SERVICE",
 			"service": "dinqor-bloghtml-preview",
+			"environment": "production"
+		},
+		{
+			"binding": "SMS_SERVICE",
+			"service": "dinqor-sms",
 			"environment": "production"
 		}
 	],

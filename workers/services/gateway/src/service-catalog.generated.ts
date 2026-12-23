@@ -20,7 +20,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "gateway",
     "inheritsSharedSettings": false,
-    "publicRouteCount": 399,
+    "publicRouteCount": 419,
     "routePrefixes": [],
     "sampleRoutes": []
   },
@@ -505,6 +505,77 @@ export const SERVICE_CATALOG =
       {
         "method": "GET",
         "path": "/blog-html/{id}/raw"
+      }
+    ]
+  },
+  {
+    "name": "sms",
+    "workerName": "dinqor-sms",
+    "kind": "worker",
+    "port": 8795,
+    "placementRegion": null,
+    "hasDatabase": true,
+    "databaseName": "dinqor-sms",
+    "crons": [],
+    "durableObjects": [],
+    "serviceBindings": [],
+    "supportsRuntimeSettings": true,
+    "configOwner": "sms",
+    "inheritsSharedSettings": false,
+    "publicRouteCount": 20,
+    "routePrefixes": [
+      "/api/admin/runtime-settings",
+      "/api/admin/settings",
+      "/api/sms"
+    ],
+    "sampleRoutes": [
+      {
+        "method": "GET",
+        "path": "/api/sms/activations/{id}/reactivate/options"
+      },
+      {
+        "method": "POST",
+        "path": "/api/admin/runtime-settings/sms/reveal"
+      },
+      {
+        "method": "GET",
+        "path": "/api/sms/activations/{id}/prolong/history"
+      },
+      {
+        "method": "GET",
+        "path": "/api/sms/activations/{id}/prolong/options"
+      },
+      {
+        "method": "POST",
+        "path": "/api/sms/activations/{id}/reactivate"
+      },
+      {
+        "method": "GET",
+        "path": "/api/admin/runtime-settings/sms"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/admin/runtime-settings/sms"
+      },
+      {
+        "method": "POST",
+        "path": "/api/sms/activations/{id}/prolong"
+      },
+      {
+        "method": "POST",
+        "path": "/api/sms/activations/{id}/replace"
+      },
+      {
+        "method": "POST",
+        "path": "/api/sms/activations/{id}/cancel"
+      },
+      {
+        "method": "POST",
+        "path": "/api/sms/activations/{id}/finish"
+      },
+      {
+        "method": "GET",
+        "path": "/api/sms/activations/{id}/otp"
       }
     ]
   },

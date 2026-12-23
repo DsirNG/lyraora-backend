@@ -15,7 +15,8 @@ export type SettingsOwner =
   | "payment"
   | "content-automation"
   | "platform-integration"
-  | "bloghtml-preview";
+  | "bloghtml-preview"
+  | "sms";
 
 export type ControlPlaneOwner = "shared" | "gateway";
 export type AnySettingsOwner = SettingsOwner | ControlPlaneOwner;
@@ -242,6 +243,11 @@ export const SETTINGS_FIELDS: Record<SettingsOwner, Field[]> = {
     field("BLOG_HTML_PREVIEW_RATE_LIMIT_WINDOW_SECONDS", "integer", 3600, 1),
     field("BLOG_HTML_PREVIEW_OSS_PREFIX"),
   ],
+  sms: [
+    field("HERO_SMS_ENABLED", "boolean"),
+    field("HERO_SMS_API_KEY", "secret"),
+    field("HERO_SMS_BASE_URL", "url"),
+  ],
 };
 
 /** Shared with billing execution so administrators see the actual fallback policy. */
@@ -287,6 +293,7 @@ const RUNTIME_SETTING_KEYS = new Set([
   "BLOG_HTML_PREVIEW_FRAME_ANCESTORS", "BLOG_HTML_PREVIEW_TTL_SECONDS",
   "BLOG_HTML_PREVIEW_MAX_CODE_BYTES", "BLOG_HTML_PREVIEW_RATE_LIMIT_MAX_REQUESTS",
   "BLOG_HTML_PREVIEW_RATE_LIMIT_WINDOW_SECONDS",
+  "HERO_SMS_ENABLED", "HERO_SMS_API_KEY", "HERO_SMS_BASE_URL",
 ]);
 
 export function settingsSection(key: string): SettingsSection {
@@ -1062,6 +1069,7 @@ const OUTGOING_SERVICE_TOKEN_TARGETS: ReadonlyArray<[string, string]> = [
   ["PLATFORM_INTEGRATION_SERVICE_TOKEN", "platform-integration"],
   ["CONTENT_AUTOMATION_SERVICE_TOKEN", "content-automation"],
   ["BLOGHTML_PREVIEW_SERVICE_TOKEN", "bloghtml-preview"],
+  ["SMS_SERVICE_TOKEN", "sms"],
 ];
 
 /** Populates missing domain encryption keys and outgoing service tokens from MASTER_ENCRYPTION_KEY / CLUSTER_INTERNAL_SECRET without mutating env. */

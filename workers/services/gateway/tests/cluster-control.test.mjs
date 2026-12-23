@@ -55,6 +55,7 @@ test("HKDF master key derivation and audience-bound cluster tokens isolate servi
 test("Gateway orchestrates shared config fan-out, live service topology, traffic metrics, and maintenance circuit breaker", async () => {
   const coreDb = testD1(new URL("../../core/migrations/", import.meta.url));
   const previewDb = testD1(new URL("../../bloghtml-preview/migrations/", import.meta.url));
+  const smsDb = testD1(new URL("../../sms/migrations/", import.meta.url));
   try {
     const coreEnv = {
       DB: coreDb.binding,
@@ -64,6 +65,11 @@ test("Gateway orchestrates shared config fan-out, live service topology, traffic
     };
     const previewEnv = {
       DB: previewDb.binding,
+      MASTER_ENCRYPTION_KEY: masterKey,
+      CLUSTER_INTERNAL_SECRET: clusterSecret,
+    };
+    const smsEnv = {
+      DB: smsDb.binding,
       MASTER_ENCRYPTION_KEY: masterKey,
       CLUSTER_INTERNAL_SECRET: clusterSecret,
     };
@@ -155,6 +161,7 @@ test("Gateway orchestrates shared config fan-out, live service topology, traffic
       CORE_SERVICE_URL: "https://core.cluster.test",
       CORE_SERVICE: coreBinding,
       BLOGHTML_PREVIEW_SERVICE: makeStubWorker("bloghtml-preview", previewEnv),
+      SMS_SERVICE: makeStubWorker("sms", smsEnv),
       AGENT_SERVICE: makeStubWorker("agent"),
       PAYMENT_SERVICE: makeStubWorker("payment"),
       PLATFORM_INTEGRATION_SERVICE: makeStubWorker("platform-integration"),
@@ -245,7 +252,7 @@ test("Gateway orchestrates shared config fan-out, live service topology, traffic
     );
     assert.equal(topologyRes.status, 200);
     const topology = (await topologyRes.json()).data;
-    assert.equal(topology.services.length, 11);
+    assert.equal(topology.services.length, 12);
     const storage = topology.services.find((s) => s.name === "storage");
     assert.equal(storage?.kind, "external");
     assert.equal(storage?.health.status, "unknown");
@@ -280,6 +287,7 @@ test("Gateway orchestrates shared config fan-out, live service topology, traffic
     assert.ok(bootData.shared.revision >= 1);
     assert.equal(bootData.services.core.status, "ok");
     assert.equal(bootData.services["bloghtml-preview"].status, "ok");
+    assert.equal(bootData.services.sms.status, "ok");
 
     const gatewayAllRes = await gatewayWorker.fetch(
       new Request("https://gateway.example/api/admin/settings/gateway/all", { headers: adminAuth }),
@@ -294,5 +302,6 @@ test("Gateway orchestrates shared config fan-out, live service topology, traffic
   } finally {
     coreDb.close();
     previewDb.close();
+    smsDb.close();
   }
 });

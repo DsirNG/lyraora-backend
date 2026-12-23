@@ -1,6 +1,6 @@
 import type { Filter, LogStore, Sample } from "../interfaces/log-store.js";
 
-const services = new Set(['core','agent','gateway','payment','platform-integration','content-automation','bloghtml-preview']);
+const services = new Set(['core','agent','gateway','payment','platform-integration','content-automation','bloghtml-preview','sms']);
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const hour = 3600000;
 export class BadInput extends Error {}

@@ -14,6 +14,7 @@ const ALLOWED_SERVICES = new Set([
   "platform-integration",
   "content-automation",
   "bloghtml-preview",
+  "sms",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -19,6 +19,7 @@ export type DownstreamServiceName =
   | "platform-integration"
   | "content-automation"
   | "bloghtml-preview"
+  | "sms"
   | "payment";
 
 export const DOWNSTREAM_SERVICES: readonly DownstreamServiceName[] = [
@@ -28,6 +29,7 @@ export const DOWNSTREAM_SERVICES: readonly DownstreamServiceName[] = [
   "platform-integration",
   "content-automation",
   "bloghtml-preview",
+  "sms",
 ];
 
 export const SHARED_SYNC_TARGETS: readonly DownstreamServiceName[] = [
@@ -82,6 +84,9 @@ export interface GatewayClusterEnv extends LogWriterConfig {
   BLOGHTML_PREVIEW_SERVICE_URL?: string;
   BLOGHTML_PREVIEW_SERVICE_TOKEN?: string;
   BLOGHTML_PREVIEW_SERVICE?: WorkerServiceBinding;
+  SMS_SERVICE_URL?: string;
+  SMS_SERVICE_TOKEN?: string;
+  SMS_SERVICE?: WorkerServiceBinding;
   PAYMENT_SERVICE_URL?: string;
   PAYMENT_SERVICE_TOKEN?: string;
   PAYMENT_SERVICE?: WorkerServiceBinding;
@@ -262,6 +267,11 @@ export async function resolveDownstreamTarget(
       configuredUrl = env.BLOGHTML_PREVIEW_SERVICE_URL;
       explicitToken = env.BLOGHTML_PREVIEW_SERVICE_TOKEN;
       binding = env.BLOGHTML_PREVIEW_SERVICE;
+      break;
+    case "sms":
+      configuredUrl = env.SMS_SERVICE_URL;
+      explicitToken = env.SMS_SERVICE_TOKEN;
+      binding = env.SMS_SERVICE;
       break;
     case "payment":
       configuredUrl = env.PAYMENT_SERVICE_URL;
@@ -1503,6 +1513,9 @@ const CANONICAL_SERVICE_DEFAULTS: Record<DownstreamServiceName, Record<string, s
     BLOG_HTML_PREVIEW_RATE_LIMIT_WINDOW_SECONDS: "60",
     BLOG_HTML_PREVIEW_OSS_PREFIX: "blog-html-preview",
   },
+  sms: {
+    HERO_SMS_ENABLED: "false",
+  },
 };
 
 const CANONICAL_REGISTRY_ALLOWED_HOSTS = [
@@ -1513,6 +1526,7 @@ const CANONICAL_REGISTRY_ALLOWED_HOSTS = [
   "dinqor-platform-integration.dinqor-web.workers.dev",
   "dinqor-content-automation.dinqor-web.workers.dev",
   "dinqor-bloghtml-preview.dinqor-web.workers.dev",
+  "dinqor-sms.dinqor-web.workers.dev",
   "api-ppt.dsircity.top",
 ] as const;
 
@@ -1576,6 +1590,15 @@ const CANONICAL_REGISTRY_SERVICES = [
     owner: "dinqor-cluster",
     description: "BlogHTML Sandbox Preview Worker (auto-registered)",
     healthUrl: "https://dinqor-bloghtml-preview.dinqor-web.workers.dev/healthz",
+    intervalSeconds: 1800,
+    failureThreshold: 3,
+  },
+  {
+    name: "dinqor-sms",
+    environment: "production",
+    owner: "dinqor-cluster",
+    description: "HeroSMS Activation Worker (auto-registered)",
+    healthUrl: "https://dinqor-sms.dinqor-web.workers.dev/healthz",
     intervalSeconds: 1800,
     failureThreshold: 3,
   },
@@ -1807,6 +1830,7 @@ const REVEAL_OWNERS = new Set([
   "content-automation",
   "platform-integration",
   "bloghtml-preview",
+  "sms",
 ]);
 
 export async function handleRuntimeSettingReveal(

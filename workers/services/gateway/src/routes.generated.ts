@@ -184,6 +184,11 @@ export const ROUTES =
   },
   {
     "method": "GET",
+    "path": "/api/sms/activations/{id}/reactivate/options",
+    "service": "sms"
+  },
+  {
+    "method": "GET",
     "path": "/.well-known/oauth-authorization-server",
     "service": "platform-integration"
   },
@@ -256,6 +261,11 @@ export const ROUTES =
     "method": "POST",
     "path": "/api/admin/feature-model-configs/*/test",
     "service": "core"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/runtime-settings/sms/reveal",
+    "service": "sms"
   },
   {
     "method": "PUT",
@@ -331,6 +341,16 @@ export const ROUTES =
     "method": "GET",
     "path": "/api/publishing/{platform:csdn|juejin|wechat_mp|weibo|zhihu|baijiahao|cnblogs|douyin|xiaohongshu|toutiao|51cto|jianshu|segmentfault|oschina|bilibili|tencent_dev|aliyun_dev}/authorization/status",
     "service": "platform-integration"
+  },
+  {
+    "method": "GET",
+    "path": "/api/sms/activations/{id}/prolong/history",
+    "service": "sms"
+  },
+  {
+    "method": "GET",
+    "path": "/api/sms/activations/{id}/prolong/options",
+    "service": "sms"
   },
   {
     "method": "GET",
@@ -648,6 +668,11 @@ export const ROUTES =
     "service": "platform-integration"
   },
   {
+    "method": "POST",
+    "path": "/api/sms/activations/{id}/reactivate",
+    "service": "sms"
+  },
+  {
     "method": "GET",
     "path": "/api/admin/agent-conversations/*",
     "service": "agent"
@@ -661,6 +686,16 @@ export const ROUTES =
     "method": "POST",
     "path": "/api/admin/model-providers/test",
     "service": "core"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/runtime-settings/sms",
+    "service": "sms"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/runtime-settings/sms",
+    "service": "sms"
   },
   {
     "method": "PUT",
@@ -858,6 +893,16 @@ export const ROUTES =
     "service": "content-automation"
   },
   {
+    "method": "POST",
+    "path": "/api/sms/activations/{id}/prolong",
+    "service": "sms"
+  },
+  {
+    "method": "POST",
+    "path": "/api/sms/activations/{id}/replace",
+    "service": "sms"
+  },
+  {
     "method": "GET",
     "path": "/api/admin/cloud-credentials",
     "service": "agent"
@@ -971,6 +1016,16 @@ export const ROUTES =
     "method": "PATCH",
     "path": "/api/email-reminders/{id}/status",
     "service": "content-automation"
+  },
+  {
+    "method": "POST",
+    "path": "/api/sms/activations/{id}/cancel",
+    "service": "sms"
+  },
+  {
+    "method": "POST",
+    "path": "/api/sms/activations/{id}/finish",
+    "service": "sms"
   },
   {
     "method": "GET",
@@ -1209,6 +1264,11 @@ export const ROUTES =
   },
   {
     "method": "GET",
+    "path": "/api/sms/activations/{id}/otp",
+    "service": "sms"
+  },
+  {
+    "method": "GET",
     "path": "/api/virtual-pay/products",
     "service": "payment"
   },
@@ -1216,6 +1276,16 @@ export const ROUTES =
     "method": "POST",
     "path": "/api/admin/domains/batch",
     "service": "content-automation"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/settings/sms/{section}",
+    "service": "sms"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/settings/sms/{section}",
+    "service": "sms"
   },
   {
     "method": "GET",
@@ -1573,6 +1643,16 @@ export const ROUTES =
     "service": "core"
   },
   {
+    "method": "GET",
+    "path": "/api/sms/activations/{id}",
+    "service": "sms"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/sms/activations/{id}",
+    "service": "sms"
+  },
+  {
     "method": "ANY",
     "path": "/api/publishing/csdn/**",
     "service": "platform-integration"
@@ -1636,6 +1716,16 @@ export const ROUTES =
     "method": "POST",
     "path": "/api/mcp/oauth/token",
     "service": "platform-integration"
+  },
+  {
+    "method": "GET",
+    "path": "/api/sms/activations",
+    "service": "sms"
+  },
+  {
+    "method": "POST",
+    "path": "/api/sms/activations",
+    "service": "sms"
   },
   {
     "method": "PUT",
@@ -1896,6 +1986,16 @@ export const ROUTES =
     "method": "GET",
     "path": "/api/export/csv",
     "service": "platform-integration"
+  },
+  {
+    "method": "GET",
+    "path": "/api/sms/config",
+    "service": "sms"
+  },
+  {
+    "method": "GET",
+    "path": "/api/sms/offers",
+    "service": "sms"
   },
   {
     "method": "POST",

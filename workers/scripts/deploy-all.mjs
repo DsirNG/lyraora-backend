@@ -17,7 +17,7 @@ const envFilePath = resolve(workspace, ".deploy.env");
 
 // Split-account production topology:
 // - "dinqor" (default Wrangler profile): core, agent, payment, gateway
-// - "dinqor-web" (Wrangler profile "aural-target"): platform-integration, content-automation, bloghtml-preview
+// - "dinqor-web" (Wrangler profile "aural-target"): platform-integration, content-automation, bloghtml-preview, sms
 const ACCOUNT_TARGETS = {
   sculta: { envAccountKey: "CF_SCULTA_ACCOUNT_ID", envNameKey: "CF_SCULTA_ACCOUNT_NAME", defaultName: "sculta", profile: "sculta-ee3629" },
   dinqor: { envAccountKey: "CLOUDFLARE_ACCOUNT_ID", envNameKey: "CF_WORKERS_ACCOUNT_NAME", defaultName: "dinqor", profile: null },
@@ -78,6 +78,14 @@ const DEPLOY_PLAN = [
     workerName: "dinqor-bloghtml-preview",
     accountTarget: "dinqor-web",
     remoteDatabaseName: "dinqor-bloghtml-preview",
+    hasD1: true,
+    secrets: ["MASTER_ENCRYPTION_KEY", "CLUSTER_INTERNAL_SECRET", "INTERNAL_SERVICE_TOKEN"],
+  },
+  {
+    name: "sms",
+    workerName: "dinqor-sms",
+    accountTarget: "dinqor-web",
+    remoteDatabaseName: "dinqor-sms",
     hasD1: true,
     secrets: ["MASTER_ENCRYPTION_KEY", "CLUSTER_INTERNAL_SECRET", "INTERNAL_SERVICE_TOKEN"],
   },

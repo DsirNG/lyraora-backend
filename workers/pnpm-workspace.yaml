@@ -8,6 +8,7 @@ packages:
   - "services/platform-integration"
   - "services/content-automation"
   - "services/bloghtml-preview"
+  - "services/sms"
   - "packages/*"
 
 allowBuilds:

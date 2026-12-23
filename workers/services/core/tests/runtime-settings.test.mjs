@@ -16,7 +16,9 @@ test("bound Agent loads its saved chat model despite a stale deployment switch",
     assert.equal(resolved.CORE_SERVICE_URL, "https://core.internal");
   } finally { db.close(); }
 });
-const request = (owner, input, role = "ADMIN", section = owner === "payment" ? "payment" : "storage") => new Request(`https://test/api/admin/settings/${owner}/${section}`, {
+const request = (owner, input, role = "ADMIN", section = owner === "payment" ? "payment" : "storage") => new Request(owner === "sms"
+  ? "https://test/api/admin/runtime-settings/sms"
+  : `https://test/api/admin/settings/${owner}/${section}`, {
   headers: { "x-user-id": "1", "x-user-role": role, "content-type": "application/json" },
   ...(input ? { method: "PUT", body: JSON.stringify(input) } : {}),
 });
@@ -69,7 +71,7 @@ test("runtime configuration is encrypted, audited, revision guarded and isolated
     const db = testD1(new URL(`../../${owner}/migrations/`, import.meta.url));
     try {
       const env = { DB: db.binding, RUNTIME_SETTINGS_ENABLED: "true", RUNTIME_SETTINGS_ENCRYPTION_KEY: key, ALIYUN_OSS_ACCESS_KEY_SECRET: "environment-secret" };
-      const name = owner === "payment" ? "ALIPAY_PRIVATE_KEY" : "ALIYUN_OSS_ACCESS_KEY_SECRET";
+      const name = owner === "payment" ? "ALIPAY_PRIVATE_KEY" : owner === "sms" ? "HERO_SMS_API_KEY" : "ALIYUN_OSS_ACCESS_KEY_SECRET";
       let view = await (await handleRuntimeSettings(request(owner), env, owner)).json();
       assert.equal(view.data.revision, 0);
       assert.equal(JSON.stringify(view).includes("environment-secret"), false);

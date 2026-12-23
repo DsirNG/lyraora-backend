@@ -49,7 +49,7 @@ const workersOwnedRoutes = [
   { method: "POST", path: "/api/auth/sms/login", service: "core" },
   { method: "POST", path: "/api/auth/phone/bind", service: "core" },
   { method: "POST", path: "/api/auth/phone/confirm-link", service: "core" },
-  ...["shared", "gateway", "core", "agent", "payment", "content-automation", "platform-integration", "bloghtml-preview"].flatMap(owner =>
+  ...["shared", "gateway", "core", "agent", "payment", "content-automation", "platform-integration", "bloghtml-preview", "sms"].flatMap(owner =>
     ["GET", "PUT"].map(method => ({ method, path: `/api/admin/settings/${owner}/{section}`, service: owner === "shared" || owner === "gateway" ? "core" : owner }))),
   { method: "POST", path: "/api/admin/services/bootstrap-config", service: "core" },
   ...["GET", "POST"].map(method => ({ method, path: "/api/admin/services/registry", service: "core" })),
@@ -92,7 +92,9 @@ const workersOwnedRoutes = [
   { method: "PUT", path: "/api/admin/runtime-settings/platform-integration", service: "platform-integration" },
   { method: "GET", path: "/api/admin/runtime-settings/bloghtml-preview", service: "bloghtml-preview" },
   { method: "PUT", path: "/api/admin/runtime-settings/bloghtml-preview", service: "bloghtml-preview" },
-  ...["shared", "gateway", "core", "agent", "payment", "content-automation", "platform-integration", "bloghtml-preview"].map(owner => ({
+  { method: "GET", path: "/api/admin/runtime-settings/sms", service: "sms" },
+  { method: "PUT", path: "/api/admin/runtime-settings/sms", service: "sms" },
+  ...["shared", "gateway", "core", "agent", "payment", "content-automation", "platform-integration", "bloghtml-preview", "sms"].map(owner => ({
     method: "POST",
     path: `/api/admin/runtime-settings/${owner}/reveal`,
     service: owner === "shared" || owner === "gateway" ? "core" : owner,
@@ -205,6 +207,16 @@ const workersOwnedRoutes = [
   { method: "POST", path: "/api/wechat-mp/webhook/*", service: "platform-integration" },
   { method: "POST", path: "/api/publishing/{platform:csdn|juejin|wechat_mp|weibo|zhihu|baijiahao|cnblogs|douyin|xiaohongshu|toutiao|51cto|jianshu|segmentfault|oschina|bilibili|tencent_dev|aliyun_dev}/authorization/extension/*/cancel", service: "platform-integration" },
   { method: "POST", path: "/api/publishing/{platform:csdn|juejin|wechat_mp|weibo|zhihu|baijiahao|cnblogs|douyin|xiaohongshu|toutiao|51cto|jianshu|segmentfault|oschina|bilibili|tencent_dev|aliyun_dev}/authorization/extension/*/complete", service: "platform-integration" },
+  // HeroSMS 接码（sms）：用户 API 经 Gateway，内部 /internal/* 不暴露。
+  { method: "GET", path: "/api/sms/config", service: "sms" },
+  { method: "GET", path: "/api/sms/offers", service: "sms" },
+  ...["GET", "POST"].map(method => ({ method, path: "/api/sms/activations", service: "sms" })),
+  ...["GET", "DELETE"].map(method => ({ method, path: "/api/sms/activations/{id}", service: "sms" })),
+  ...["finish", "cancel", "replace", "reactivate", "prolong"].map(action => ({ method: "POST", path: `/api/sms/activations/{id}/${action}`, service: "sms" })),
+  { method: "GET", path: "/api/sms/activations/{id}/reactivate/options", service: "sms" },
+  { method: "GET", path: "/api/sms/activations/{id}/prolong/options", service: "sms" },
+  { method: "GET", path: "/api/sms/activations/{id}/prolong/history", service: "sms" },
+  { method: "GET", path: "/api/sms/activations/{id}/otp", service: "sms" },
 ];
 
 const inventory = parse(await readFile(inventoryPath, "utf8"));
@@ -339,6 +351,7 @@ const workerCatalogOrder = [
   "platform-integration",
   "content-automation",
   "bloghtml-preview",
+  "sms",
 ];
 const sharedInheritedServices = new Set([
   "core",

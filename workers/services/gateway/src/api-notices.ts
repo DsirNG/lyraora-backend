@@ -1,5 +1,6 @@
 /** Additional public business notices shared by the API language boundary. */
 export const businessNotices: Record<string, string> = Object.fromEntries(`
+请先在本站公开文章，或取消勾选附加原文链接|Publish the article on Lyraora first or turn off the original article link.
 模型供应商管理未启用，请在管理端“模型接入与默认回退”中开启模型网关|Model provider management is disabled. Enable the model gateway in the administration model connection settings.
 Agent 写入端由部署配置固定，不能通过服务治理切换|The Agent writer is fixed by the deployment and cannot be changed in service settings
 Agent 写入端配置不完整|The Agent writer configuration is incomplete
@@ -1110,6 +1111,17 @@ AI 回复提示词长度不能超过 1000 个字符|The AI reply prompt must not
 无法读取插件凭据，请在插件页重新连接|The plugin credentials could not be read. Reconnect it on the plugins page
 CSDN 存草稿响应缺少文章信息|The CSDN draft response is missing article information
 掘金草稿标识无效|Invalid Juejin draft identifier
+接码参数不正确|Invalid SMS activation parameters
+暂无可用号码|No phone numbers are currently available
+短信接码服务暂不可用|The SMS activation service is temporarily unavailable
+短信接码服务尚未配置|The SMS activation service is not configured
+接码账号已被供应商限制|The SMS provider has restricted this account
+接码已收到验证码，无法取消|A verification code has already been received; this activation cannot be cancelled
+接码记录不存在|SMS activation not found
+短信接码服务余额不足|The SMS activation service has insufficient balance
+接码请求过于频繁，请稍后再试|Too many SMS activation requests. Please try again later
+短信接码服务未启用|The SMS activation service is disabled
+短信接码服务返回了无效响应|The SMS activation service returned an invalid response
 `.trim().split("\n").map(line => {
   const separator = line.indexOf("|");
   return [line.slice(0, separator), line.slice(separator + 1)];

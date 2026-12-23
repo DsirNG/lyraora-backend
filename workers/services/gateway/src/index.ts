@@ -37,6 +37,7 @@ type ServiceName =
   | "platform-integration"
   | "content-automation"
   | "bloghtml-preview"
+  | "sms"
   | "payment";
 
 type GatewayEnvironment = GatewayClusterEnv & { ADMIN_GATEWAY_ORIGIN?: string };
@@ -712,7 +713,7 @@ export default {
 
     const governanceMatch = url.pathname.match(/^\/api\/admin\/services\/([a-z0-9-]+)\/governance$/);
     const revealMatch = url.pathname.match(
-      /^\/api\/admin\/runtime-settings\/(shared|gateway|core|agent|payment|content-automation|platform-integration|bloghtml-preview)\/reveal$/,
+      /^\/api\/admin\/runtime-settings\/(shared|gateway|core|agent|payment|content-automation|platform-integration|bloghtml-preview|sms)\/reveal$/,
     );
     const isGatewayOrchestrated =
       (request.method === "GET" && url.pathname === "/api/admin/services/topology")
