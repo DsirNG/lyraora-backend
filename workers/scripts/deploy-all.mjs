@@ -19,7 +19,7 @@ const envFilePath = resolve(workspace, ".deploy.env");
 // - "dinqor" (default Wrangler profile): core, agent, payment, gateway
 // - "dinqor-web" (Wrangler profile "aural-target"): platform-integration, content-automation, bloghtml-preview, sms
 const ACCOUNT_TARGETS = {
-  sculta: { envAccountKey: "CF_SCULTA_ACCOUNT_ID", envNameKey: "CF_SCULTA_ACCOUNT_NAME", defaultName: "sculta", profile: "sculta-ee3629" },
+  sculta: { envAccountKey: "CF_SCULTA_ACCOUNT_ID", envNameKey: "CF_SCULTA_ACCOUNT_NAME", defaultName: "sculta", profile: null },
   dinqor: { envAccountKey: "CLOUDFLARE_ACCOUNT_ID", envNameKey: "CF_WORKERS_ACCOUNT_NAME", defaultName: "dinqor", profile: null },
   "dinqor-web": { envAccountKey: "CF_WEB_ACCOUNT_ID", envNameKey: "CF_WEB_ACCOUNT_NAME", defaultName: "dinqor-web", profile: "aural-target" },
 };
@@ -84,7 +84,7 @@ const DEPLOY_PLAN = [
   {
     name: "sms",
     workerName: "dinqor-sms",
-    accountTarget: "dinqor-web",
+    accountTarget: "sculta",
     remoteDatabaseName: "dinqor-sms",
     hasD1: true,
     secrets: ["MASTER_ENCRYPTION_KEY", "CLUSTER_INTERNAL_SECRET", "INTERNAL_SERVICE_TOKEN"],
@@ -508,11 +508,11 @@ async function main() {
   const remoteD1Maps = new Map();
   if (!offlineCheck) {
     for (const targetKey of Object.keys(ACCOUNT_TARGETS)) {
-      if (targetKey === "sculta" && !DEPLOY_PLAN.some(step => step.accountTarget === targetKey)) continue;
+      if (!DEPLOY_PLAN.some(step => step.accountTarget === targetKey)) continue;
       try {
         const ctx = await resolveAccountContext(targetKey, envMap);
         accountContexts.set(targetKey, ctx);
-        remoteD1Maps.set(targetKey, targetKey === "sculta" ? new Map() : await fetchRemoteD1Map(ctx));
+        remoteD1Maps.set(targetKey, await fetchRemoteD1Map(ctx));
       } catch (error) {
         if (!dryRun) throw error;
         console.warn(`Could not query remote Cloudflare D1 list for '${targetKey}' during dry-run; showing placeholders.`);

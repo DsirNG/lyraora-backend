@@ -1526,7 +1526,7 @@ const CANONICAL_REGISTRY_ALLOWED_HOSTS = [
   "dinqor-platform-integration.dinqor-web.workers.dev",
   "dinqor-content-automation.dinqor-web.workers.dev",
   "dinqor-bloghtml-preview.dinqor-web.workers.dev",
-  "dinqor-sms.dinqor-web.workers.dev",
+  "dinqor-sms.dsirng101.workers.dev",
   "api-ppt.dsircity.top",
 ] as const;
 
@@ -1598,7 +1598,7 @@ const CANONICAL_REGISTRY_SERVICES = [
     environment: "production",
     owner: "dinqor-cluster",
     description: "HeroSMS Activation Worker (auto-registered)",
-    healthUrl: "https://dinqor-sms.dinqor-web.workers.dev/healthz",
+    healthUrl: "https://dinqor-sms.dsirng101.workers.dev/healthz",
     intervalSeconds: 1800,
     failureThreshold: 3,
   },

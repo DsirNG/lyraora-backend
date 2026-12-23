@@ -58,11 +58,6 @@
 			"binding": "BLOGHTML_PREVIEW_SERVICE",
 			"service": "dinqor-bloghtml-preview",
 			"environment": "production"
-		},
-		{
-			"binding": "SMS_SERVICE",
-			"service": "dinqor-sms",
-			"environment": "production"
 		}
 	],
 	"ratelimits": [

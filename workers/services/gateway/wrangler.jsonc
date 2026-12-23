@@ -24,12 +24,12 @@
     "PLATFORM_INTEGRATION_SERVICE_URL": "https://dinqor-platform-integration.dinqor-web.workers.dev",
     "CONTENT_AUTOMATION_SERVICE_URL": "https://dinqor-content-automation.dinqor-web.workers.dev",
     "BLOGHTML_PREVIEW_SERVICE_URL": "https://dinqor-bloghtml-preview.dinqor-web.workers.dev",
-    "SMS_SERVICE_URL": "https://dinqor-sms.dinqor-web.workers.dev"
+    "SMS_SERVICE_URL": "https://dinqor-sms.dsirng101.workers.dev"
   },
   "routes": [
     { "pattern": "api.xiaodongding.dpdns.org", "custom_domain": true }
   ],
-  // Same-account bindings on dinqor only; platform-integration, content-automation, bloghtml-preview and sms live on dinqor-web.
+  // Same-account bindings on dinqor only; platform-integration, content-automation and bloghtml-preview live on dinqor-web, sms lives on the sculta account.
   "services": [
     { "binding": "CORE_SERVICE", "service": "dinqor-core", "environment": "production" },
     { "binding": "AGENT_SERVICE", "service": "dinqor-agent", "environment": "production" },
