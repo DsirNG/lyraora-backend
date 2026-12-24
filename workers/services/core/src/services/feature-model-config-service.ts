@@ -2,10 +2,12 @@ import type {
   FeatureModelConfigInput,
   FeatureModelConfigRecord,
   FeatureModelConfigRepository,
+  SelectableChatModelConfig,
 } from "../interfaces/feature-model-config-repository.js";
 
 export const MODEL_FEATURES = ["agent", "blog_agent", "blog_agent_image", "blog_agent_gif", "blog_agent_image_edit", "img2three_vision", "recitation_asr"];
 const API_STYLES = ["IMAGES_GENERATIONS", "CHAT_COMPLETIONS", "CHAT_PROMPT", "RESPONSES", "DASHSCOPE_ASR"];
+const CHAT_API_STYLES = ["RESPONSES", "CHAT_COMPLETIONS"];
 
 export type FeatureModelConfigResult =
   | { kind: "saved"; config: FeatureModelConfigRecord }
@@ -21,6 +23,7 @@ function defaultConfig(featureKey: string): FeatureModelConfigRecord {
     fallbackProviderId: null,
     fallbackModel: null,
     fallbackApiStyle: null,
+    selectableModelsJson: null,
     updatedAt: null,
   };
 }
@@ -86,7 +89,76 @@ export class FeatureModelConfigService {
       return { kind: "invalid", message: "功能配置未启用时请清空模型槽位，或先启用该配置" };
     }
 
-    await this.configs.saveFeatureConfig(input);
+    let normalizedSelectable: SelectableChatModelConfig[] | null = null;
+    let effectiveInput = input;
+    if (input.featureKey === "agent" && Array.isArray(input.selectableModels) && input.selectableModels.length > 0) {
+      if (!input.enabled) {
+        return { kind: "invalid", message: "功能配置未启用时请清空模型槽位，或先启用该配置" };
+      }
+      if (input.selectableModels.length > 20) {
+        return { kind: "invalid", message: "AI 对话可选模型最多配置 20 个" };
+      }
+      const seenModels = new Set<string>();
+      const cleaned: SelectableChatModelConfig[] = [];
+      for (const item of input.selectableModels) {
+        const model = item.model?.trim() || "";
+        if (!model || model.length > 100) {
+          return { kind: "invalid", message: "可选模型名称不能为空且不能超过 100 个字符" };
+        }
+        const key = model.toLowerCase();
+        if (seenModels.has(key)) {
+          return { kind: "invalid", message: "可选模型列表中不能包含重复模型" };
+        }
+        seenModels.add(key);
+        if (!item.primaryProviderId || !await this.configs.hasEnabledProvider(item.primaryProviderId)) {
+          return { kind: "invalid", message: "第一供应商不存在或已停用" };
+        }
+        if (!CHAT_API_STYLES.includes(item.primaryApiStyle)) {
+          return { kind: "invalid", message: "AI 对话模型接口风格必须为 RESPONSES 或 CHAT_COMPLETIONS" };
+        }
+        const fallbackProviderId = item.fallbackProviderId ?? null;
+        const fallbackApiStyle = item.fallbackApiStyle?.trim() || null;
+        if (fallbackProviderId !== null) {
+          if (fallbackProviderId === item.primaryProviderId) {
+            return { kind: "invalid", message: "同一模型的第一供应商与第二供应商不能相同" };
+          }
+          if (!await this.configs.hasEnabledProvider(fallbackProviderId)) {
+            return { kind: "invalid", message: "第二供应商不存在或已停用" };
+          }
+          if (!fallbackApiStyle || !CHAT_API_STYLES.includes(fallbackApiStyle)) {
+            return { kind: "invalid", message: "AI 对话模型接口风格必须为 RESPONSES 或 CHAT_COMPLETIONS" };
+          }
+        }
+        cleaned.push({
+          model,
+          label: item.label?.trim() ? item.label.trim().slice(0, 60) : model,
+          isDefault: Boolean(item.isDefault),
+          primaryProviderId: item.primaryProviderId,
+          primaryApiStyle: item.primaryApiStyle,
+          fallbackProviderId,
+          fallbackApiStyle: fallbackProviderId !== null ? fallbackApiStyle : null,
+        });
+      }
+      let defaultIndex = cleaned.findIndex((entry) => entry.isDefault);
+      if (defaultIndex < 0) defaultIndex = 0;
+      normalizedSelectable = cleaned.map((entry, idx) => ({
+        ...entry,
+        isDefault: idx === defaultIndex,
+      }));
+      const defaultEntry = normalizedSelectable[defaultIndex]!;
+      effectiveInput = {
+        ...input,
+        primaryProviderId: defaultEntry.primaryProviderId,
+        primaryModel: defaultEntry.model,
+        primaryApiStyle: defaultEntry.primaryApiStyle,
+        fallbackProviderId: defaultEntry.fallbackProviderId ?? null,
+        fallbackModel: defaultEntry.fallbackProviderId ? defaultEntry.model : null,
+        fallbackApiStyle: defaultEntry.fallbackApiStyle ?? null,
+        selectableModels: normalizedSelectable,
+      };
+    }
+
+    await this.configs.saveFeatureConfig(effectiveInput);
     const config = await this.configs.findFeatureConfig(input.featureKey);
     return config
       ? { kind: "saved", config }

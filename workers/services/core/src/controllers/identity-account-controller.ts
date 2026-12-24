@@ -5,6 +5,7 @@ import { hasVerifiedPhoneAccess } from "../services/identity-auth-service.js";
 import type { PhoneBindingService } from "../services/phone-binding-service.js";
 import type { VerificationCodeService } from "../services/verification-code-service.js";
 import { readJsonObject } from "./http-input.js";
+import { userInfo } from "./identity-view.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
 const EMAIL_PATTERN = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
@@ -214,6 +215,32 @@ async function changePassword(
   return success(null);
 }
 
+async function changeEmail(
+  request: Request,
+  user: IdentityUser,
+  dependencies: IdentityAccountControllerDependencies,
+): Promise<Response> {
+  const body = await readJsonObject(request, MAX_BODY_BYTES);
+  if (body instanceof Response) return body;
+  const email = normalizedEmail(body.email);
+  if (!email || typeof body.code !== "string" || !/^\d{6}$/.test(body.code.trim())) {
+    return apiError(400, "邮箱或验证码格式不正确");
+  }
+  const limited = await dependencies.enforceLimits(request, [
+    { namespace: "auth-email-change-user", identifier: String(user.id), limit: 5 },
+    { namespace: "auth-email-change-ip", identifier: requestIp(request), limit: 10 },
+  ]);
+  if (limited) return limited;
+  if (!await dependencies.verificationCodes.verify(email, body.code.trim())) {
+    return apiError(400, "验证码错误或已过期");
+  }
+  const updated = await dependencies.accounts.updateEmail(user.id, email);
+  if (!updated) {
+    return apiError(409, "该邮箱已被其他账号绑定");
+  }
+  return success(userInfo(updated));
+}
+
 export async function handleIdentityAccountRequest(
   request: Request,
   dependencies: IdentityAccountControllerDependencies,
@@ -235,6 +262,10 @@ export async function handleIdentityAccountRequest(
   if (request.method === "PUT" && url.pathname === "/api/auth/password") {
     const user = await dependencies.resolveUser(request);
     return user instanceof Response ? user : changePassword(request, user, dependencies);
+  }
+  if (request.method === "PUT" && url.pathname === "/api/auth/email") {
+    const user = await dependencies.resolveUser(request);
+    return user instanceof Response ? user : changeEmail(request, user, dependencies);
   }
   return null;
 }

@@ -129,6 +129,10 @@ export class BeeSmsProviderMapper implements SmsProviderPort {
     await this.getClient().finishActivation(toBeeUpstreamId(activationId));
   }
 
+  async requestAnotherSms(): Promise<void> {
+    throw new SmsError(422, "该线路不支持重发短信");
+  }
+
   async cancelActivation(activationId: string): Promise<void> {
     await this.getClient().cancelActivation(toBeeUpstreamId(activationId));
   }

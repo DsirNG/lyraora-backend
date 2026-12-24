@@ -133,10 +133,12 @@ export class D1BillingMapper implements BillingRepository {
 
   async wallet(userId: number) {
     await this.db.batch(pointsExpiryStatements(this.db, userId));
-    return await this.db.prepare(`SELECT balance, subscription_balance AS subscriptionBalance,
-      permanent_balance AS permanentBalance, next_expiry AS nextExpiry FROM available_points WHERE user_id=?`)
-      .bind(userId).first<{balance:number;subscriptionBalance:number;permanentBalance:number;nextExpiry:string|null}>()
-      ?? { balance:0, subscriptionBalance:0, permanentBalance:0, nextExpiry:null };
+    return await this.db.prepare(`SELECT a.balance, a.subscription_balance AS subscriptionBalance,
+      a.permanent_balance AS permanentBalance, COALESCE(s.sms_balance, 0) AS smsEligibleBalance,
+      a.next_expiry AS nextExpiry
+      FROM available_points a LEFT JOIN sms_available_points s ON s.user_id=a.user_id WHERE a.user_id=?`)
+      .bind(userId).first<{balance:number;subscriptionBalance:number;permanentBalance:number;smsEligibleBalance:number;nextExpiry:string|null}>()
+      ?? { balance:0, subscriptionBalance:0, permanentBalance:0, smsEligibleBalance:0, nextExpiry:null };
   }
 
   async findBalance(userId: number): Promise<number> {
@@ -221,6 +223,9 @@ export class D1BillingMapper implements BillingRepository {
         ON CONFLICT(biz_type, biz_key) DO NOTHING
       `).bind(bizKey, unitPrice, remark, toUserId, fromUserId),
       this.db.prepare(`UPDATE purchased_points_lot SET user_id=? WHERE user_id=? AND EXISTS (
+          SELECT 1 FROM points_ledger WHERE biz_type='merge-credit' AND biz_key=? AND user_id=?)`)
+          .bind(toUserId,fromUserId,bizKey,toUserId),
+      this.db.prepare(`UPDATE admin_points_lot SET user_id=? WHERE user_id=? AND EXISTS (
           SELECT 1 FROM points_ledger WHERE biz_type='merge-credit' AND biz_key=? AND user_id=?)`)
           .bind(toUserId,fromUserId,bizKey,toUserId),
         this.db.prepare(`UPDATE subscription_points_lot SET user_id=? WHERE user_id=? AND EXISTS (

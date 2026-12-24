@@ -1126,6 +1126,7 @@ Bee-SMS 不支持该服务，请刷新服务列表后重新选择|Bee-SMS does n
 接码积分参数错误|Invalid SMS billing parameters
 账户积分服务暂不可用，请使用原请求编号重试|Points service unavailable. Retry with the same request ID.
 账户积分不足|Insufficient account points
+接码可用积分不足，新人注册赠送积分不可用于接码，请充值或开通订阅|Insufficient SMS points. Welcome bonus points cannot be used for SMS; please recharge or subscribe
 请求编号已用于其他订单|This request ID belongs to another order.
 接码请求已处理或正在核对|This SMS request has been processed or is under review.
 接码请求正在处理|This SMS request is being processed.
@@ -1151,12 +1152,27 @@ Bee 线路未启用|The Bee-SMS route is not enabled
 该线路不支持换号，请取消后重新购买|This SMS provider does not support changing numbers. Cancel and buy a new number instead
 该线路不支持复用号码|This SMS provider does not support reusing a phone number
 该线路不支持续租|This SMS provider does not support extending rental duration
+该线路不支持重发短信|This SMS provider does not support requesting another SMS
+订单已结束，无法继续收码|This activation has ended and can no longer receive SMS messages
+订单已过期，请使用复用号码|This activation has expired. Please use Reuse Number instead
+尚未收到首条验证码，请等待短信到达|The first verification code has not arrived yet. Please wait for the SMS
 该线路不支持指定运营商或号段|This SMS provider does not support operator or prefix filtering
 该线路暂不支持租号，请选择普通接码|Long-term rental is not supported on this SMS provider. Please choose a one-time activation
 该线路仅支持短信验证码|This SMS provider only supports SMS verification codes
 当前号码价格已上涨，请重新查询报价|The current number price has increased. Please refresh the quotes and try again
 尚未收到验证码，请取消订单或等待到期|No verification code has been received yet. Cancel the order or wait for it to expire
 Bee-SMS 取号满 30 秒后才可取消|Bee-SMS orders can only be canceled 30 seconds after number allocation
+该邮箱已被其他账号绑定|This email is already bound to another account
+可选模型列表必须是数组|The selectable models list must be an array
+可选模型条目格式不正确|Invalid selectable model entry format
+AI 对话可选模型最多配置 20 个|At most 20 selectable chat models can be configured
+可选模型名称不能为空且不能超过 100 个字符|Selectable model name is required and must be at most 100 characters
+可选模型列表中不能包含重复模型|Duplicate model names are not allowed in the selectable models list
+第一供应商不存在或已停用|The primary provider does not exist or is disabled
+第二供应商不存在或已停用|The secondary provider does not exist or is disabled
+AI 对话模型接口风格必须为 RESPONSES 或 CHAT_COMPLETIONS|Chat model API style must be RESPONSES or CHAT_COMPLETIONS
+同一模型的第一供应商与第二供应商不能相同|Primary and secondary providers for the same model must be different
+模型名称无效|Invalid model name
 `.trim().split("\n").map(line => {
   const separator = line.indexOf("|");
   return [line.slice(0, separator), line.slice(separator + 1)];

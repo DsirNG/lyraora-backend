@@ -50,6 +50,10 @@ export class HeroSmsProviderMapper implements SmsProviderPort {
     return this.getClient().finishActivation(activationId);
   }
 
+  async requestAnotherSms(activationId: string): Promise<void> {
+    await this.getClient().setStatus(activationId, 3);
+  }
+
   cancelActivation(activationId: string): Promise<void> {
     return this.getClient().cancelActivation(activationId);
   }

@@ -8,7 +8,7 @@ export async function applySmsPoints(db: D1Binding, user: number, key: string, a
       ? db
           .prepare(
             `INSERT INTO sms_points(charge_key,user_id,amount)
-        SELECT ?,user_id,? FROM available_points WHERE user_id=? AND balance>=? AND NOT EXISTS(SELECT 1 FROM sms_points_void WHERE charge_key=?)
+        SELECT ?,user_id,? FROM sms_available_points WHERE user_id=? AND sms_balance>=? AND NOT EXISTS(SELECT 1 FROM sms_points_void WHERE charge_key=?)
         ON CONFLICT(charge_key) DO NOTHING`,
           )
           .bind(key, amount, user, amount, key)

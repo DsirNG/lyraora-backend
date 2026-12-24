@@ -107,6 +107,7 @@ export interface SmsProviderPort {
   buyActivation(input: BuyActivationInput): Promise<HeroSmsActivation[]>;
   getStatus(activationId: string): Promise<LegacyStatus>;
   finishActivation(activationId: string): Promise<void>;
+  requestAnotherSms(activationId: string): Promise<void>;
   cancelActivation(activationId: string): Promise<void>;
   replaceActivation(activationId: string): Promise<HeroSmsActivation | null>;
   getReactivateOptions(activationId: string): Promise<HeroSmsExtendOption[]>;

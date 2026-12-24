@@ -1,10 +1,26 @@
-import type { AgentModelEndpoint, AgentModelEnvironment, AgentModelGateway } from "../interfaces/agent-model-gateway.js";
+import type {
+  AgentAvailableModel,
+  AgentModelEndpoint,
+  AgentModelEnvironment,
+  AgentModelGateway,
+  AgentModelGatewayResult,
+} from "../interfaces/agent-model-gateway.js";
 
 import { contextFor } from "../services/agent-context-engine.js";
 
 interface GatewayResponse {
   managed?: unknown;
   candidates?: unknown;
+  availableModels?: unknown;
+  defaultModel?: unknown;
+}
+
+function isAvailableModel(value: unknown): value is AgentAvailableModel {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  return typeof item.model === "string" && item.model.trim().length > 0
+    && typeof item.label === "string"
+    && typeof item.isDefault === "boolean";
 }
 
 function isEndpoint(value: unknown): value is AgentModelEndpoint {
@@ -27,18 +43,24 @@ export class CoreModelGatewayMapper implements AgentModelGateway {
   constructor(private readonly env: AgentModelEnvironment) {}
 
   // Scoped to the execution graph, never shared across users, workers or configuration epochs.
-  private cached?: { until: number; value: Promise<{ managed: boolean; endpoints: AgentModelEndpoint[] }> };
+  private readonly cache = new Map<string, { until: number; value: Promise<AgentModelGatewayResult> }>();
 
-  async candidates(): Promise<{ managed: boolean; endpoints: AgentModelEndpoint[] }> {
-    if (!this.cached || this.cached.until <= Date.now()) {
-      const value = this.loadCandidates();
-      this.cached = { until: Date.now() + 30_000, value };
-      value.catch(() => { if (this.cached?.value === value) this.cached = undefined; });
+  async candidates(requestedModel?: string | null): Promise<AgentModelGatewayResult> {
+    const normalized = typeof requestedModel === "string" && requestedModel.trim()
+      ? requestedModel.trim().slice(0, 100)
+      : null;
+    const key = normalized ? normalized.toLowerCase() : "__default__";
+    const entry = this.cache.get(key);
+    if (!entry || entry.until <= Date.now()) {
+      if (this.cache.size >= 32) this.cache.clear();
+      const value = this.loadCandidates(normalized);
+      this.cache.set(key, { until: Date.now() + 30_000, value });
+      value.catch(() => { if (this.cache.get(key)?.value === value) this.cache.delete(key); });
     }
-    return structuredClone(await this.cached.value);
+    return structuredClone(await this.cache.get(key)!.value);
   }
 
-  private async loadCandidates(): Promise<{ managed: boolean; endpoints: AgentModelEndpoint[] }> {
+  private async loadCandidates(requestedModel: string | null): Promise<AgentModelGatewayResult> {
     if (this.env.CORE_SERVICE_URL && this.env.CORE_SERVICE_TOKEN) {
       const url = new URL("/internal/agent/model-config", this.env.CORE_SERVICE_URL);
       if (url.protocol !== "https:" && url.hostname !== "127.0.0.1" && url.hostname !== "localhost") {
@@ -50,7 +72,7 @@ export class CoreModelGatewayMapper implements AgentModelGateway {
           "content-type": "application/json",
           "x-dinqor-service-token": this.env.CORE_SERVICE_TOKEN,
         },
-        body: "{}",
+        body: JSON.stringify(requestedModel ? { model: requestedModel } : {}),
         redirect: "manual",
         signal: AbortSignal.timeout(5_000),
       });
@@ -71,27 +93,35 @@ export class CoreModelGatewayMapper implements AgentModelGateway {
         context: contextFor(this.env.AGENT_MODEL_CONTEXT, endpoint.model),
         apiStyle: endpoint.apiStyle === "CHAT_COMPLETIONS" ? "CHAT_COMPLETIONS" as const : "RESPONSES" as const,
       }));
-      if (result.managed) return { managed: true, endpoints: candidates };
+      const availableModels = Array.isArray(result.availableModels)
+        ? result.availableModels.filter(isAvailableModel)
+        : (candidates[0]?.model ? [{ model: candidates[0].model, label: candidates[0].model, isDefault: true }] : []);
+      const defaultModel = typeof result.defaultModel === "string" && result.defaultModel.trim()
+        ? result.defaultModel.trim()
+        : (availableModels.find((m) => m.isDefault)?.model ?? availableModels[0]?.model ?? null);
+      if (result.managed) return { managed: true, endpoints: candidates, availableModels, defaultModel };
     }
 
     const baseUrl = this.env.AGENT_MODEL_BASE_URL?.trim().replace(/\/+$/, "");
     const apiKey = this.env.AGENT_MODEL_API_KEY?.trim();
     const model = this.env.AGENT_MODEL_NAME?.trim();
-    if (!baseUrl || !apiKey || !model) return { managed: false, endpoints: [] };
+    if (!baseUrl || !apiKey || !model) return { managed: false, endpoints: [], availableModels: [], defaultModel: null };
     let parsed: URL;
     try {
       parsed = new URL(baseUrl);
     } catch {
-      return { managed: false, endpoints: [] };
+      return { managed: false, endpoints: [], availableModels: [], defaultModel: null };
     }
     if (parsed.protocol !== "https:" && parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
-      return { managed: false, endpoints: [] };
+      return { managed: false, endpoints: [], availableModels: [], defaultModel: null };
     }
     const apiStyle = this.env.AGENT_MODEL_API_STYLE?.trim().toUpperCase() === "CHAT_COMPLETIONS"
       ? "CHAT_COMPLETIONS" : "RESPONSES";
     return {
       managed: false,
       endpoints: [{ providerId: 0, baseUrl, apiKey, model, apiStyle, context: contextFor(this.env.AGENT_MODEL_CONTEXT, model) }],
+      availableModels: [{ model, label: model, isDefault: true }],
+      defaultModel: model,
     };
   }
 }

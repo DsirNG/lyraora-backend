@@ -6,4 +6,5 @@ export interface IdentityAccountRepository {
   createAccount(email: string, passwordHash: string, nickname: string, avatar: string): Promise<IdentityUser | null>;
   findActivePassword(userId: number): Promise<string | null>;
   updatePasswordForActiveUser(userId: number, passwordHash: string): Promise<void>;
+  updateEmailForActiveUser(userId: number, email: string): Promise<IdentityUser | null>;
 }

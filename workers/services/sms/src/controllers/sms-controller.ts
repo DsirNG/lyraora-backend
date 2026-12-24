@@ -210,7 +210,7 @@ async function routeScoped(
     if (method === "DELETE") return success(await service.cancel(userId, id));
     return apiError(405, "Method not allowed");
   }
-  const action = suffix.match(/^\/activations\/([^/]+)\/(finish|cancel|replace|reactivate|prolong)$/);
+  const action = suffix.match(/^\/activations\/([^/]+)\/(finish|cancel|replace|reactivate|prolong|resend)$/);
   if (action) {
     if (method !== "POST") return apiError(405, "Method not allowed");
     const id = parseActivationId(action[1]);
@@ -226,6 +226,8 @@ async function routeScoped(
         return success(await service.reactivate(userId, id, body));
       case "prolong":
         return success(await service.prolong(userId, id, body));
+      case "resend":
+        return success(await service.requestAnotherSms(userId, id));
       default:
         return apiError(404, "接口不存在");
     }
@@ -266,7 +268,7 @@ export async function handleSmsRequest(request: Request, service: SmsService): P
       if (!(SMS_PROVIDERS as readonly string[]).includes(raw)) throw new SmsError(400, "接码参数不正确");
       return success(await service.testProvider(raw as SmsProviderName));
     } catch (error) {
-      if (error instanceof SmsError) return apiError(error.status, error.message);
+      if (error instanceof SmsError) return apiError(error.status, error.message, error.data ?? null);
       return apiError(503, "短信接码服务暂不可用");
     }
   }
@@ -277,7 +279,7 @@ export async function handleSmsRequest(request: Request, service: SmsService): P
   try {
     return await routeScoped(request, url, suffix, service, isUser ? "user" : "internal");
   } catch (error) {
-    if (error instanceof SmsError) return apiError(error.status, error.message);
+    if (error instanceof SmsError) return apiError(error.status, error.message, error.data ?? null);
     console.error("sms.request_failed", {
       path,
       method: request.method,

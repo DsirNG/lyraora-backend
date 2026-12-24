@@ -79,7 +79,7 @@ export class SmsLoginService {
       if(!user || user.status!==1 || user.role!=='ADMIN') throw new SmsLoginError(403,'无权访问');
       return user;
     }
-    if(!user) user=await this.repository.createUser(verified.phoneHash,verified.phoneMasked,`phone_${crypto.randomUUID().replace(/-/g,'')}`,`Lyraora${verified.phoneTail}`)
+    if(!user) user=await this.repository.createUser(verified.phoneHash,verified.phoneMasked,`phone_${crypto.randomUUID().replace(/-/g,'')}`,`手机用户_${verified.phoneTail}`)
       ?? await this.repository.findUser(verified.phoneHash);
     if(!user) throw new SmsLoginError(503,'账号暂时无法创建');
     if(user.status!==1) throw new SmsLoginError(403,'账号已被禁用，请联系管理员');

@@ -68,6 +68,13 @@ async function readTurnRequest(request: Request): Promise<TurnRequest | Response
   if ((body.deepThinking !== undefined && typeof body.deepThinking !== "boolean")) {
     return apiError(400, "请求内容格式不正确");
   }
+  let model: string | undefined;
+  if (body.model !== undefined && body.model !== null) {
+    if (typeof body.model !== "string" || body.model.trim().length > 100) {
+      return apiError(400, "模型名称无效");
+    }
+    if (body.model.trim()) model = body.model.trim();
+  }
   if ((body.locale !== undefined && body.locale !== "zh" && body.locale !== "en")
     || (body.replyLanguage !== undefined && (typeof body.replyLanguage !== "string" || !["auto", "zh", "en"].includes(body.replyLanguage)))) {
     return apiError(400, "Invalid language preference");
@@ -91,6 +98,7 @@ async function readTurnRequest(request: Request): Promise<TurnRequest | Response
     locale: body.locale as AgentLanguagePreferences["locale"],
     replyLanguage: body.replyLanguage as AgentLanguagePreferences["replyLanguage"],
     timeZone,
+    ...(model ? { model } : {}),
   };
 }
 
@@ -334,6 +342,7 @@ export async function handleAgentRunRequest(
       ...(turnRequest.requestedTools?.length && {requestedTools:turnRequest.requestedTools}),
       ...(turnRequest.requestedCapabilities?.length && {requestedCapabilities:turnRequest.requestedCapabilities}),
       locale: turnRequest.locale, replyLanguage: turnRequest.replyLanguage, timeZone: turnRequest.timeZone,
+      ...(turnRequest.model ? { model: turnRequest.model } : {}),
     };
     const content = turnRequest.content || "请分析我上传的附件。";
     const runVersion = await service.claimTurn(userId, conversationId, content, turnRequest.attachments, {

@@ -17,7 +17,8 @@ export class D1ModelGatewayMapper implements ModelGatewayRepository {
       SELECT enabled,
              primary_provider_id AS primaryProviderId, primary_model AS primaryModel,
              primary_api_style AS primaryApiStyle, fallback_provider_id AS fallbackProviderId,
-             fallback_model AS fallbackModel, fallback_api_style AS fallbackApiStyle
+             fallback_model AS fallbackModel, fallback_api_style AS fallbackApiStyle,
+             selectable_models_json AS selectableModelsJson
       FROM feature_model_config WHERE feature_key = ? LIMIT 1
     `).bind(featureKey).first<AgentModelConfig>();
   }

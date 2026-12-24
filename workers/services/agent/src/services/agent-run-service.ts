@@ -1161,7 +1161,7 @@ export class AgentRunService {
       }
       // Start independent reads together; memory only depends on the history read.
       const contextStarted = performance.now();
-      const gatewayPromise = this.modelGateway.candidates();
+      const gatewayPromise = this.modelGateway.candidates(language.model);
       const historyPromise = gatewayPromise.catch(() => null).then((resolvedGateway) => {
         const recentLimit = contextBudgetsFor(resolvedGateway?.endpoints?.[0]?.context).recentMessageLimit;
         return recentLimit === 40

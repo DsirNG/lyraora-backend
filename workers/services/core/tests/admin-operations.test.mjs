@@ -198,3 +198,46 @@ test("admin operation authorization precedes data access and rejects malformed p
   assert.equal(q.start, "2026-11-16T00:00:00.000Z");
   assert.equal(q.end, "2026-11-17T00:00:00.000Z");
 });
+
+test("admin subscription grant updates tier and expiry without granting subscription points", async (t) => {
+  const db = testD1(new URL("../migrations/", import.meta.url));
+  t.after(() => db.close());
+  db.sqlite.exec(`
+    INSERT INTO sys_user(id, username, role, status, tier) VALUES (1, 'admin', 'ADMIN', 1, 'FREE'), (2, 'alice', 'USER', 1, 'FREE');
+    INSERT INTO sys_user_points(user_id, balance) VALUES (2, 0);
+  `);
+  const service = new AdminOperationsService(new D1AdminOperationsMapper(db.binding));
+  const admin = { id: 1, role: "ADMIN" };
+  const postSub = (body) =>
+    handleAdminOperationsRequest(
+      request("/api/admin/users/2/subscription-grants", body),
+      service,
+      async () => admin,
+    );
+
+  // Invalid payloads rejected
+  assert.equal((await postSub({ tier: "FREE", durationDays: 30, reason: "test", requestId: "sub-grant-test-0001" })).status, 400);
+  assert.equal((await postSub({ tier: "PRO", durationDays: 0, reason: "test", requestId: "sub-grant-test-0001" })).status, 400);
+
+  // Grant PRO for 30 days
+  const payload = { tier: "PRO", durationDays: 30, reason: "Partner trial", requestId: "sub-grant-test-0001" };
+  const first = await postSub(payload);
+  assert.equal(first.status, 200);
+  const firstData = (await first.json()).data;
+  assert.equal(firstData.tier, "PRO");
+  assert.ok(firstData.tierExpiresAt);
+  // Strictly zero points granted
+  assert.equal(firstData.balanceMilli, 0);
+  assert.equal(firstData.subscriptionMilli, 0);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM subscription_points_lot").get().n, 0);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM points_ledger").get().n, 0);
+
+  // Exact replay is idempotent (does not extend twice)
+  const replay = await postSub(payload);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).data.tierExpiresAt, firstData.tierExpiresAt);
+
+  // Same requestId with different payload returns 409 conflict
+  const conflict = await postSub({ ...payload, durationDays: 60 });
+  assert.equal(conflict.status, 409);
+});

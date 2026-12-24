@@ -34,7 +34,14 @@ export async function handleInternalAgentModelConfig(
     const result = await resolveFeatureModelGateway(env, gif ? "blog_agent_gif" : "blog_agent_image");
     return jsonResponse(gif ? { ...result, candidates: result.candidates.filter(item => item.apiStyle === "IMAGES_GENERATIONS") } : result);
   }
-  return jsonResponse(await resolveAgentModelGateway(env));
+  let requestedModel: string | null = null;
+  if (request.body) {
+    const body = await readJsonObject(request, 2048);
+    if (!(body instanceof Response) && typeof body.model === "string" && body.model.trim()) {
+      requestedModel = body.model.trim().slice(0, 100);
+    }
+  }
+  return jsonResponse(await resolveAgentModelGateway(env, requestedModel));
 }
 
 export async function handleInternalAgentAuthResolve(

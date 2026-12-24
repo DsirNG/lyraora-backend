@@ -16,8 +16,21 @@ export interface AgentModelEndpoint {
   apiStyle: "RESPONSES" | "CHAT_COMPLETIONS";
 }
 
+export interface AgentAvailableModel {
+  model: string;
+  label: string;
+  isDefault: boolean;
+}
+
+export interface AgentModelGatewayResult {
+  managed: boolean;
+  endpoints: AgentModelEndpoint[];
+  availableModels?: AgentAvailableModel[];
+  defaultModel?: string | null;
+}
+
 export interface AgentModelGateway {
-  candidates(): Promise<{ managed: boolean; endpoints: AgentModelEndpoint[] }>;
+  candidates(requestedModel?: string | null): Promise<AgentModelGatewayResult>;
 }
 
 export interface AgentModelEnvironment {

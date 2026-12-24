@@ -40,6 +40,7 @@ export interface PointsWallet {
   balance: number;
   subscriptionBalance: number;
   permanentBalance: number;
+  smsEligibleBalance: number;
   nextExpiry: string | null;
 }
 

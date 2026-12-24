@@ -95,17 +95,27 @@ export class D1AdminOperationsMapper implements AdminOperationsRepository {
     };
   }
   async user(userId: number) {
-    return this.db
+    const row = await this.db
       .prepare(
         `SELECT u.id,u.username,u.nickname,u.email,u.role,u.status,u.created_at AS createdAt,
+      (u.openid IS NOT NULL AND u.openid <> '') AS wechatBound,
+      (u.phone_hash IS NOT NULL AND u.phone_hash <> '') AS phoneBound,
+      u.phone_masked AS phoneMasked,
       CASE WHEN u.tier_expires_at IS NOT NULL AND julianday(u.tier_expires_at)<=julianday('now') THEN 'FREE' ELSE u.tier END AS tier,
       u.tier_expires_at AS tierExpiresAt,COALESCE(p.balance,0) AS balanceMilli,
-      COALESCE(p.subscription_balance,0) AS subscriptionMilli,COALESCE(p.permanent_balance,0) AS permanentMilli,p.next_expiry AS nextExpiry,
+      COALESCE(p.subscription_balance,0) AS subscriptionMilli,COALESCE(p.permanent_balance,0) AS permanentMilli,
+      COALESCE(s.sms_balance,0) AS smsEligibleMilli,p.next_expiry AS nextExpiry,
       (SELECT MAX(created_at) FROM points_ledger WHERE user_id=u.id AND ${CONSUMPTION}) AS lastBilledAt
-      FROM sys_user u LEFT JOIN available_points p ON p.user_id=u.id WHERE u.id=?`,
+      FROM sys_user u LEFT JOIN available_points p ON p.user_id=u.id LEFT JOIN sms_available_points s ON s.user_id=u.id WHERE u.id=?`,
       )
       .bind(userId)
       .first<Record<string, unknown>>();
+    if (!row) return null;
+    return {
+      ...row,
+      wechatBound: Boolean(row.wechatBound),
+      phoneBound: Boolean(row.phoneBound),
+    };
   }
   async grant(
     operatorId: number,
@@ -157,6 +167,37 @@ export class D1AdminOperationsMapper implements AdminOperationsRepository {
     return existing.kind === kind && existing.userId === userId &&
       existing.amount === amount &&
       existing.remark === reason
+      ? "saved"
+      : "conflict";
+  }
+  async grantSubscription(
+    operatorId: number,
+    userId: number,
+    tier: "PLUS" | "PRO" | "ULTRA",
+    durationDays: number,
+    key: string,
+    reason: string,
+  ): Promise<"saved" | "conflict"> {
+    const bizKey = `admin:${operatorId}:${key}`;
+    await this.db
+      .prepare(
+        `INSERT INTO admin_subscription_grant(biz_key, operator_id, user_id, tier, duration_days, reason)
+         SELECT ?, ?, id, ?, ?, ? FROM sys_user WHERE id = ?
+         ON CONFLICT(biz_key) DO NOTHING`,
+      )
+      .bind(bizKey, operatorId, tier, durationDays, reason, userId)
+      .run();
+    const existing = await this.db
+      .prepare(
+        `SELECT user_id AS userId, tier, duration_days AS durationDays, reason FROM admin_subscription_grant WHERE biz_key = ?`,
+      )
+      .bind(bizKey)
+      .first<{ userId: number; tier: string; durationDays: number; reason: string }>();
+    if (!existing) return "conflict";
+    return existing.userId === userId &&
+      existing.tier === tier &&
+      existing.durationDays === durationDays &&
+      existing.reason === reason
       ? "saved"
       : "conflict";
   }

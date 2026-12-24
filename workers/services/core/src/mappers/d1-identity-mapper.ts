@@ -104,6 +104,20 @@ export class D1IdentityMapper implements
     ]);
   }
 
+  async updateEmailForActiveUser(userId: number, email: string): Promise<IdentityUser | null> {
+    const result = await this.db.prepare(`
+      UPDATE sys_user
+      SET email = ?,
+          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE id = ? AND status = 1
+        AND NOT EXISTS (
+          SELECT 1 FROM sys_user other
+          WHERE other.email = ? COLLATE NOCASE AND other.id <> ?
+        )
+    `).bind(email, userId, email, userId).run();
+    return result.meta.changes === 1 ? this.findActiveUserById(userId) : null;
+  }
+
   async findUsernameOwner(username: string, exceptUserId: number): Promise<number | null> {
     const row = await this.db.prepare(
       "SELECT id FROM sys_user WHERE username = ? COLLATE NOCASE AND id <> ? LIMIT 1",

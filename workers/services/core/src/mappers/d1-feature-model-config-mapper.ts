@@ -9,7 +9,9 @@ const FEATURE_SELECT = `
   SELECT feature_key AS featureKey, enabled, primary_provider_id AS primaryProviderId,
          primary_model AS primaryModel, primary_api_style AS primaryApiStyle,
          fallback_provider_id AS fallbackProviderId, fallback_model AS fallbackModel,
-         fallback_api_style AS fallbackApiStyle, updated_at AS updatedAt
+         fallback_api_style AS fallbackApiStyle,
+         selectable_models_json AS selectableModelsJson,
+         updated_at AS updatedAt
   FROM feature_model_config`;
 
 export class D1FeatureModelConfigMapper implements FeatureModelConfigRepository {
@@ -34,11 +36,14 @@ export class D1FeatureModelConfigMapper implements FeatureModelConfigRepository 
   }
 
   async saveFeatureConfig(input: FeatureModelConfigInput): Promise<void> {
+    const selectableJson = input.enabled && Array.isArray(input.selectableModels) && input.selectableModels.length > 0
+      ? JSON.stringify(input.selectableModels)
+      : null;
     await this.db.prepare(`
       INSERT INTO feature_model_config (
         feature_key, enabled, primary_provider_id, primary_model, primary_api_style,
-        fallback_provider_id, fallback_model, fallback_api_style
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        fallback_provider_id, fallback_model, fallback_api_style, selectable_models_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(feature_key) DO UPDATE SET
         enabled = excluded.enabled,
         primary_provider_id = excluded.primary_provider_id,
@@ -47,6 +52,7 @@ export class D1FeatureModelConfigMapper implements FeatureModelConfigRepository 
         fallback_provider_id = excluded.fallback_provider_id,
         fallback_model = excluded.fallback_model,
         fallback_api_style = excluded.fallback_api_style,
+        selectable_models_json = excluded.selectable_models_json,
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     `).bind(input.featureKey, input.enabled ? 1 : 0,
       input.enabled ? input.primaryProviderId : null,
@@ -54,6 +60,7 @@ export class D1FeatureModelConfigMapper implements FeatureModelConfigRepository 
       input.enabled ? input.primaryApiStyle : null,
       input.enabled ? input.fallbackProviderId : null,
       input.enabled ? input.fallbackModel : null,
-      input.enabled ? input.fallbackApiStyle : null).run();
+      input.enabled ? input.fallbackApiStyle : null,
+      selectableJson).run();
   }
 }

@@ -22,6 +22,13 @@ export class D1PaymentOrderMapper implements PaymentOrderRepository {
   async markRefunded(id: number) {
     await this.db.prepare(`UPDATE virtual_pay_order SET status='REFUNDED',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND status IN ('PENDING','DELIVERED')`).bind(id).run();
   }
+  async markFailed(id: number): Promise<boolean> {
+    const result = await this.db
+      .prepare(`UPDATE virtual_pay_order SET status='FAILED',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND status='PENDING'`)
+      .bind(id)
+      .run();
+    return result.success && result.meta.changes === 1;
+  }
   findPayable(userId: number, productId: string, quantity: number) {
     return this.db.prepare(`${SELECT_ORDER} WHERE user_id=? AND product_id=? AND quantity=?
       AND status='PENDING' AND julianday(created_at)>julianday('now','-15 minutes')

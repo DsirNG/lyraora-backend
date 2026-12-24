@@ -63,6 +63,15 @@ function setup(overrides = {}) {
     },
     async findOrder(tradeNo) { return records.get(tradeNo) ?? null; },
     async markDelivered() { return true; },
+    async markFailed(id) {
+      for (const order of records.values()) {
+        if (order.id === id && order.status === "PENDING") {
+          order.status = "FAILED";
+          return true;
+        }
+      }
+      return false;
+    },
   };
   orderRepo.markDelivered = async (id, wxOrderId) => {
     const order = [...records.values()].find((candidate) => candidate.id === id);
@@ -319,22 +328,24 @@ test("all three cards use server amounts and deliver immutable snapshots once af
  await assert.rejects(denied.orders.createOrder(42,"POINTS_50","code"),e=>e.status===403);
 });
 
- test("pending checkout reuses the original number with a fresh session signature, including concurrent creates", async () => {
+ test("concurrent creates deduplicate while retrying an unpaid order voids the old one and issues a fresh trade number", async () => {
   const { settings, orders, records } = setup();
   await settings.save(enabledSettings(), encryptionKey);
   const [first, second] = await Promise.all([orders.createOrder(42, 'plus-month', 'one'), orders.createOrder(42, 'plus-month', 'two')]);
   assert.equal(first.outTradeNo, second.outTradeNo);
   assert.equal(records.size, 1);
-  const resumed = await orders.createOrder(42, 'plus-month', 'three', 1, first.outTradeNo);
-  assert.equal(resumed.outTradeNo, first.outTradeNo);
-  assert.notEqual(resumed.signature, first.signature);
   await assert.rejects(orders.createOrder(99, 'plus-month', 'x', 1, first.outTradeNo), e => e.status === 404);
   await assert.rejects(orders.createOrder(42, 'pro-month', 'x', 1, first.outTradeNo), e => e.status === 409);
-  records.get(first.outTradeNo).createdAt = new Date(Date.now() - 900001).toISOString();
-  assert.equal((await orders.status(42, first.outTradeNo)).status, 'EXPIRED');
+  const resumed = await orders.createOrder(42, 'plus-month', 'three', 1, first.outTradeNo);
+  assert.notEqual(resumed.outTradeNo, first.outTradeNo);
+  assert.equal(records.get(first.outTradeNo).status, 'FAILED');
+  assert.equal(records.get(resumed.outTradeNo).status, 'PENDING');
   await assert.rejects(orders.createOrder(42, 'plus-month', 'x', 1, first.outTradeNo), e => e.status === 409);
+  records.get(resumed.outTradeNo).createdAt = new Date(Date.now() - 900001).toISOString();
+  assert.equal((await orders.status(42, resumed.outTradeNo)).status, 'EXPIRED');
+  await assert.rejects(orders.createOrder(42, 'plus-month', 'x', 1, resumed.outTradeNo), e => e.status === 409);
   const replacement = await orders.createOrder(42, 'plus-month', 'four');
-  assert.notEqual(replacement.outTradeNo, first.outTradeNo);
+  assert.notEqual(replacement.outTradeNo, resumed.outTradeNo);
  });
  test("verified late payment is delivered even when the local checkout deadline passed", async () => {
   const { settings, orders, records, grantCount } = setup({queryResult:{paid:true,wxOrderId:'late',paidFee:200}});

@@ -59,6 +59,10 @@ export class IdentityAccountService {
     return true;
   }
 
+  updateEmail(userId: number, email: string): Promise<IdentityUser | null> {
+    return this.accounts.updateEmailForActiveUser(userId, email);
+  }
+
   findByOpenId(openid: string): Promise<IdentityUser | null> {
     return this.social.findByOpenId(openid);
   }
@@ -71,7 +75,7 @@ export class IdentityAccountService {
     const username = email ?? `wx_${await this.openIdSuffix(openid)}`;
     const nickname = email
       ? email.split("@")[0]
-      : `微信用户${1000 + crypto.getRandomValues(new Uint32Array(1))[0] % 9000}`;
+      : `微信用户_${1000 + crypto.getRandomValues(new Uint32Array(1))[0] % 9000}`;
     const passwordHash = await hashPassword(this.randomHex(32), pepper);
     const avatar = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(username)}`;
     const inserted = await this.social.createWechatUser(username, passwordHash, nickname, email, avatar, openid);

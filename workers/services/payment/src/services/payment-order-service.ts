@@ -85,10 +85,19 @@ export class PaymentOrderService {
         throw new PaymentRequestError(409, "支付订单商品不匹配");
       if (paymentStatus(reusable) !== "PENDING")
         throw new PaymentRequestError(409, "订单已支付或已过期，请重新选择商品");
-      // Query before signing again so a cancelled client cannot repay an already paid order.
+      // Query before replacing so a cancelled client cannot repay an already paid order.
       const verified = await this.reconcile(userId, reusable.outTradeNo);
       if (verified.status !== "PENDING")
         throw new PaymentRequestError(409, "订单已支付或已过期，请重新选择商品");
+      // WeChat Virtual Pay rejects reusing a previously opened/cancelled outTradeNo.
+      // Keep a short 2s deduplication window for concurrent double-clicks, otherwise
+      // void the unpaid pending order as FAILED (canceled) and issue a fresh trade number.
+      const createdMs = Date.parse(reusable.createdAt ?? "");
+      const isConcurrentDuplicate = !requestedTradeNo && Number.isFinite(createdMs) && Date.now() - createdMs < 2_000;
+      if (!isConcurrentDuplicate && this.orders.markFailed) {
+        await this.orders.markFailed(reusable.id);
+        reusable = null;
+      }
     }
     let subscription;
     try {

@@ -30,7 +30,7 @@ test('phone login creates one ordinary account, stores no raw phone or code, and
   await assert.rejects(s.service.login('13900139000','123456',challenge,true,'ip'),/验证码/);
   const user=await s.service.login(phone,'123456',challenge,true,'ip');
   assert.equal(user.role,'USER');assert.equal(user.email,null);assert.equal(user.password,undefined);
-  assert.ok(!user.username.includes(phone));assert.equal(user.nickname,'Lyraora8000');
+  assert.ok(!user.username.includes(phone));assert.equal(user.nickname,'手机用户_8000');
   await assert.rejects(s.service.login(phone,'123456',challenge,true,'ip'),/验证码/);
   s.advance(61000);
   const next=await s.service.send(phone,true,'ip');

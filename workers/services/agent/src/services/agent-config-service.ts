@@ -1,4 +1,5 @@
 import type { AgentEnvironment } from "../interfaces/agent-environment.js";
+import type { AgentAvailableModel, AgentModelGateway } from "../interfaces/agent-model-gateway.js";
 import type { AgentUserPreferencesRepository } from "../interfaces/agent-user-preferences-repository.js";
 import type { AgentApprovalMode } from "./agent-approval-policy.js";
 
@@ -9,6 +10,8 @@ export interface AgentConfigSnapshot {
   miniappChatAdminEnabled: boolean;
   userMiniappChatEnabled: boolean;
   approvalMode: AgentApprovalMode;
+  availableModels?: AgentAvailableModel[];
+  defaultModel?: string | null;
 }
 
 export class MiniappChatDisabledByAdminError extends Error {
@@ -23,7 +26,23 @@ export class AgentConfigService {
   constructor(
     private readonly env: Pick<AgentEnvironment, "AGENT_CHAT_ENABLED" | "AGENT_MINIAPP_CHAT_ENABLED">,
     private readonly preferences: AgentUserPreferencesRepository,
+    private readonly modelGateway?: AgentModelGateway,
   ) {}
+
+  private async resolveModelCatalog(): Promise<{ availableModels: AgentAvailableModel[]; defaultModel: string | null }> {
+    if (!this.modelGateway) return { availableModels: [], defaultModel: null };
+    try {
+      const gateway = await this.modelGateway.candidates();
+      const availableModels = gateway.availableModels ?? [];
+      const defaultModel = gateway.defaultModel
+        ?? availableModels.find((item) => item.isDefault)?.model
+        ?? availableModels[0]?.model
+        ?? null;
+      return { availableModels, defaultModel };
+    } catch {
+      return { availableModels: [], defaultModel: null };
+    }
+  }
 
   private isWebChatEnabled(): boolean {
     return this.env.AGENT_CHAT_ENABLED === "true";
@@ -43,6 +62,7 @@ export class AgentConfigService {
     const approvalMode: AgentApprovalMode = userId !== null && this.preferences.getApprovalMode
       ? await this.preferences.getApprovalMode(userId)
       : "ask";
+    const models = await this.resolveModelCatalog();
     return {
       chatEnabled: webChatEnabled,
       webChatEnabled,
@@ -50,6 +70,7 @@ export class AgentConfigService {
       miniappChatAdminEnabled,
       userMiniappChatEnabled,
       approvalMode,
+      ...models,
     };
   }
 

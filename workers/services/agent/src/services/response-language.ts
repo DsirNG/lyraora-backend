@@ -5,6 +5,8 @@ export interface AgentLanguagePreferences {
   replyLanguage?: "auto" | "zh" | "en";
   /** Per-request browser time zone; deliberately not saved to conversation history. */
   timeZone?: string;
+  /** Optional user-selected chat model ID, validated against Core's configured selectable list. */
+  model?: string;
 }
 
 /** Selects response language without mistaking code, quotations, or names for a user's request. */

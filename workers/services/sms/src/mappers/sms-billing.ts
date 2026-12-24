@@ -26,7 +26,9 @@ export class PointsMapper implements SmsBilling {
     const response = await (this.env.CORE_SERVICE ? this.env.CORE_SERVICE.fetch(request) : fetch(request)).catch(() => {
       throw unavailable;
     });
-    if (response.status === 402 && refund === null) throw new SmsError(402, "账户积分不足");
+    if (response.status === 402 && refund === null) {
+      throw new SmsError(402, "接码可用积分不足，新人注册赠送积分不可用于接码，请充值或开通订阅");
+    }
     if (!response.ok || ((await response.json()) as { code: number }).code !== 200) throw unavailable;
   }
 

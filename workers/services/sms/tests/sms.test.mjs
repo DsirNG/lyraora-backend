@@ -831,3 +831,90 @@ for (const provider of ["bee", "herosms"]) {
     });
   });
 }
+
+test("WRONG_MAX_PRICE surfaces minimum price in message and data while refunding pre-auth", async (t) => {
+  const refunds = [];
+  const env = beeEnv({ SMS_PRICE_MARKUP_PERCENT: "10" }, async (request) => {
+    refunds.push((await request.json()).refund);
+    return json({ code: 200 });
+  });
+  t.after(() => closeEnvironment(env));
+  await withFetch(() =>
+    json({ code: "WRONG_MAX_PRICE", message: "Maximum price is too low", minPrice: 1.85 }, 422),
+  async () => {
+    const response = await worker.fetch(
+      userRequest("/api/sms/activations", {
+        method: "POST",
+        body: { provider: "herosms", requestId: "wrong-max-price-1", maxPrice: 1.5, service: "wa", country: 187 },
+      }),
+      env,
+    );
+    assert.equal(response.status, 422);
+    const payload = await response.json();
+    assert.equal(payload.code, 422);
+    assert.match(payload.message, /142\.45/);
+    assert.deepEqual(payload.data, {
+      code: "WRONG_MAX_PRICE",
+      minPriceUsd: 1.85,
+      minPricePoints: 142.45,
+    });
+    assert.equal(refunds.length, 2);
+    assert.equal(refunds[0], null);
+    assert.ok(refunds[1] > 0);
+  });
+});
+
+test("HeroSMS resend requests another SMS within window without refunding and receives next code", async (t) => {
+  const refunds = [];
+  const env = beeEnv({}, async (request) => {
+    refunds.push((await request.json()).refund);
+    return json({ code: 200 });
+  });
+  t.after(() => closeEnvironment(env));
+  let smsCode = "111222";
+  const calls = [];
+  await withFetch((url) => {
+    const parsed = new URL(url);
+    const action = parsed.searchParams.get("action");
+    if (action === "getStatus") return text(`STATUS_OK:${smsCode}`);
+    if (action === "setStatus") {
+      calls.push({ id: parsed.searchParams.get("id"), status: parsed.searchParams.get("status") });
+      smsCode = "333444";
+      return text("ACCESS_RETRY_GET");
+    }
+    return json({
+      data: [{
+        id: "hero-multi-1",
+        phone: "14155550199",
+        price: 1.5,
+        status: 4,
+        expiredAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+      }],
+    });
+  }, async () => {
+    const buy = await worker.fetch(userRequest("/api/sms/activations", {
+      method: "POST",
+      body: { provider: "herosms", requestId: "multi-sms-1", maxPrice: 1.5, service: "wa", country: 187 },
+    }), env);
+    assert.equal(buy.status, 200);
+    const firstPoll = await worker.fetch(userRequest("/api/sms/activations/hero-multi-1?refresh=true"), env);
+    assert.equal((await firstPoll.json()).data.smsCode, "111222");
+
+    const resend = await worker.fetch(userRequest("/api/sms/activations/hero-multi-1/resend", { method: "POST" }), env);
+    assert.equal(resend.status, 200);
+    const reopened = (await resend.json()).data;
+    assert.equal(reopened.status, 3);
+    assert.equal(reopened.providerStatus, "STATUS_WAIT_RESEND");
+    assert.deepEqual(calls, [{ id: "hero-multi-1", status: "3" }]);
+
+    // Cannot cancel/refund once first SMS was received even while waiting for resend
+    const cancel = await worker.fetch(userRequest("/api/sms/activations/hero-multi-1/cancel", { method: "POST" }), env);
+    assert.equal(cancel.status, 409);
+
+    const secondPoll = await worker.fetch(userRequest("/api/sms/activations/hero-multi-1?refresh=true"), env);
+    const updated = (await secondPoll.json()).data;
+    assert.equal(updated.status, 6);
+    assert.equal(updated.smsCode, "333444");
+    assert.deepEqual(refunds, [null]);
+  });
+});

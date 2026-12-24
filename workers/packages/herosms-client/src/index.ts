@@ -389,9 +389,21 @@ export class HeroSmsClient {
       if (isRecord(payload)) {
         if (typeof payload.code === "string" || typeof payload.code === "number") code = String(payload.code);
         else if (typeof payload.title === "string") code = payload.title;
+        else if (typeof payload.error === "string") code = payload.error;
         if (typeof payload.message === "string") message = payload.message;
         else if (typeof payload.details === "string" && payload.details) message = payload.details;
+        else if (typeof payload.detail === "string" && payload.detail) message = payload.detail;
         else if (typeof payload.title === "string") message = payload.title;
+        if (payload.errors !== undefined) {
+          const detail = JSON.stringify(payload.errors).slice(0, 240);
+          if (detail && !message.includes(detail)) message = `${message}: ${detail}`.slice(0, 300);
+        }
+        const dataObj = isRecord(payload.data) ? payload.data : null;
+        const minPrice = payload.minPrice ?? payload.min_price ?? dataObj?.minPrice ?? dataObj?.min_price;
+        if ((typeof minPrice === "number" || typeof minPrice === "string") && Number.isFinite(Number(minPrice))) {
+          const tag = `minPrice=${minPrice}`;
+          if (!message.includes(String(minPrice))) message = `${message} (${tag})`.slice(0, 300);
+        }
       }
       throw new HeroSmsError(response.status, code, message);
     }

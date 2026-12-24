@@ -192,6 +192,7 @@ test("Core /api/auth/me and /api/auth/profile read and update only the token own
     tier: "FREE",
     tierExpiresAt: null,
     email: "reader@example.com",
+    wechatBound: false,
     phoneBound: true,
     phoneMasked: "138****0027",
     createdAt: "2026-10-10T10:00:00",

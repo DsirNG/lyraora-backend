@@ -20,4 +20,12 @@ export interface AdminOperationsRepository {
     reason: string,
     direction?: "grant" | "deduct",
   ): Promise<"saved" | "conflict" | "insufficient">;
+  grantSubscription(
+    operatorId: number,
+    userId: number,
+    tier: "PLUS" | "PRO" | "ULTRA",
+    durationDays: number,
+    key: string,
+    reason: string,
+  ): Promise<"saved" | "conflict">;
 }

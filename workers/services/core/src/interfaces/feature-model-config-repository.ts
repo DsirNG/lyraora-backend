@@ -1,3 +1,13 @@
+export interface SelectableChatModelConfig {
+  model: string;
+  label?: string;
+  isDefault?: boolean;
+  primaryProviderId: number;
+  primaryApiStyle: string;
+  fallbackProviderId?: number | null;
+  fallbackApiStyle?: string | null;
+}
+
 export interface FeatureModelConfigRecord {
   featureKey: string;
   enabled: number;
@@ -7,6 +17,7 @@ export interface FeatureModelConfigRecord {
   fallbackProviderId: number | null;
   fallbackModel: string | null;
   fallbackApiStyle: string | null;
+  selectableModelsJson?: string | null;
   updatedAt: string | null;
 }
 
@@ -19,6 +30,7 @@ export interface FeatureModelConfigInput {
   fallbackProviderId: number | null;
   fallbackModel: string | null;
   fallbackApiStyle: string | null;
+  selectableModels?: SelectableChatModelConfig[] | null;
 }
 
 export interface FeatureModelConfigRepository {

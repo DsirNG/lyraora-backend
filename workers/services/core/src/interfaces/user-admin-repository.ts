@@ -9,6 +9,9 @@ export interface UserAdminRecord {
   username: string;
   nickname: string | null;
   email: string | null;
+  wechatBound?: boolean;
+  phoneBound?: boolean;
+  phoneMasked?: string | null;
   role: string;
   status: number;
   createdAt: string;

@@ -277,6 +277,16 @@ async function modelProviders(
   return result.kind === "saved" ? success(await providerView(result.provider, env.MODEL_PROVIDER_ENCRYPTION_KEY)) : apiError(404, "供应商不存在");
 }
 
+function parseSelectableModels(raw?: string | null) {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function featureView(row: FeatureModelConfigRecord) {
   return {
     featureKey: row.featureKey,
@@ -287,6 +297,7 @@ function featureView(row: FeatureModelConfigRecord) {
     fallbackProviderId: row.fallbackProviderId == null ? null : Number(row.fallbackProviderId),
     fallbackModel: row.fallbackModel ?? null,
     fallbackApiStyle: row.fallbackApiStyle ?? null,
+    selectableModels: parseSelectableModels(row.selectableModelsJson),
     updatedAt: row.updatedAt ?? null,
   };
 }
@@ -329,6 +340,33 @@ async function featureConfigs(
   const fallbackApiStyleRaw = text(body.fallbackApiStyle);
   const primaryApiStyle = primaryApiStyleRaw || null;
   const fallbackApiStyle = fallbackApiStyleRaw || null;
+  let selectableModels = null;
+  if (body.selectableModels !== undefined && body.selectableModels !== null) {
+    if (!Array.isArray(body.selectableModels)) {
+      return apiError(400, "可选模型列表必须是数组");
+    }
+    selectableModels = [];
+    for (const rawItem of body.selectableModels) {
+      if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) {
+        return apiError(400, "可选模型条目格式不正确");
+      }
+      const item = rawItem as Record<string, unknown>;
+      const itemPrimaryId = positiveId(item.primaryProviderId);
+      const itemFallbackId = positiveId(item.fallbackProviderId);
+      if (Number.isNaN(itemPrimaryId) || Number.isNaN(itemFallbackId) || itemPrimaryId === null) {
+        return apiError(400, "供应商 ID 格式不正确");
+      }
+      selectableModels.push({
+        model: text(item.model) || "",
+        label: text(item.label) || undefined,
+        isDefault: item.isDefault === true,
+        primaryProviderId: itemPrimaryId,
+        primaryApiStyle: text(item.primaryApiStyle) || "RESPONSES",
+        fallbackProviderId: itemFallbackId,
+        fallbackApiStyle: itemFallbackId ? (text(item.fallbackApiStyle) || "RESPONSES") : null,
+      });
+    }
+  }
   const result = await service.save({
     featureKey,
     enabled,
@@ -338,6 +376,7 @@ async function featureConfigs(
     fallbackProviderId,
     fallbackModel,
     fallbackApiStyle,
+    selectableModels,
   });
   return result.kind === "saved"
     ? success(featureView(result.config))

@@ -32,6 +32,7 @@ import { handleAgentMcpRequest } from "./controllers/agent-mcp-controller.js";
 import { handleAgentMcpWorkspaceRequest } from "./controllers/agent-mcp-workspace-controller.js";
 import { handleAgentWebSettingsRequest } from "./controllers/agent-web-settings-controller.js";
 import { CoreAuthMapper } from "./mappers/core-auth-mapper.js";
+import { CoreModelGatewayMapper } from "./mappers/core-model-gateway-mapper.js";
 import { D1AgentConversationMapper } from "./mappers/d1-agent-conversation-mapper.js";
 import type { AgentEnvironment } from "./interfaces/agent-environment.js";
 import { AgentAuthService } from "./services/agent-auth-service.js";
@@ -66,7 +67,7 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   if (request.method === "POST" && new URL(request.url).pathname === "/api/agent/models/export") {
     return exportModel(request,scultaBinding(env),resolveUser);
   }
-  const agentConfigService = new AgentConfigService(env, new D1AgentUserPreferencesMapper(env.DB));
+  const agentConfigService = new AgentConfigService(env, new D1AgentUserPreferencesMapper(env.DB), new CoreModelGatewayMapper(env));
   const agentConfigResponse = await handleAgentConfigRequest(request, agentConfigService, resolveUser);
   if (agentConfigResponse) return agentConfigResponse;
   const presentationResponse = await handleAgentPresentationRequest(request, graph.presentations, resolveUser);

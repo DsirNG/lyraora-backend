@@ -6,6 +6,7 @@ export interface AgentModelConfig {
   fallbackProviderId: number | null;
   fallbackModel: string | null;
   fallbackApiStyle: string | null;
+  selectableModelsJson?: string | null;
 }
 
 export interface ModelProviderConfig {
@@ -28,7 +29,15 @@ export interface AgentModelEndpoint {
   apiStyle: string;
 }
 
+export interface AgentAvailableModel {
+  model: string;
+  label: string;
+  isDefault: boolean;
+}
+
 export interface AgentModelGatewaySnapshot {
   managed: boolean;
   candidates: AgentModelEndpoint[];
+  availableModels?: AgentAvailableModel[];
+  defaultModel?: string | null;
 }

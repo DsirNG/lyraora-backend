@@ -266,7 +266,7 @@ test("phone-registered primary account U100 links new WeChat and new email after
   assert.equal(bindStep.data.accessToken, null);
   assert.equal(bindStep.data.needsConfirmLink, true);
   assert.equal(bindStep.data.identityType, "wechat");
-  assert.equal(bindStep.data.linkTarget.nickname, "Lyraora9222");
+  assert.equal(bindStep.data.linkTarget.nickname, "手机用户_9222");
   assert.equal(bindStep.data.linkTarget.phoneMasked, "139****9222");
 
   const confirmWx = await h.call("/api/auth/phone/confirm-link", {
@@ -276,7 +276,7 @@ test("phone-registered primary account U100 links new WeChat and new email after
   assert.equal(confirmWx.status, 200);
   const wxBound = await confirmWx.json();
   assert.ok(wxBound.data.accessToken);
-  assert.equal(wxBound.data.userInfo.nickname, "Lyraora9222");
+  assert.equal(wxBound.data.userInfo.nickname, "手机用户_9222");
 
   // Confirm token is single-use.
   const replayConfirm = await h.call("/api/auth/phone/confirm-link", {

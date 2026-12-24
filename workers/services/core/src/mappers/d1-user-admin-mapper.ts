@@ -12,6 +12,9 @@ export class D1UserAdminMapper implements UserAdminRepository {
     const { filter, bindings } = this.filter(query.keyword);
     const result = await this.db.prepare(`
       SELECT id, username, nickname, email, role, status,
+             (openid IS NOT NULL AND openid <> '') AS wechatBound,
+             (phone_hash IS NOT NULL AND phone_hash <> '') AS phoneBound,
+             phone_masked AS phoneMasked,
              created_at AS createdAt,
              CASE WHEN tier_expires_at IS NOT NULL AND julianday(tier_expires_at)<=julianday('now') THEN 'FREE' ELSE tier END AS tier,
              tier_expires_at AS tierExpiresAt,
@@ -23,7 +26,11 @@ export class D1UserAdminMapper implements UserAdminRepository {
       FROM sys_user${filter}
       ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?
     `).bind(...bindings, query.limit, query.offset).all<UserAdminRecord>();
-    return result.results ?? [];
+    return (result.results ?? []).map((row) => ({
+      ...row,
+      wechatBound: Boolean(row.wechatBound),
+      phoneBound: Boolean(row.phoneBound),
+    }));
   }
 
   async countUsers(keyword: string): Promise<number> {

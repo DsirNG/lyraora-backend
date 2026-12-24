@@ -78,7 +78,7 @@ export async function handleAdminOperationsRequest(
   const ledger =
     path === "/api/admin/operations/ledger" && request.method === "GET";
   const match = path.match(
-    /^\/api\/admin\/users\/(\d+)\/(overview|points-grants|points-deductions)$/,
+    /^\/api\/admin\/users\/(\d+)\/(overview|points-grants|points-deductions|subscription-grants)$/,
   );
   if (
     !overview &&
@@ -86,7 +86,8 @@ export async function handleAdminOperationsRequest(
     !(
       match &&
       ((match[2] === "overview" && request.method === "GET") ||
-        (["points-grants", "points-deductions"].includes(match[2]) && request.method === "POST"))
+        (["points-grants", "points-deductions", "subscription-grants"].includes(match[2]) &&
+          request.method === "POST"))
     )
   )
     return null;
@@ -115,6 +116,33 @@ export async function handleAdminOperationsRequest(
     }
     const input = await body(request);
     if (input instanceof Response) return input;
+    if (match![2] === "subscription-grants") {
+      if (
+        (input.tier !== "PLUS" && input.tier !== "PRO" && input.tier !== "ULTRA") ||
+        typeof input.durationDays !== "number" ||
+        !Number.isSafeInteger(input.durationDays) ||
+        input.durationDays < 1 ||
+        input.durationDays > 3660 ||
+        typeof input.requestId !== "string" ||
+        !/^[a-zA-Z0-9_-]{16,80}$/.test(input.requestId) ||
+        typeof input.reason !== "string" ||
+        !input.reason.trim() ||
+        input.reason.trim().length > 200
+      ) {
+        return apiError(400, "请求内容格式不正确");
+      }
+      const result = await service.grantSubscription(
+        admin.id,
+        id,
+        input.tier,
+        input.durationDays,
+        input.requestId,
+        input.reason.trim(),
+      );
+      if (result === "missing") return apiError(404, "用户不存在");
+      if (result === "conflict") return apiError(409, "请求内容与原请求不一致");
+      return success(await service.user(id));
+    }
     if (
       typeof input.amountMilli !== "number" ||
       !Number.isSafeInteger(input.amountMilli) ||

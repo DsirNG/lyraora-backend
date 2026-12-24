@@ -323,6 +323,11 @@ export const ROUTES =
     "service": "bloghtml-preview"
   },
   {
+    "method": "POST",
+    "path": "/api/admin/users/*/subscription-grants",
+    "service": "core"
+  },
+  {
     "method": "GET",
     "path": "/api/agent/conversations/{id}/galleries/{galleryId}/{position}",
     "service": "agent"
@@ -1030,6 +1035,11 @@ export const ROUTES =
   {
     "method": "POST",
     "path": "/api/sms/activations/{id}/finish",
+    "service": "sms"
+  },
+  {
+    "method": "POST",
+    "path": "/api/sms/activations/{id}/resend",
     "service": "sms"
   },
   {
@@ -1971,6 +1981,11 @@ export const ROUTES =
     "method": "PUT",
     "path": "/api/admin/mail",
     "service": "platform-integration"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/auth/email",
+    "service": "core"
   },
   {
     "method": "POST",

@@ -62,7 +62,7 @@ test("profile overview combines Core identity/balance with the protected Content
       user: {
         username: "profile-user", nickname: "Profile User", avatar: null, role: "USER",
         tier: "FREE", tierExpiresAt: null, email: "profile@example.com",
-        phoneBound: true, phoneMasked: "138****0042", createdAt: "2026-10-10T00:00:00.000Z",
+        wechatBound: false, phoneBound: true, phoneMasked: "138****0042", createdAt: "2026-10-10T00:00:00.000Z",
       },
       points: 1250,
       blogCount: 7,

@@ -213,7 +213,7 @@ export class PhoneBindingService {
     if (!phoneOwner) {
       if (!passwordPepper) throw new PhoneBindingError(503, "身份服务尚未配置");
       const passwordHash = await hashPassword(randomHex(32), passwordPepper);
-      const nickname = email.split("@")[0] || "LyraoraUser";
+      const nickname = email.split("@")[0] || "邮箱用户";
       let created = await this.accounts.createEmailPhoneUser(
         email,
         passwordHash,
@@ -285,7 +285,7 @@ export class PhoneBindingService {
       if (!passwordPepper) throw new PhoneBindingError(503, "身份服务尚未配置");
       const username = `wx_${await openIdSuffix(openid)}`;
       const passwordHash = await hashPassword(randomHex(32), passwordPepper);
-      const nickname = `Lyraora${verified.phoneTail}`;
+      const nickname = `微信用户_${verified.phoneTail}`;
       let created = await this.accounts.createWechatPhoneUser(
         username,
         passwordHash,

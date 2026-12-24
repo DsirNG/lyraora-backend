@@ -227,7 +227,12 @@ export class D1SmsMapper implements SmsRepository {
     if (entries.length === 0) return;
     const assignments = entries.map(([key]) => `${COLUMN_BY_PATCH_KEY[key as keyof SmsActivationPatch]} = ?`);
     const values = entries.map(([key, value]) => (key === "canGetAnotherSms" ? (value ? 1 : 0) : value));
-    const guard = patch.status === undefined ? "" : " AND (status NOT IN (6,8,10) OR status=?)";
+    const guard =
+      patch.status === undefined
+        ? ""
+        : patch.status === 3
+          ? " AND (status NOT IN (6,8,10) OR (status=6 AND otp_received_at IS NOT NULL) OR status=?)"
+          : " AND (status NOT IN (6,8,10) OR status=?)";
     const result = await this.db
       .prepare(`UPDATE sms_activation SET ${assignments.join(", ")}, updated_at = ? WHERE id = ?${guard}`)
       .bind(...values, updatedAt, id, ...(patch.status === undefined ? [] : [patch.status]))

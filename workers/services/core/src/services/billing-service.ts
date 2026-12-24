@@ -59,7 +59,7 @@ export class BillingService {
   async wallet(userId: number) {
     if (this.billing.wallet) return this.billing.wallet(userId);
     const balance = await this.balance(userId);
-    return { balance, subscriptionBalance: 0, permanentBalance: balance, nextExpiry: null };
+    return { balance, subscriptionBalance: 0, permanentBalance: balance, smsEligibleBalance: balance, nextExpiry: null };
   }
 
   balance(userId: number): Promise<number> {

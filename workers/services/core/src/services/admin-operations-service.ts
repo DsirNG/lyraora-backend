@@ -24,4 +24,15 @@ export class AdminOperationsService {
     if (!(await this.repository.user(userId))) return "missing";
     return this.repository.grant(operatorId, userId, amount, key, reason, direction);
   }
+  async grantSubscription(
+    operatorId: number,
+    userId: number,
+    tier: "PLUS" | "PRO" | "ULTRA",
+    durationDays: number,
+    key: string,
+    reason: string,
+  ) {
+    if (!(await this.repository.user(userId))) return "missing";
+    return this.repository.grantSubscription(operatorId, userId, tier, durationDays, key, reason);
+  }
 }

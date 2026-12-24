@@ -58,10 +58,59 @@ function parseProvider(value: unknown): SmsProviderName {
   throw new SmsError(400, "接码参数不正确");
 }
 
-function mapProviderError(error: HeroSmsError): SmsError {
+function extractMinPriceUsd(message: string): number | null {
+  if (!message) return null;
+  const patterns = [
+    /WRONG_MAX_PRICE\s*[:=]\s*\$?(\d+(?:\.\d+)?)/i,
+    /(?:min(?:imum)?[_\s-]*price|price)[":\s=]+\$?(\d+(?:\.\d+)?)/i,
+    /\$\s*(\d+(?:\.\d+)?)/,
+  ];
+  for (const pattern of patterns) {
+    const match = message.match(pattern);
+    if (!match) continue;
+    const value = Number(match[1]);
+    if (Number.isFinite(value) && value > 0 && value < 10000) return value;
+  }
+  return null;
+}
+
+function formatPointsDisplay(points: number): string {
+  if (Number.isInteger(points)) return String(points);
+  return points.toFixed(3).replace(/\.?0+$/, "");
+}
+
+function wrongMaxPriceError(message: string, markupPercent = 0): SmsError {
+  const minPriceUsd = extractMinPriceUsd(message);
+  if (minPriceUsd !== null) {
+    try {
+      const minPricePoints = chargeMilliPoints(minPriceUsd, markupPercent) / 1000;
+      return new SmsError(
+        422,
+        `当前号码最低价已涨至 ${formatPointsDisplay(minPricePoints)} 积分，请重新查询报价`,
+        { code: "WRONG_MAX_PRICE", minPriceUsd, minPricePoints },
+      );
+    } catch {
+      // Fall through to generic price-increase message if upstream number is out of billing bounds.
+    }
+  }
+  return new SmsError(422, "当前号码价格已上涨，请重新查询报价", { code: "WRONG_MAX_PRICE" });
+}
+
+function mapProviderError(error: HeroSmsError, markupPercent = 0): SmsError {
+  console.warn("sms.upstream.error", {
+    provider: "herosms",
+    status: error.status,
+    code: error.code,
+    message: error.message.slice(0, 300),
+  });
   switch (error.code) {
     case "NO_NUMBERS":
       return new SmsError(404, "暂无可用号码");
+    case "NO_BALANCE":
+    case "NO_MONEY":
+      return new SmsError(402, "短信接码服务余额不足");
+    case "WRONG_MAX_PRICE":
+      return wrongMaxPriceError(error.message, markupPercent);
     case "BAD_KEY":
     case "NO_KEY":
     case "MISSING_API_KEY":
@@ -82,7 +131,13 @@ function mapProviderError(error: HeroSmsError): SmsError {
   return new SmsError(503, "短信接码服务暂不可用");
 }
 
-function mapBeeError(error: BeeSmsError): SmsError {
+function mapBeeError(error: BeeSmsError, markupPercent = 0): SmsError {
+  console.warn("sms.upstream.error", {
+    provider: "bee",
+    status: error.status,
+    code: error.code,
+    message: error.message.slice(0, 300),
+  });
   switch (error.code) {
     case "NO_NUMBERS":
       return new SmsError(404, "暂无可用号码");
@@ -99,7 +154,7 @@ function mapBeeError(error: BeeSmsError): SmsError {
     case "NO_ACTIVATION":
       return new SmsError(404, "接码记录不存在");
     case "WRONG_MAX_PRICE":
-      return new SmsError(422, "当前号码价格已上涨，请重新查询报价");
+      return wrongMaxPriceError(error.message, markupPercent);
     case "BAD_SERVICE":
       return new SmsError(422, "Bee-SMS 不支持该服务，请刷新服务列表后重新选择");
     case "UNPROCESSABLE_ENTITY":
@@ -110,10 +165,10 @@ function mapBeeError(error: BeeSmsError): SmsError {
   }
 }
 
-function mapAnyProviderError(error: unknown): SmsError {
+function mapAnyProviderError(error: unknown, markupPercent = 0): SmsError {
   if (error instanceof SmsError) return error;
-  if (error instanceof HeroSmsError) return mapProviderError(error);
-  if (error instanceof BeeSmsError) return mapBeeError(error);
+  if (error instanceof HeroSmsError) return mapProviderError(error, markupPercent);
+  if (error instanceof BeeSmsError) return mapBeeError(error, markupPercent);
   return new SmsError(503, "短信接码服务暂不可用");
 }
 
@@ -154,13 +209,7 @@ function parseBuyInput(input: unknown, provider: SmsProviderName): BuyActivation
   if (fixedPrice !== undefined && typeof fixedPrice !== "boolean") {
     throw new SmsError(400, "接码参数不正确");
   }
-  const duration = input.duration;
-  if (
-    duration !== undefined &&
-    (typeof duration !== "number" || !(SMS_RENT_DURATIONS as readonly number[]).includes(duration))
-  ) {
-    throw new SmsError(400, "接码参数不正确");
-  }
+  const duration = input.duration !== undefined ? parseDuration(input.duration) : undefined;
   const verificationType = parseVerificationType(input.verificationType);
   return {
     service: service.toLowerCase(),
@@ -390,7 +439,9 @@ export class SmsService {
         (error instanceof BeeSmsError && error.refundable);
       if (refundable) {
         await this.billing.close(user, charge, true);
-        throw error instanceof HeroSmsError || error instanceof BeeSmsError ? mapAnyProviderError(error) : error;
+        throw error instanceof HeroSmsError || error instanceof BeeSmsError
+          ? mapAnyProviderError(error, this.markupPercent)
+          : error;
       }
       throw new SmsError(503, "上游结果待核对，请勿重复下单");
     }
@@ -511,6 +562,22 @@ export class SmsService {
     return { ...record, status: 6, providerStatus: "STATUS_OK", updatedAt: now };
   }
 
+  async requestAnotherSms(userId: number, id: string): Promise<SmsActivationRecord> {
+    const record = await this.requireOwned(userId, id);
+    this.requireProviderCapability(record, "multiSms");
+    if (record.status === 8 || record.status === 10) throw new SmsError(409, "订单已结束，无法继续收码");
+    if (record.expiresAt && Date.parse(record.expiresAt) <= Date.now()) {
+      throw new SmsError(409, "订单已过期，请使用复用号码");
+    }
+    if (!record.otpReceivedAt && !record.smsCode) {
+      throw new SmsError(409, "尚未收到首条验证码，请等待短信到达");
+    }
+    await this.call(() => this.providerFor(record.provider).requestAnotherSms(id));
+    const now = new Date().toISOString();
+    await this.repo.update(id, { status: 3, providerStatus: "STATUS_WAIT_RESEND" }, now);
+    return { ...record, status: 3, providerStatus: "STATUS_WAIT_RESEND", updatedAt: now };
+  }
+
   async cancel(userId: number, id: string): Promise<SmsActivationRecord> {
     const record = await this.requireOwned(userId, id);
     if (record.status === 8) {
@@ -528,12 +595,16 @@ export class SmsService {
     return { ...record, status: 8, providerStatus: "STATUS_CANCEL", updatedAt: now };
   }
 
-  private requireProviderCapability(record: SmsActivationRecord, capability: "replace" | "prolong" | "reactivate"): void {
+  private requireProviderCapability(
+    record: SmsActivationRecord,
+    capability: "replace" | "prolong" | "reactivate" | "multiSms",
+  ): void {
     if (record.provider === "bee") {
       const messages = {
         replace: "该线路不支持换号，请取消后重新购买",
         prolong: "该线路不支持续租",
         reactivate: "该线路不支持复用号码",
+        multiSms: "该线路不支持重发短信",
       } as const;
       throw new SmsError(422, messages[capability]);
     }
