@@ -1120,8 +1120,39 @@ CSDN 存草稿响应缺少文章信息|The CSDN draft response is missing articl
 接码记录不存在|SMS activation not found
 短信接码服务余额不足|The SMS activation service has insufficient balance
 接码请求过于频繁，请稍后再试|Too many SMS activation requests. Please try again later
+账号创建失败，请重试|Account creation failed. Please try again.
+接码积分参数错误|Invalid SMS billing parameters
+账户积分服务暂不可用，请使用原请求编号重试|Points service unavailable. Retry with the same request ID.
+账户积分不足|Insufficient account points
+请求编号已用于其他订单|This request ID belongs to another order.
+接码请求已处理或正在核对|This SMS request has been processed or is under review.
+接码请求正在处理|This SMS request is being processed.
+接码账单状态已变化|The SMS billing status has changed.
+接码价格无效|Invalid SMS price
+请提供唯一请求编号 requestId|Provide a unique requestId.
+上游结果待核对，请勿重复下单|Provider confirmation pending. Do not place another order.
+请提供单号美元价格上限 maxPrice|Provide maxPrice in USD per number.
+订单数量待核对|Order quantity pending review
+上游订单价格或币种待核对|Provider price or currency pending review
+订单保存异常，请核对账单|Order could not be saved. Check your statement.
+订单已取消|Order canceled
+订单无法取消|This order cannot be canceled.
+订单无法换号|The number cannot be replaced for this order.
+未找到对应时长的报价|No price is available for this duration.
+订单尚未结束|The order is still active.
+订单已结束|The order has ended.
+接码账单不匹配|SMS billing details do not match.
 短信接码服务未启用|The SMS activation service is disabled
 短信接码服务返回了无效响应|The SMS activation service returned an invalid response
+Bee 线路未启用|The Bee-SMS route is not enabled
+仅管理员可操作|Only administrators can perform this action
+该线路不支持换号，请取消后重新购买|This SMS provider does not support changing numbers. Cancel and buy a new number instead
+该线路不支持复用号码|This SMS provider does not support reusing a phone number
+该线路不支持续租|This SMS provider does not support extending rental duration
+该线路不支持指定运营商或号段|This SMS provider does not support operator or prefix filtering
+该线路暂不支持租号，请选择普通接码|Long-term rental is not supported on this SMS provider. Please choose a one-time activation
+该线路仅支持短信验证码|This SMS provider only supports SMS verification codes
+当前号码价格已上涨，请重新查询报价|The current number price has increased. Please refresh the quotes and try again
 `.trim().split("\n").map(line => {
   const separator = line.indexOf("|");
   return [line.slice(0, separator), line.slice(separator + 1)];

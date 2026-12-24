@@ -1,5 +1,5 @@
 import { apiError, jsonResponse } from "@dinqor/worker-runtime";
-import { SMS_VERIFICATION_TYPES } from "../interfaces/sms.js";
+import { SMS_PROVIDERS, SMS_VERIFICATION_TYPES, type SmsProviderName } from "../interfaces/sms.js";
 import { SmsError } from "../services/sms-error.js";
 import type { SmsService } from "../services/sms-service.js";
 
@@ -69,8 +69,15 @@ function parseActivationId(raw: string): string | null {
   return ACTIVATION_ID.test(id) ? id : null;
 }
 
-function parseListQuery(url: URL): { status?: number; limit?: number } {
-  const result: { status?: number; limit?: number } = {};
+function parseProviderQuery(url: URL): SmsProviderName {
+  const raw = url.searchParams.get("provider");
+  if (!raw) return "herosms";
+  if ((SMS_PROVIDERS as readonly string[]).includes(raw)) return raw as SmsProviderName;
+  throw new SmsError(400, "接码参数不正确");
+}
+
+function parseListQuery(url: URL): { status?: number; limit?: number; provider?: SmsProviderName } {
+  const result: { status?: number; limit?: number; provider?: SmsProviderName } = {};
   const status = url.searchParams.get("status");
   if (status) {
     const value = Number(status);
@@ -83,10 +90,16 @@ function parseListQuery(url: URL): { status?: number; limit?: number } {
     if (!Number.isInteger(value) || value < 1 || value > 100) throw new SmsError(400, "接码参数不正确");
     result.limit = value;
   }
+  if (url.searchParams.get("provider")) result.provider = parseProviderQuery(url);
   return result;
 }
 
-function parseOffersQuery(url: URL): { verificationType?: string; services?: string[]; countries?: number[] } {
+function parseOffersQuery(url: URL): {
+  verificationType?: string;
+  services?: string[];
+  countries?: number[];
+  provider: SmsProviderName;
+} {
   const verificationType = url.searchParams.get("verificationType") ?? undefined;
   if (verificationType && !(SMS_VERIFICATION_TYPES as readonly string[]).includes(verificationType)) {
     throw new SmsError(400, "接码参数不正确");
@@ -116,6 +129,7 @@ function parseOffersQuery(url: URL): { verificationType?: string; services?: str
     ...(verificationType ? { verificationType } : {}),
     ...(services ? { services } : {}),
     ...(countries ? { countries } : {}),
+    provider: parseProviderQuery(url),
   };
 }
 
@@ -169,10 +183,13 @@ async function routeScoped(
     return success(await service.offers(query.verificationType, {
       ...(query.services ? { services: query.services } : {}),
       ...(query.countries ? { countries: query.countries } : {}),
-    }));
+    }, query.provider));
+  }
+  if (method === "GET" && suffix === "/countries") {
+    return success(await service.countries(parseProviderQuery(url)));
   }
   if (scope === "internal" && method === "GET" && suffix === "/balance") {
-    return success({ balance: await service.balance() });
+    return success({ balance: await service.balance(parseProviderQuery(url)) });
   }
   if (suffix === "/activations") {
     if (method === "POST") return success({ data: await service.buy(userId, body) });
@@ -234,6 +251,22 @@ async function routeScoped(
 export async function handleSmsRequest(request: Request, service: SmsService): Promise<Response | null> {
   const url = new URL(request.url);
   const path = url.pathname;
+  if (path === "/api/admin/sms/provider-test") {
+    if (request.method !== "POST") return apiError(405, "Method not allowed");
+    if ((request.headers.get("x-user-role") || "").toUpperCase() !== "ADMIN") {
+      return apiError(403, "仅管理员可操作");
+    }
+    const body = await readBody(request);
+    if (body instanceof Response) return body;
+    try {
+      const raw = typeof body.provider === "string" ? body.provider : "herosms";
+      if (!(SMS_PROVIDERS as readonly string[]).includes(raw)) throw new SmsError(400, "接码参数不正确");
+      return success(await service.testProvider(raw as SmsProviderName));
+    } catch (error) {
+      if (error instanceof SmsError) return apiError(error.status, error.message);
+      return apiError(503, "短信接码服务暂不可用");
+    }
+  }
   const isUser = path === "/api/sms" || path.startsWith("/api/sms/");
   const isInternal = path === "/internal/sms" || path.startsWith("/internal/sms/");
   if (!isUser && !isInternal) return null;

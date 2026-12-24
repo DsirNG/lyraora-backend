@@ -44,6 +44,7 @@ export interface PointsWallet {
 }
 
 export interface BillingRepository {
+  applySmsPoints(user: number, key: string, amount: number, refund: number | null): Promise<number>;
   wallet?(userId: number): Promise<PointsWallet>;
   findModelPrice(model: string): Promise<BillingModelPrice | null>;
   listProviderModels(): Promise<string[]>;

@@ -42,7 +42,7 @@ function createDb(role = "USER") {
             return values[0] === user.id && user.status === 1 ? { ...user } : null;
           }
           if (sql.includes("FROM available_points")) return { balance: 1_500_000,subscriptionBalance:0,permanentBalance:1_500_000,nextExpiry:null };
-          if (sql.includes("SELECT COALESCE(SUM(amount), 0) AS consumedToday")) return { consumedToday: 4_500 };
+          if (sql.includes("SELECT MAX(0,COALESCE(SUM(CASE WHEN biz_type='sms-refund' THEN -amount ELSE amount END), 0)) AS consumedToday")) return { consumedToday: 4_500 };
           if (sql.includes("SELECT COUNT(*) AS total FROM points_ledger")) return { total: 2 };
           if (sql.includes("INSERT INTO billing_model_price")) {
             const [model, input, output, cached, cachedWrite, enabled, remark, billingMode, milliPerRequest] = values;

@@ -12,6 +12,9 @@ function makeEnvironment(overrides = {}) {
   return {
     __db: db,
     DB: db.binding,
+    CORE_SERVICE_URL: "https://core.internal",
+    CORE_SERVICE_TOKEN: TOKEN,
+    CORE_SERVICE: { fetch: async () => json({code:200}) },
     INTERNAL_SERVICE_TOKEN: TOKEN,
     HERO_SMS_ENABLED: "true",
     HERO_SMS_API_KEY: "test-key",
@@ -73,7 +76,7 @@ test("disabled service reports config but rejects purchases", async () => {
 
     const buy = await worker.fetch(userRequest("/api/sms/activations", {
       method: "POST",
-      body: { service: "tg", country: 2 },
+      body: { requestId: crypto.randomUUID(), maxPrice: 2, service: "tg", country: 2 },
     }), env);
     assert.equal(buy.status, 503);
     assert.equal((await buy.json()).message, "短信接码服务未启用");
@@ -89,7 +92,7 @@ test("buy, poll and finish round trip stores the ledger and uses provider REST a
       if (url === "https://hero-sms.com/api/v1/activations" && (init.method ?? "GET") === "POST") {
         assert.equal(init.headers.Authorization, "ApiKey test-key");
         const payload = JSON.parse(init.body);
-        assert.deepEqual(payload, { service: "tg", country: 2, amount: 1 });
+        assert.deepEqual(payload, { maxPrice: 2, service: "tg", country: 2, amount: 1 });
         return json({
           data: [{
             id: "1001",
@@ -120,7 +123,7 @@ test("buy, poll and finish round trip stores the ledger and uses provider REST a
     }, async () => {
       const buy = await worker.fetch(userRequest("/api/sms/activations", {
         method: "POST",
-        body: { service: "tg", country: 2 },
+        body: { requestId: crypto.randomUUID(), maxPrice: 2, service: "tg", country: 2 },
       }), env);
       assert.equal(buy.status, 200);
       const bought = (await buy.json()).data.data;
@@ -157,7 +160,7 @@ test("records are isolated per user and unknown activations return 404", async (
     }] }), async () => {
       const buy = await worker.fetch(userRequest("/api/sms/activations", {
         method: "POST",
-        body: { service: "tg", country: 2 },
+        body: { requestId: crypto.randomUUID(), maxPrice: 2, service: "tg", country: 2 },
       }), env);
       assert.equal(buy.status, 200);
     });
@@ -180,7 +183,7 @@ test("provider errors are mapped to actionable status codes", async () => {
     }, async () => {
       const response = await worker.fetch(userRequest("/api/sms/activations", {
         method: "POST",
-        body: { service: "tg", country: 2 },
+        body: { requestId: crypto.randomUUID(), maxPrice: 2, service: "tg", country: 2 },
       }), env);
       assert.equal(response.status, 404);
       assert.equal((await response.json()).message, "暂无可用号码");
@@ -191,7 +194,7 @@ test("provider errors are mapped to actionable status codes", async () => {
     }] }), async () => {
       await worker.fetch(userRequest("/api/sms/activations", {
         method: "POST",
-        body: { service: "tg", country: 2 },
+        body: { requestId: crypto.randomUUID(), maxPrice: 2, service: "tg", country: 2 },
       }), env);
     });
 
@@ -237,7 +240,7 @@ test("rental purchase, prolong options and prolong reuse provider contract", asy
     }, async () => {
       const buy = await worker.fetch(userRequest("/api/sms/activations", {
         method: "POST",
-        body: { service: "tg", country: 2, duration: 24 },
+        body: { requestId: crypto.randomUUID(), maxPrice: 2, service: "tg", country: 2, duration: 24 },
       }), env);
       assert.equal(buy.status, 200);
       const record = (await buy.json()).data.data[0];
@@ -250,7 +253,7 @@ test("rental purchase, prolong options and prolong reuse provider contract", asy
 
       const prolonged = await worker.fetch(userRequest("/api/sms/activations/4004/prolong", {
         method: "POST",
-        body: { duration: 24 },
+        body: { requestId: crypto.randomUUID(), duration: 24 },
       }), env);
       assert.equal(prolonged.status, 200);
       assert.equal((await prolonged.json()).data.durationHours, 48);
@@ -276,14 +279,14 @@ test("internal routes accept userId from the body and expose balance", async () 
     }, async () => {
       const missing = await worker.fetch(internalRequest("/internal/sms/activations", {
         method: "POST",
-        body: { service: "tg", country: 2 },
+        body: { requestId: crypto.randomUUID(), maxPrice: 2, service: "tg", country: 2 },
       }), env);
       assert.equal(missing.status, 400);
       assert.equal((await missing.json()).message, "用户参数非法");
 
       const bought = await worker.fetch(internalRequest("/internal/sms/activations", {
         method: "POST",
-        body: { userId: 9, service: "tg", country: 2 },
+        body: { requestId: crypto.randomUUID(), maxPrice: 2, userId: 9, service: "tg", country: 2 },
       }), env);
       assert.equal(bought.status, 200);
       assert.equal((await bought.json()).data.data[0].userId, 9);
@@ -321,4 +324,397 @@ test("offers query forwards filters and requires a service token", async () => {
   } finally {
     closeEnvironment(env);
   }
+});
+
+test("points cap, replay, cancellation and lost refund acknowledgement", async t => {
+  const payments=[];
+  let offline=false;
+  const env=makeEnvironment({CORE_SERVICE:{fetch:async request=>{
+    const body=await request.json();
+    payments.push(body);
+    return offline ? json({},503) : json({code:200});
+  }}});
+  t.after(()=>closeEnvironment(env));
+  const body={service:"tg",country:2,requestId:"unique-0001",maxPrice:1};
+  const buy=()=>worker.fetch(userRequest("/api/sms/activations",{method:"POST",body}),env);
+  const cancel=()=>worker.fetch(userRequest("/api/sms/activations/123",{method:"DELETE"}),env);
+  await withFetch((url,init)=>init.method==="DELETE" ? json({}) : json({data:[{id:"123",price:0.5}]}),async calls=>{
+    assert.equal((await (await buy()).json()).data.data[0].costMilli,35000);
+    assert.equal((await buy()).status,200);
+    assert.equal(calls.length,1);
+    body.country=3;
+    assert.equal((await buy()).status,409);
+    assert.deepEqual(payments.map(p=>[p.amount,p.refund]),[[70000,null],[70000,35000]]);
+    offline=true;
+    assert.equal((await cancel()).status,503);
+    offline=false;
+    assert.equal((await cancel()).status,200);
+    assert.equal((await cancel()).status,200);
+    assert.equal(calls.length,2);
+    assert.deepEqual(payments.map(p=>p.refund),[null,35000,70000,70000]);
+    assert.equal(new Set(payments.map(p=>p.key)).size,1);
+  });
+});
+
+test("insufficient points skip provider, explicit refusal releases points, timeout never rebuys",async t=>{
+  let status=402;
+  const payments=[];
+  const env=makeEnvironment({CORE_SERVICE:{fetch:async request=>{
+    payments.push(await request.json());
+    return json({code:status},status);
+  }}});
+  t.after(()=>closeEnvironment(env));
+  const buy=requestId=>worker.fetch(userRequest("/api/sms/activations",{method:"POST",
+    body:{service:"tg",country:2,requestId,maxPrice:0.00671}}),env);
+  await withFetch(()=>json({title:"NO_NUMBERS"},404),async calls=>{
+    assert.equal((await buy("declined-1")).status,402);
+    assert.equal(calls.length,0);
+    status=200;
+    assert.equal((await buy("declined-2")).status,404);
+    assert.equal(payments.at(-1).refund,470);
+  });
+  await withFetch(()=>{throw new Error("timeout")},async calls=>{
+    assert.equal((await buy("uncertain")).status,503);
+    assert.equal((await buy("uncertain")).status,409);
+    assert.equal(calls.length,1);
+    assert.equal(payments.at(-1).refund,null);
+  });
+});
+
+test("a failed local write cancels the upstream order before refunding", async t=>{
+  const events=[];
+  const env=makeEnvironment({CORE_SERVICE:{fetch: async request=>{
+    events.push((await request.json()).refund);
+    return json({code:200});
+  }}});
+  t.after(()=>closeEnvironment(env));
+  env.__db.sqlite.exec("CREATE TRIGGER fail_write BEFORE INSERT ON sms_activation BEGIN SELECT RAISE(ABORT,'test'); END");
+  await withFetch((url,init)=>{
+    events.push(init.method);
+    return init.method==="POST" ? json({data:[{id:"667",price:0.2}]}) : json({});
+  },async()=>{
+    const response=await worker.fetch(userRequest("/api/sms/activations",{method:"POST",
+      body:{service:"tg",country:2,requestId:"local-failure",maxPrice:0.2}}),env);
+    assert.equal(response.status,503);
+    assert.deepEqual(events,[null,"POST","DELETE",14000]);
+  });
+});
+
+test("stale pre-debit is released by recovery, ambiguous purchase is retained",async t=>{
+  const payments=[];
+  const env=makeEnvironment({CORE_SERVICE:{fetch: async request=>{
+    payments.push(await request.json());
+    return json({code:200});
+  }}});
+  t.after(()=>closeEnvironment(env));
+  env.__db.sqlite.exec(`INSERT INTO sms_charge(key,user_id,request_id,operation,fingerprint,amount,state,created_at)
+      VALUES('a',7,'first','buy','a',7000,'NEW','2020-01-01'),('b',7,'second','buy','b',7000,'CALLING','2020-01-01')`);
+  const {PointsMapper}=await import("../.test-build/mappers/sms-billing.js");
+  const mapper=new PointsMapper(env);
+  await mapper.recover();
+  await mapper.recover();
+  assert.deepEqual(payments,[{userId:7,key:"a",amount:7000,refund:7000}]);
+});
+
+test("cancel after reactivation refunds only the new activation",async t=>{
+  const payments=[];
+  const env=makeEnvironment({CORE_SERVICE:{fetch:async request=>{
+    payments.push(await request.json());
+    return json({code:200});
+  }}});
+  t.after(()=>closeEnvironment(env));
+  const post=(suffix,body)=>worker.fetch(userRequest("/api/sms/activations"+suffix,{method:"POST",body}),env);
+  await withFetch((url,init)=>{
+    if(url.endsWith("/options"))return json({data:{options:[{duration:24,price:0.2}]}});
+    if(url.includes("handler_api"))return text("STATUS_WAIT_CODE");
+    if(url.endsWith("/activations"))return json({data:[{id:"123",price:0.5}]});
+    return json({});
+  },async()=>{
+    assert.equal((await post("",{service:"tg",country:2,requestId:"buy-first",maxPrice:0.5})).status,200);
+    assert.equal((await post("/123/cancel")).status,200);
+    assert.equal((await post("/123/reactivate",{duration:24,requestId:"renew-first"})).status,200);
+    assert.equal((await post("/123/cancel")).status,200);
+    assert.deepEqual(payments.map(p=>p.refund),[null,35000,null,14000]);
+    assert.equal(payments[2].key,payments[3].key);
+    assert.notEqual(payments[0].key,payments[2].key);
+  });
+});
+
+function beeEnv(extra = {}, coreFetch) {
+  const payments = [];
+  return makeEnvironment({
+    HERO_SMS_API_KEY: "hero-key",
+    HERO_SMS_BASE_URL: "https://hero-sms.example",
+    BEE_SMS_ENABLED: "true",
+    BEE_SMS_API_KEY: "bee-key",
+    BEE_SMS_BASE_URL: "https://api.bee-sms.com",
+    ...extra,
+    CORE_SERVICE: coreFetch
+      ? { fetch: coreFetch }
+      : {
+          fetch: async (request) => {
+            payments.push(await request.json());
+            return json({ code: 200 });
+          },
+        },
+  });
+}
+
+function isBeeUrl(url) {
+  return url.startsWith("https://api.bee-sms.com/stubs/handler_api.php");
+}
+
+test("provider config lists both providers and disabled Bee rejects only Bee buys", async () => {
+  const env = makeEnvironment({ HERO_SMS_ENABLED: "true" });
+  try {
+    const cfg = (await (await worker.fetch(userRequest("/api/sms/config"), env)).json()).data;
+    assert.equal(cfg.enabled, true);
+    assert.deepEqual(cfg.providers.map((item) => [item.id, item.enabled]), [["herosms", true], ["bee", false]]);
+
+    const buyBee = await worker.fetch(userRequest("/api/sms/activations", {
+      method: "POST",
+      body: { provider: "bee", requestId: crypto.randomUUID(), maxPrice: 1, service: "tg", country: 187 },
+    }), env);
+    assert.equal(buyBee.status, 503);
+    assert.equal((await buyBee.json()).message, "Bee 线路未启用");
+  } finally {
+    closeEnvironment(env);
+  }
+});
+
+test("Bee buy, poll, namespace isolation and capability restrictions", async (t) => {
+  const env = beeEnv();
+  t.after(() => closeEnvironment(env));
+  await withFetch((url) => {
+    assert.ok(isBeeUrl(url), `unexpected upstream: ${url}`);
+    const u = new URL(url);
+    const action = u.searchParams.get("action");
+    assert.equal(u.searchParams.get("api_key"), "bee-key");
+    if (action === "getNumberV2") {
+      assert.equal(u.searchParams.get("maxPrice"), "1");
+      assert.equal(u.searchParams.get("operator"), null);
+      return json({
+        activationId: "2541517119212500009",
+        phoneNumber: "5139357073",
+        activationCost: 0.5,
+        currency: 840,
+        countryCode: 187,
+        countryPhoneCode: 1,
+        canGetAnotherSms: true,
+        activationTime: "2026-12-24T10:00:00Z",
+        activationEndTime: "2026-12-24T10:20:00Z",
+      });
+    }
+    if (action === "getStatus") return text("STATUS_OK:778899");
+    if (action === "getStatusV2") {
+      return json({ verificationType: 0, sms: { code: "778899", text: "Your Bee code is 778899", dateTime: "2026-12-24T10:01:00Z" }, call: null });
+    }
+    throw new Error(`Unexpected Bee action: ${action}`);
+  }, async () => {
+    const buy = await worker.fetch(userRequest("/api/sms/activations", {
+      method: "POST",
+      body: { provider: "bee", requestId: crypto.randomUUID(), maxPrice: 1, service: "tg", country: 187 },
+    }), env);
+    assert.equal(buy.status, 200);
+    const bought = (await buy.json()).data.data[0];
+    assert.equal(bought.id, "bee_2541517119212500009");
+    assert.equal(bought.provider, "bee");
+    assert.equal(bought.phone, "5139357073");
+    assert.equal(bought.costMilli, 35000);
+    assert.equal(bought.expiresAt, "2026-12-24T10:20:00Z");
+
+    const foreign = await worker.fetch(userRequest(`/api/sms/activations/${bought.id}`, { userId: 99 }), env);
+    assert.equal(foreign.status, 404);
+
+    const polled = await worker.fetch(userRequest(`/api/sms/activations/${bought.id}`), env);
+    const record = (await polled.json()).data;
+    assert.equal(record.status, 6);
+    assert.equal(record.smsCode, "778899");
+    assert.equal(record.smsText, "Your Bee code is 778899");
+
+    for (const action of ["replace", "reactivate", "prolong"]) {
+      const res = await worker.fetch(userRequest(`/api/sms/activations/${bought.id}/${action}`, {
+        method: "POST",
+        body: { requestId: crypto.randomUUID(), duration: 24 },
+      }), env);
+      assert.equal(res.status, 422, action);
+    }
+
+    const cancelAfterCode = await worker.fetch(userRequest(`/api/sms/activations/${bought.id}/cancel`, { method: "POST" }), env);
+    assert.equal(cancelAfterCode.status, 409);
+
+    const voiceBuy = await worker.fetch(userRequest("/api/sms/activations", {
+      method: "POST",
+      body: { provider: "bee", requestId: crypto.randomUUID(), maxPrice: 1, service: "tg", country: 187, verificationType: "call" },
+    }), env);
+    assert.equal(voiceBuy.status, 422);
+
+    const rentBuy = await worker.fetch(userRequest("/api/sms/activations", {
+      method: "POST",
+      body: { provider: "bee", requestId: crypto.randomUUID(), maxPrice: 5, service: "tg", country: 187, duration: 24 },
+    }), env);
+    assert.equal(rentBuy.status, 422);
+  });
+});
+
+test("Bee NO_NUMBERS at HTTP 200 refunds points while SERVER_ERROR retains pre-debit for review", async (t) => {
+  const env = beeEnv();
+  t.after(() => closeEnvironment(env));
+  const payments = [];
+  env.CORE_SERVICE = {
+    fetch: async (request) => {
+      payments.push(await request.json());
+      return json({ code: 200 });
+    },
+  };
+
+  await withFetch((url) => {
+    assert.ok(isBeeUrl(url));
+    return json({ title: "NO_NUMBERS", details: "no numbers available", info: {} }, 200);
+  }, async () => {
+    const res = await worker.fetch(userRequest("/api/sms/activations", {
+      method: "POST",
+      body: { provider: "bee", requestId: "bee-nostock-1", maxPrice: 1, service: "tg", country: 187 },
+    }), env);
+    assert.equal(res.status, 404);
+    assert.equal((await res.json()).message, "暂无可用号码");
+    assert.deepEqual(payments.map((p) => [p.amount, p.refund]), [[70000, null], [70000, 70000]]);
+  });
+
+  payments.length = 0;
+  await withFetch((url) => {
+    assert.ok(isBeeUrl(url));
+    return text("SERVER_ERROR", 200);
+  }, async () => {
+    const res = await worker.fetch(userRequest("/api/sms/activations", {
+      method: "POST",
+      body: { provider: "bee", requestId: "bee-server-err", maxPrice: 1, service: "tg", country: 187 },
+    }), env);
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).message, "上游结果待核对，请勿重复下单");
+    assert.deepEqual(payments.map((p) => [p.amount, p.refund]), [[70000, null]]);
+  });
+});
+
+test("Bee pre-code cancel calls setStatus 8 and refunds, plus markup pricing settles difference", async (t) => {
+  const payments = [];
+  const env = beeEnv({ SMS_PRICE_MARKUP_PERCENT: "10" }, async (request) => {
+    payments.push(await request.json());
+    return json({ code: 200 });
+  });
+  t.after(() => closeEnvironment(env));
+  let cancels = 0;
+  await withFetch((url) => {
+    const u = new URL(url);
+    const action = u.searchParams.get("action");
+    if (action === "getNumberV2") {
+      return json({
+        activationId: String(2541517119212500000n + BigInt(cancels + 10)),
+        phoneNumber: "14155550001",
+        activationCost: 0.5,
+        currency: 840,
+        countryCode: 187,
+        countryPhoneCode: 1,
+      });
+    }
+    if (action === "setStatus") {
+      assert.equal(u.searchParams.get("status"), "8");
+      cancels += 1;
+      return text("ACCESS_CANCEL");
+    }
+    throw new Error(`Unexpected Bee action: ${action}`);
+  }, async () => {
+    // Markup 10%: pre-debit 0.5 USD * 70 * 1.1 = 38.5 points = 38500 milli; actual 0.5 USD -> 38500 milli cost, 0 diff.
+    const buy = await worker.fetch(userRequest("/api/sms/activations", {
+      method: "POST",
+      body: { provider: "bee", requestId: "bee-cancel-refund", maxPrice: 0.5, service: "tg", country: 187 },
+    }), env);
+    assert.equal(buy.status, 200);
+    const rec = (await buy.json()).data.data[0];
+    assert.equal(rec.costMilli, 38500);
+
+    const cancel = await worker.fetch(userRequest(`/api/sms/activations/${rec.id}`, { method: "DELETE" }), env);
+    assert.equal(cancel.status, 200);
+    assert.equal(cancels, 1);
+    assert.deepEqual(payments.map((p) => p.refund), [null, 38500]);
+
+    // Higher maxPrice than actual: difference is refunded on settlement.
+    payments.length = 0;
+    await withFetch((url) => json({
+      activationId: "2541517119212599999",
+      phoneNumber: "14155550002",
+      activationCost: 0.2,
+      currency: 840,
+      countryCode: 187,
+    }), async () => {
+      const r = await worker.fetch(userRequest("/api/sms/activations", {
+        method: "POST",
+        body: { provider: "bee", requestId: "bee-markup-diff", maxPrice: 1, service: "tg", country: 187 },
+      }), env);
+      assert.equal(r.status, 200);
+      const item = (await r.json()).data.data[0];
+      assert.equal(item.costMilli, 15400); // 0.2 * 70 * 1.1 = 15.4 points
+      assert.deepEqual(payments.map((p) => [p.amount, p.refund]), [[77000, null], [77000, 61600]]);
+    });
+  });
+});
+
+test("Bee offers, countries and admin provider test endpoints", async (t) => {
+  const env = beeEnv();
+  t.after(() => closeEnvironment(env));
+  await withFetch((url) => {
+    assert.ok(isBeeUrl(url), `unexpected non-Bee URL: ${url}`);
+    const u = new URL(url);
+    const action = u.searchParams.get("action");
+    if (action === "getPrices") {
+      assert.equal(u.searchParams.get("country"), "187");
+      return json({
+        "187": {
+          tg: { cost: 0.2, count: 1500, physicalCount: 1500 },
+          wa: { cost: 0.5, count: 20, physicalCount: 20 },
+        },
+      });
+    }
+    if (action === "getCountries") {
+      return json({ "187": { id: 187, eng: "USA", chn: "美国（物理)" } });
+    }
+    if (action === "getBalance") {
+      assert.equal(u.searchParams.get("api_key"), "bee-key");
+      return text("ACCESS_BALANCE:56.32");
+    }
+    throw new Error(`Unexpected action: ${action}`);
+  }, async () => {
+    const offers = await worker.fetch(
+      userRequest("/api/sms/offers?provider=bee&services=tg&countries=187"),
+      env,
+    );
+    assert.equal(offers.status, 200);
+    const offersData = (await offers.json()).data.data;
+    assert.deepEqual(offersData, [{ service: "tg", country: 187, price: 0.2, count: 1500 }]);
+
+    const countries = await worker.fetch(userRequest("/api/sms/countries?provider=bee"), env);
+    assert.equal(countries.status, 200);
+    assert.deepEqual((await countries.json()).data.data, [{ id: 187, name: "美国（物理)", nameEn: "USA" }]);
+
+    const forbidden = await worker.fetch(userRequest("/api/admin/sms/provider-test", {
+      method: "POST",
+      body: { provider: "bee" },
+    }), env);
+    assert.equal(forbidden.status, 403);
+
+    const adminReq = (provider) =>
+      new Request("https://sms.internal/api/admin/sms/provider-test", {
+        method: "POST",
+        headers: {
+          "x-dinqor-service-token": TOKEN,
+          "x-user-id": "1",
+          "x-user-role": "ADMIN",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ provider }),
+      });
+    const tested = await worker.fetch(adminReq("bee"), env);
+    assert.equal(tested.status, 200);
+    assert.deepEqual((await tested.json()).data, { provider: "bee", ok: true, balanceUsd: 56.32 });
+  });
 });

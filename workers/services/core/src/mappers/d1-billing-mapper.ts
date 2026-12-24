@@ -6,6 +6,7 @@ import type {
   BillingRepository,
 } from "../interfaces/billing-repository.js";
 
+import { applySmsPoints } from "./sms-points.js";
 import { pointsExpiryStatements } from "./points-expiry.js";
 
 const MODEL_PRICE_SELECT = `
@@ -19,6 +20,10 @@ const MODEL_PRICE_SELECT = `
 
 export class D1BillingMapper implements BillingRepository {
   constructor(private readonly db: D1Binding) {}
+
+  applySmsPoints(user: number, key: string, amount: number, refund: number | null) {
+    return applySmsPoints(this.db, user, key, amount, refund);
+  }
 
   findModelPrice(model: string): Promise<BillingModelPrice | null> {
     return this.db.prepare(`${MODEL_PRICE_SELECT} WHERE model = ? LIMIT 1`)
@@ -142,7 +147,7 @@ export class D1BillingMapper implements BillingRepository {
 
   async findConsumedToday(userId: number): Promise<number> {
     const row = await this.db.prepare(`
-      SELECT COALESCE(SUM(amount), 0) AS consumedToday
+      SELECT MAX(0,COALESCE(SUM(CASE WHEN biz_type='sms-refund' THEN -amount ELSE amount END), 0)) AS consumedToday
       FROM points_ledger
       WHERE user_id = ? AND biz_type NOT IN ('grant','merge-credit','subscription-grant','points-purchase','subscription-expire','refund-hold','refund-release') AND created_at >= strftime('%Y-%m-%dT00:00:00.000Z', 'now')
         AND created_at < strftime('%Y-%m-%dT00:00:00.000Z', 'now', '+1 day')

@@ -1,14 +1,45 @@
-import { HeroSmsError, type BuyActivationInput, type HeroSmsActivation, type LegacyStatus } from "@dinqor/herosms-client";
 import {
+  HeroSmsError,
+  type BuyActivationInput,
+  type HeroSmsActivation,
+  type LegacyStatus,
+} from "@dinqor/herosms-client";
+import { BeeSmsError, BEE_CAPABILITIES } from "@dinqor/beesms-client";
+import {
+  SMS_PROVIDERS,
   SMS_RENT_DURATIONS,
   SMS_VERIFICATION_TYPES,
+  type SmsBilling,
+  type Charge,
   type SmsActivationPatch,
   type SmsActivationRecord,
+  type SmsProviderName,
   type SmsProviderPort,
   type SmsRepository,
   type SmsVerificationType,
 } from "../interfaces/sms.js";
 import { SmsError } from "./sms-error.js";
+
+const POINTS_PER_USD = 70;
+
+// Convert decimal USD exactly, rounding up once per number to the ledger precision.
+export function milliPoints(usd: number): number {
+  const parts = String(usd).split(".");
+  if (!Number.isFinite(usd) || usd <= 0 || usd > 100000 || parts[1]?.length > 9 || String(usd).includes("e")) {
+    throw new SmsError(422, "接码价格无效");
+  }
+  const scale = 10n ** BigInt(parts[1]?.length ?? 0);
+  return Number((BigInt(parts.join("")) * BigInt(POINTS_PER_USD * 1000) + scale - 1n) / scale);
+}
+
+/** Applies the configured markup percentage using integer milli-point arithmetic (no float drift). */
+export function chargeMilliPoints(usd: number, markupPercent = 0): number {
+  if (!Number.isInteger(markupPercent) || markupPercent < 0 || markupPercent > 500) {
+    throw new SmsError(422, "接码价格无效");
+  }
+  const base = milliPoints(usd);
+  return Math.ceil((base * (100 + markupPercent)) / 100);
+}
 
 const SERVICE_CODE = /^[a-zA-Z]{2,4}$/;
 const OPERATOR_CSV = /^[a-zA-Z0-9!_]{2,}(,[a-zA-Z0-9!_]{2,}){0,19}$/;
@@ -17,6 +48,14 @@ const FINAL_STATUSES = new Set([6, 8, 10]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseProvider(value: unknown): SmsProviderName {
+  if (value === undefined || value === null || value === "") return "herosms";
+  if (typeof value === "string" && (SMS_PROVIDERS as readonly string[]).includes(value)) {
+    return value as SmsProviderName;
+  }
+  throw new SmsError(400, "接码参数不正确");
 }
 
 function mapProviderError(error: HeroSmsError): SmsError {
@@ -40,6 +79,40 @@ function mapProviderError(error: HeroSmsError): SmsError {
   if (error.status === 402) return new SmsError(402, "短信接码服务余额不足");
   if (error.status === 429) return new SmsError(429, "接码请求过于频繁，请稍后再试");
   if (error.status === 400 || error.status === 422) return new SmsError(422, "接码参数不正确");
+  return new SmsError(503, "短信接码服务暂不可用");
+}
+
+function mapBeeError(error: BeeSmsError): SmsError {
+  switch (error.code) {
+    case "NO_NUMBERS":
+      return new SmsError(404, "暂无可用号码");
+    case "BAD_KEY":
+    case "MISSING_API_KEY":
+      return new SmsError(503, "短信接码服务尚未配置");
+    case "BANNED":
+      return new SmsError(403, "接码账号已被供应商限制");
+    case "NO_BALANCE":
+      return new SmsError(402, "短信接码服务余额不足");
+    case "CHANNELS_LIMIT":
+    case "RATE_LIMITED":
+      return new SmsError(429, "接码请求过于频繁，请稍后再试");
+    case "NO_ACTIVATION":
+      return new SmsError(404, "接码记录不存在");
+    case "WRONG_MAX_PRICE":
+      return new SmsError(422, "当前号码价格已上涨，请重新查询报价");
+    case "BAD_SERVICE":
+    case "UNPROCESSABLE_ENTITY":
+    case "INVALID_COUNTRY":
+      return new SmsError(422, "接码参数不正确");
+    default:
+      return new SmsError(503, "短信接码服务暂不可用");
+  }
+}
+
+function mapAnyProviderError(error: unknown): SmsError {
+  if (error instanceof SmsError) return error;
+  if (error instanceof HeroSmsError) return mapProviderError(error);
+  if (error instanceof BeeSmsError) return mapBeeError(error);
   return new SmsError(503, "短信接码服务暂不可用");
 }
 
@@ -67,7 +140,8 @@ function parseBuyInput(input: unknown): BuyActivationInput {
   if (operator !== undefined && (typeof operator !== "string" || !OPERATOR_CSV.test(operator))) {
     throw new SmsError(400, "接码参数不正确");
   }
-  const phoneException = input.phoneException === undefined || input.phoneException === "" ? undefined : input.phoneException;
+  const phoneException =
+    input.phoneException === undefined || input.phoneException === "" ? undefined : input.phoneException;
   if (phoneException !== undefined && (typeof phoneException !== "string" || !PHONE_EXCEPTION.test(phoneException))) {
     throw new SmsError(400, "接码参数不正确");
   }
@@ -112,11 +186,13 @@ function recordFromActivation(
   activation: HeroSmsActivation,
   input: BuyActivationInput,
   now: string,
+  provider: SmsProviderName,
 ): SmsActivationRecord {
   const otp = activation.otpLast ?? null;
   return {
     id: String(activation.id),
     userId,
+    provider,
     service: activation.service || input.service,
     country: Number(activation.country ?? input.country),
     phone: activation.phone ?? "",
@@ -139,28 +215,90 @@ function recordFromActivation(
   };
 }
 
+export interface SmsServiceOptions {
+  enabled: boolean;
+  billing: SmsBilling;
+  providers?: Partial<Record<SmsProviderName, SmsProviderPort>>;
+  providerEnabled?: Partial<Record<SmsProviderName, boolean>>;
+  markupPercent?: number;
+}
+
 export class SmsService {
   private readonly repo: SmsRepository;
   private readonly provider: SmsProviderPort;
+  private readonly providers: Partial<Record<SmsProviderName, SmsProviderPort>>;
   private readonly enabled: boolean;
+  private readonly providerEnabledMap: Partial<Record<SmsProviderName, boolean>>;
+  private readonly markupPercent: number;
 
-  constructor(repo: SmsRepository, provider: SmsProviderPort, options: { enabled: boolean }) {
+  private readonly billing: SmsBilling;
+
+  constructor(repo: SmsRepository, provider: SmsProviderPort, options: SmsServiceOptions) {
+    this.billing = options.billing;
     this.repo = repo;
     this.provider = provider;
+    this.providers = { herosms: provider, ...options.providers };
     this.enabled = options.enabled;
+    this.providerEnabledMap = options.providerEnabled ?? {};
+    this.markupPercent = options.markupPercent ?? 0;
+  }
+
+  private isProviderEnabled(name: SmsProviderName): boolean {
+    if (Object.prototype.hasOwnProperty.call(this.providerEnabledMap, name)) {
+      return Boolean(this.providerEnabledMap[name]);
+    }
+    return name === "herosms" ? this.enabled : false;
+  }
+
+  private providerFor(name: SmsProviderName): SmsProviderPort {
+    const port = this.providers[name];
+    if (!port) throw new SmsError(503, name === "bee" ? "Bee 线路未启用" : "短信接码服务未启用");
+    return port;
+  }
+
+  private requireProviderEnabled(name: SmsProviderName): void {
+    if (!this.isProviderEnabled(name)) {
+      throw new SmsError(503, name === "bee" ? "Bee 线路未启用" : "短信接码服务未启用");
+    }
   }
 
   config() {
     return {
-      enabled: this.enabled,
+      enabled: this.isProviderEnabled("herosms") || this.isProviderEnabled("bee"),
+      pointsPerUsd: POINTS_PER_USD,
+      markupPercent: this.markupPercent,
       verificationTypes: [...SMS_VERIFICATION_TYPES],
       durations: [...SMS_RENT_DURATIONS],
       currency: 840,
+      providers: [
+        {
+          id: "herosms",
+          enabled: this.isProviderEnabled("herosms"),
+          verificationTypes: [...SMS_VERIFICATION_TYPES],
+          capabilities: {
+            replace: true,
+            prolong: true,
+            reactivate: true,
+            voice: true,
+            multiSms: true,
+            cancelAfterCode: false,
+          },
+        },
+        {
+          id: "bee",
+          enabled: this.isProviderEnabled("bee"),
+          verificationTypes: [...BEE_CAPABILITIES.verificationTypes],
+          capabilities: {
+            replace: BEE_CAPABILITIES.replace,
+            prolong: BEE_CAPABILITIES.prolong,
+            reactivate: BEE_CAPABILITIES.reactivate,
+            voice: false,
+            multiSms: BEE_CAPABILITIES.requestAnotherSms,
+            cancelAfterCode: BEE_CAPABILITIES.cancelAfterCode,
+          },
+        },
+      ],
     };
-  }
-
-  private requireEnabled(): void {
-    if (!this.enabled) throw new SmsError(503, "短信接码服务未启用");
   }
 
   private async call<T>(operation: () => Promise<T>): Promise<T> {
@@ -168,7 +306,7 @@ export class SmsService {
       return await operation();
     } catch (error) {
       if (error instanceof SmsError) throw error;
-      if (error instanceof HeroSmsError) throw mapProviderError(error);
+      if (error instanceof HeroSmsError || error instanceof BeeSmsError) throw mapAnyProviderError(error);
       console.error("sms.provider_failed", error instanceof Error ? error.message.slice(0, 200) : "unknown error");
       throw new SmsError(503, "短信接码服务暂不可用");
     }
@@ -180,49 +318,152 @@ export class SmsService {
     return record;
   }
 
-  async balance(): Promise<number> {
-    this.requireEnabled();
-    return this.call(() => this.provider.getBalance());
+  async balance(providerName: SmsProviderName = "herosms"): Promise<number> {
+    this.requireProviderEnabled(providerName);
+    return this.call(() => this.providerFor(providerName).getBalance());
   }
 
-  async offers(verificationType: string | undefined, query: { services?: string[]; countries?: number[] }) {
-    this.requireEnabled();
+  async offers(
+    verificationType: string | undefined,
+    query: { services?: string[]; countries?: number[] },
+    providerName: SmsProviderName = "herosms",
+  ) {
+    this.requireProviderEnabled(providerName);
     const type = parseVerificationType(verificationType ?? "sms") ?? "sms";
-    return this.call(() => this.provider.getOffers(type, query));
+    if (providerName === "bee" && type !== "sms") return { data: [] };
+    return this.call(() => this.providerFor(providerName).getOffers(type, query));
+  }
+
+  async countries(providerName: SmsProviderName = "herosms") {
+    this.requireProviderEnabled(providerName);
+    const port = this.providerFor(providerName);
+    const data = port.listCountries ? await this.call(() => port.listCountries!()) : [];
+    return { data };
+  }
+
+  async testProvider(providerName: SmsProviderName) {
+    try {
+      const balanceUsd = await this.providerFor(providerName).getBalance();
+      return { provider: providerName, ok: true, balanceUsd };
+    } catch (error) {
+      const mapped = mapAnyProviderError(error);
+      return {
+        provider: providerName,
+        ok: false,
+        status: mapped.status,
+        message: mapped.message,
+      };
+    }
+  }
+
+  private async order(user: number, input: unknown, params: unknown, operation: string, amount: number) {
+    const requestId = isRecord(input) ? input.requestId : null;
+    if (typeof requestId !== "string" || !/^[a-zA-Z0-9_-]{8,96}$/.test(requestId)) {
+      throw new SmsError(400, "请提供唯一请求编号 requestId");
+    }
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(params)));
+    await this.billing.flush(user);
+    return this.billing.open(user, requestId, Array.from(new Uint8Array(bytes)).join("-"), operation, amount);
+  }
+
+  private async paid<T>(user: number, charge: Charge, action: () => Promise<T>): Promise<T> {
+    await this.billing.claim(user, charge);
+    try {
+      return await action();
+    } catch (error) {
+      // Only definite upstream refusals release funds; timeouts and SERVER_ERROR may have placed an order.
+      const refundable =
+        error instanceof SmsError ||
+        (error instanceof HeroSmsError && error.status >= 400 && error.status < 500 && error.status !== 408) ||
+        (error instanceof BeeSmsError && error.refundable);
+      if (refundable) {
+        await this.billing.close(user, charge, true);
+        throw error instanceof HeroSmsError || error instanceof BeeSmsError ? mapAnyProviderError(error) : error;
+      }
+      throw new SmsError(503, "上游结果待核对，请勿重复下单");
+    }
   }
 
   async buy(userId: number, input: unknown): Promise<SmsActivationRecord[]> {
-    this.requireEnabled();
+    const providerName = parseProvider(isRecord(input) ? input.provider : undefined);
+    this.requireProviderEnabled(providerName);
     const parsed = parseBuyInput(input);
-    const activations = await this.call(() => this.provider.buyActivation(parsed));
-    if (!Array.isArray(activations) || activations.length === 0) {
-      throw new SmsError(503, "短信接码服务返回了无效响应");
+    if (providerName === "bee") {
+      if (parsed.duration !== undefined) throw new SmsError(422, "该线路暂不支持租号，请选择普通接码");
+      if (parsed.verificationType && parsed.verificationType !== "sms") {
+        throw new SmsError(422, "该线路仅支持短信验证码");
+      }
+      if (parsed.operator || parsed.phoneException) {
+        throw new SmsError(422, "该线路不支持指定运营商或号段");
+      }
     }
+    if (!parsed.maxPrice) throw new SmsError(400, "请提供单号美元价格上限 maxPrice");
+    const port = this.providerFor(providerName);
+    const count = parsed.amount ?? 1;
+    const charge = await this.order(
+      userId,
+      input,
+      ["buy", providerName, this.markupPercent, parsed],
+      `buy:${providerName}:${parsed.service}:${parsed.country}:${count}`,
+      chargeMilliPoints(parsed.maxPrice, this.markupPercent) * count,
+    );
+    if (charge.state === "DONE") return this.repo.purchased(charge.key, userId);
+    const activations = await this.paid(userId, charge, () => port.buyActivation(parsed));
     const now = new Date().toISOString();
-    const records: SmsActivationRecord[] = [];
-    for (const activation of activations) {
-      if (!activation || activation.id === undefined || activation.id === null) continue;
-      const record = recordFromActivation(userId, activation, parsed, now);
-      await this.repo.insert(record);
-      records.push(record);
+    if (!activations.length || activations.length > count) throw new SmsError(503, "订单数量待核对");
+    const records = activations.map((activation) => {
+      if (
+        !activation ||
+        activation.id == null ||
+        !/^[A-Za-z0-9_-]{1,64}$/.test(String(activation.id)) ||
+        (activation.currency ?? 840) !== 840 ||
+        !(activation.price > 0 && activation.price <= parsed.maxPrice!)
+      ) {
+        throw new SmsError(503, "上游订单价格或币种待核对");
+      }
+      return {
+        ...recordFromActivation(userId, activation, parsed, now, providerName),
+        costMilli: chargeMilliPoints(activation.price, this.markupPercent),
+      };
+    });
+    const total = records.reduce((sum, record) => sum + record.costMilli, 0);
+    try {
+      await this.repo.completePurchase(records, charge.key, charge.amount - total);
+    } catch {
+      // If the commit acknowledgement was lost, return the already persisted order.
+      const stored = await this.repo.purchased(charge.key, userId);
+      if (stored.length === records.length) return stored;
+      const duplicates = await Promise.all(records.map((record) => this.repo.findById(record.id)));
+      if (!duplicates.some(Boolean) && new Set(records.map((record) => record.id)).size === records.length) {
+        const canceled = await Promise.allSettled(records.map((record) => port.cancelActivation(record.id)));
+        if (canceled.every((result) => result.status === "fulfilled")) await this.billing.close(userId, charge, true);
+      }
+      throw new SmsError(503, "订单保存异常，请核对账单");
     }
-    if (records.length === 0) throw new SmsError(503, "短信接码服务返回了无效响应");
+    await this.billing.flush(userId);
     return records;
   }
 
-  async list(userId: number, options: { status?: number; limit?: number } = {}): Promise<SmsActivationRecord[]> {
+  async list(
+    userId: number,
+    options: { status?: number; limit?: number; provider?: SmsProviderName } = {},
+  ): Promise<SmsActivationRecord[]> {
+    await this.billing.flush(userId);
     return this.repo.findByUser(userId, options);
   }
 
   async get(userId: number, id: string, options: { refresh?: boolean } = {}): Promise<SmsActivationRecord> {
-    this.requireEnabled();
     const record = await this.requireOwned(userId, id);
+    await this.billing.flush(userId);
     if (options.refresh === false || FINAL_STATUSES.has(record.status)) return record;
-    const status = await this.call(() => this.provider.getStatus(id));
+    const status = await this.call(() => this.providerFor(record.provider).getStatus(id));
     return this.applyStatus(record, status);
   }
 
-  private async applyStatus(record: SmsActivationRecord, status: LegacyStatus): Promise<SmsActivationRecord> {
+  private async applyStatus(
+    record: SmsActivationRecord,
+    status: LegacyStatus & { text?: string },
+  ): Promise<SmsActivationRecord> {
     const now = new Date().toISOString();
     const patch: SmsActivationPatch = { providerStatus: status.raw };
     if (status.state !== "unknown") {
@@ -230,44 +471,69 @@ export class SmsService {
       if (status.state === "ok" && status.code) {
         patch.smsCode = status.code;
         patch.otpReceivedAt = record.otpReceivedAt ?? now;
+        if (status.text) patch.smsText = status.text;
       }
     }
     await this.repo.update(record.id, patch, now);
+    if (patch.status === 8) await this.billing.flush(record.userId);
     return {
       ...record,
       providerStatus: status.raw,
       status: patch.status ?? record.status,
       smsCode: patch.smsCode ?? record.smsCode,
+      smsText: patch.smsText ?? record.smsText,
       otpReceivedAt: patch.otpReceivedAt ?? record.otpReceivedAt,
       updatedAt: now,
     };
   }
 
   async finish(userId: number, id: string): Promise<SmsActivationRecord> {
-    this.requireEnabled();
     const record = await this.requireOwned(userId, id);
-    await this.call(() => this.provider.finishActivation(id));
+    if (record.status === 8) throw new SmsError(409, "订单已取消");
+    if (record.provider !== "bee" || record.status !== 6) {
+      await this.call(() => this.providerFor(record.provider).finishActivation(id));
+    }
     const now = new Date().toISOString();
     await this.repo.update(id, { status: 6, providerStatus: "STATUS_OK" }, now);
     return { ...record, status: 6, providerStatus: "STATUS_OK", updatedAt: now };
   }
 
   async cancel(userId: number, id: string): Promise<SmsActivationRecord> {
-    this.requireEnabled();
     const record = await this.requireOwned(userId, id);
-    await this.call(() => this.provider.cancelActivation(id));
+    if (record.status === 8) {
+      await this.billing.flush(userId);
+      return record;
+    }
+    if (FINAL_STATUSES.has(record.status) || record.otpReceivedAt || record.smsCode)
+      throw new SmsError(409, "订单无法取消");
+    await this.call(() => this.providerFor(record.provider).cancelActivation(id));
     const now = new Date().toISOString();
     await this.repo.update(id, { status: 8, providerStatus: "STATUS_CANCEL" }, now);
+    await this.billing.flush(userId);
     return { ...record, status: 8, providerStatus: "STATUS_CANCEL", updatedAt: now };
   }
 
+  private requireProviderCapability(record: SmsActivationRecord, capability: "replace" | "prolong" | "reactivate"): void {
+    if (record.provider === "bee") {
+      const messages = {
+        replace: "该线路不支持换号，请取消后重新购买",
+        prolong: "该线路不支持续租",
+        reactivate: "该线路不支持复用号码",
+      } as const;
+      throw new SmsError(422, messages[capability]);
+    }
+    this.requireProviderEnabled(record.provider);
+  }
+
   async replace(userId: number, id: string): Promise<SmsActivationRecord> {
-    this.requireEnabled();
     const record = await this.requireOwned(userId, id);
-    const next = await this.call(() => this.provider.replaceActivation(id));
+    this.requireProviderCapability(record, "replace");
+    if (FINAL_STATUSES.has(record.status) || record.otpReceivedAt) throw new SmsError(409, "订单无法换号");
+    const port = this.providerFor(record.provider);
+    const next = await this.call(() => port.replaceActivation(id));
     const now = new Date().toISOString();
     if (!next) {
-      const status = await this.call(() => this.provider.getStatus(id));
+      const status = await this.call(() => port.getStatus(id));
       return this.applyStatus(record, status);
     }
     const nextId = next.id === undefined || next.id === null ? id : String(next.id);
@@ -307,57 +573,106 @@ export class SmsService {
     return nextRecord;
   }
 
+  private async extend(
+    record: SmsActivationRecord,
+    input: unknown,
+    duration: number | undefined,
+    kind: "reactivate" | "prolong",
+  ) {
+    const { id, userId: user } = record;
+    const port = this.providerFor(record.provider);
+    const options = await this.call(() =>
+      kind === "reactivate" ? port.getReactivateOptions(id) : port.getProlongOptions(id),
+    );
+    const option =
+      duration === undefined && options.length === 1
+        ? options[0]
+        : options.find((item) =>
+            typeof item.duration === "number"
+              ? item.duration === duration
+              : item.duration.unit === "hour" && item.duration.value === duration,
+          );
+    if (!option) throw new SmsError(422, "未找到对应时长的报价");
+    const charge = await this.order(
+      user,
+      input,
+      [kind, id, duration, this.markupPercent],
+      `${kind}:${id}`,
+      chargeMilliPoints(option.price, this.markupPercent),
+    );
+    if (charge.state === "DONE") return false;
+    await this.paid(user, charge, () =>
+      kind === "reactivate"
+        ? port.reactivateActivation(id, duration)
+        : port.prolongActivation(id, duration!),
+    );
+    if (kind === "reactivate") await this.repo.restart(record, charge);
+    else await this.billing.close(user, charge, false);
+    return charge;
+  }
+
   async reactivateOptions(userId: number, id: string) {
-    this.requireEnabled();
-    await this.requireOwned(userId, id);
-    return this.call(() => this.provider.getReactivateOptions(id));
+    const record = await this.requireOwned(userId, id);
+    this.requireProviderCapability(record, "reactivate");
+    return this.call(() => this.providerFor(record.provider).getReactivateOptions(id));
   }
 
   async reactivate(userId: number, id: string, input: unknown): Promise<SmsActivationRecord> {
-    this.requireEnabled();
     const duration = isRecord(input) && input.duration !== undefined ? parseDuration(input.duration) : undefined;
     const record = await this.requireOwned(userId, id);
-    await this.call(() => this.provider.reactivateActivation(id, duration));
-    const status = await this.call(() => this.provider.getStatus(id));
+    this.requireProviderCapability(record, "reactivate");
+    if (!FINAL_STATUSES.has(record.status)) throw new SmsError(409, "订单尚未结束");
+    const charge = await this.extend(record, input, duration, "reactivate");
+    if (!charge) return record;
+    const status = await this.call(() => this.providerFor(record.provider).getStatus(id));
     const now = new Date().toISOString();
     if (duration !== undefined) {
       await this.repo.update(id, { durationHours: duration, subtype: 2 }, now);
     }
     return this.applyStatus(
-      { ...record, durationHours: duration ?? record.durationHours, subtype: duration !== undefined ? 2 : record.subtype },
+      {
+        ...record,
+        costMilli: charge.amount,
+        smsCode: "",
+        smsText: "",
+        otpReceivedAt: null,
+        status: 4,
+        durationHours: duration ?? record.durationHours,
+        subtype: duration !== undefined ? 2 : record.subtype,
+      },
       status,
     );
   }
 
   async prolongOptions(userId: number, id: string) {
-    this.requireEnabled();
-    await this.requireOwned(userId, id);
-    return this.call(() => this.provider.getProlongOptions(id));
+    const record = await this.requireOwned(userId, id);
+    this.requireProviderCapability(record, "prolong");
+    return this.call(() => this.providerFor(record.provider).getProlongOptions(id));
   }
 
   async prolong(userId: number, id: string, input: unknown): Promise<SmsActivationRecord> {
-    this.requireEnabled();
     if (!isRecord(input)) throw new SmsError(400, "接码参数不正确");
     const duration = parseDuration(input.duration);
     const record = await this.requireOwned(userId, id);
-    await this.call(() => this.provider.prolongActivation(id, duration));
+    this.requireProviderCapability(record, "prolong");
+    if (FINAL_STATUSES.has(record.status)) throw new SmsError(409, "订单已结束");
+    if (!(await this.extend(record, input, duration, "prolong"))) return record;
     const now = new Date().toISOString();
     const durationHours = (record.durationHours ?? 0) + duration;
     await this.repo.update(id, { durationHours, subtype: 2 }, now);
-    const status = await this.call(() => this.provider.getStatus(id));
+    const status = await this.call(() => this.providerFor(record.provider).getStatus(id));
     return this.applyStatus({ ...record, durationHours, subtype: 2 }, status);
   }
 
   async prolongHistory(userId: number, id: string) {
-    this.requireEnabled();
-    await this.requireOwned(userId, id);
-    return this.call(() => this.provider.getProlongHistory(id));
+    const record = await this.requireOwned(userId, id);
+    this.requireProviderCapability(record, "prolong");
+    return this.call(() => this.providerFor(record.provider).getProlongHistory(id));
   }
 
   async otps(userId: number, id: string, query: { page?: number; size?: number }) {
-    this.requireEnabled();
     const record = await this.requireOwned(userId, id);
-    const result = await this.call(() => this.provider.listOtps(id, query));
+    const result = await this.call(() => this.providerFor(record.provider).listOtps(id, query));
     const latest = result.data.find((item) => item.smsCode);
     if (latest?.smsCode && !record.smsCode) {
       const now = new Date().toISOString();

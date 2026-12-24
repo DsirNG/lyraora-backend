@@ -1515,6 +1515,7 @@ const CANONICAL_SERVICE_DEFAULTS: Record<DownstreamServiceName, Record<string, s
   },
   sms: {
     HERO_SMS_ENABLED: "false",
+    BEE_SMS_ENABLED: "false",
   },
 };
 

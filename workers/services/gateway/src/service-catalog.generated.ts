@@ -20,7 +20,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "gateway",
     "inheritsSharedSettings": false,
-    "publicRouteCount": 419,
+    "publicRouteCount": 421,
     "routePrefixes": [],
     "sampleRoutes": []
   },
@@ -516,16 +516,19 @@ export const SERVICE_CATALOG =
     "placementRegion": null,
     "hasDatabase": true,
     "databaseName": "dinqor-sms",
-    "crons": [],
+    "crons": [
+      "*/5 * * * *"
+    ],
     "durableObjects": [],
     "serviceBindings": [],
     "supportsRuntimeSettings": true,
     "configOwner": "sms",
     "inheritsSharedSettings": false,
-    "publicRouteCount": 20,
+    "publicRouteCount": 22,
     "routePrefixes": [
       "/api/admin/runtime-settings",
       "/api/admin/settings",
+      "/api/admin/sms",
       "/api/sms"
     ],
     "sampleRoutes": [
@@ -567,15 +570,15 @@ export const SERVICE_CATALOG =
       },
       {
         "method": "POST",
+        "path": "/api/admin/sms/provider-test"
+      },
+      {
+        "method": "POST",
         "path": "/api/sms/activations/{id}/cancel"
       },
       {
         "method": "POST",
         "path": "/api/sms/activations/{id}/finish"
-      },
-      {
-        "method": "GET",
-        "path": "/api/sms/activations/{id}/otp"
       }
     ]
   },

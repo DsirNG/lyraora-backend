@@ -7,7 +7,7 @@ import {
   type HeroSmsOtp,
   type LegacyStatus,
 } from "@dinqor/herosms-client";
-import type { SmsProviderPort, SmsVerificationType } from "../interfaces/sms.js";
+import type { SmsCountryOption, SmsProviderPort, SmsVerificationType } from "../interfaces/sms.js";
 import { SmsError } from "../services/sms-error.js";
 
 export interface HeroSmsProviderEnvironment {
@@ -90,5 +90,30 @@ export class HeroSmsProviderMapper implements SmsProviderPort {
     query?: HeroSmsOffersQuery,
   ): Promise<{ data: Record<string, unknown>; meta?: unknown }> {
     return this.getClient().getOffers(verificationType, query);
+  }
+
+  async listCountries(): Promise<SmsCountryOption[]> {
+    const raw = await this.getClient().getCountries();
+    const result: SmsCountryOption[] = [];
+    const push = (idRaw: unknown, value: unknown) => {
+      const id = Number(idRaw);
+      if (!Number.isInteger(id) || id < 0 || id > 999) return;
+      if (value && typeof value === "object") {
+        const row = value as Record<string, unknown>;
+        const nameZh = typeof row.chn === "string" && row.chn.trim() ? row.chn.trim() : undefined;
+        const nameEn = typeof row.eng === "string" && row.eng.trim() ? row.eng.trim() : undefined;
+        result.push({ id, name: nameZh || nameEn || `#${id}`, ...(nameEn ? { nameEn } : {}) });
+      } else if (typeof value === "string" && value.trim()) {
+        result.push({ id, name: value.trim() });
+      }
+    };
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (item && typeof item === "object") push((item as Record<string, unknown>).id, item);
+      }
+    } else if (raw && typeof raw === "object") {
+      for (const [key, value] of Object.entries(raw as Record<string, unknown>)) push(key, value);
+    }
+    return result.sort((a, b) => a.id - b.id);
   }
 }

@@ -10,6 +10,8 @@
       "INTERNAL_SERVICE_TOKEN"
     ]
   },
+  "vars": { "CORE_SERVICE_URL": "https://dinqor-core.dinqor.workers.dev" },
+  "triggers": { "crons": ["*/5 * * * *"] },
   "dev": { "port": 8795 },
   "observability": { "enabled": true },
   "d1_databases": [{

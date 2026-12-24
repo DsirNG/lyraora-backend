@@ -458,11 +458,20 @@ async function internalBilling(
   billing: BillingService,
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
-  if (!path.startsWith("/internal/agent/billing/")) return null;
+  if (path !== "/internal/v1/sms/points" && !path.startsWith("/internal/agent/billing/")) return null;
   if (request.method !== "POST") return apiError(404, "Not Found");
   const body = await readJson(request);
   if (body instanceof Response) return body;
   switch (path) {
+    case "/internal/v1/sms/points": {
+      const {userId, key, amount, refund} = body;
+      if (!safePositiveInteger(userId) || typeof key !== "string" || !/^sms:[a-f0-9-]{36}$/.test(key)
+        || !safePositiveInteger(amount) || (refund !== null && (!safePositiveInteger(refund) || refund > amount))) {
+        return apiError(400, "接码积分参数错误");
+      }
+      const status = await billing.applySmsPoints(userId, key, amount, refund);
+      return status === 200 ? success(null) : apiError(status, status === 402 ? "账户积分不足" : "接码账单不匹配");
+    }
     case "/internal/agent/billing/charge-tokens":
       return chargeTokens(env, billing, body);
     case "/internal/agent/billing/charge-flat": {

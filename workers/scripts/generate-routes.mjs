@@ -210,6 +210,8 @@ const workersOwnedRoutes = [
   // HeroSMS 接码（sms）：用户 API 经 Gateway，内部 /internal/* 不暴露。
   { method: "GET", path: "/api/sms/config", service: "sms" },
   { method: "GET", path: "/api/sms/offers", service: "sms" },
+  { method: "GET", path: "/api/sms/countries", service: "sms" },
+  { method: "POST", path: "/api/admin/sms/provider-test", service: "sms" },
   ...["GET", "POST"].map(method => ({ method, path: "/api/sms/activations", service: "sms" })),
   ...["GET", "DELETE"].map(method => ({ method, path: "/api/sms/activations/{id}", service: "sms" })),
   ...["finish", "cancel", "replace", "reactivate", "prolong"].map(action => ({ method: "POST", path: `/api/sms/activations/{id}/${action}`, service: "sms" })),

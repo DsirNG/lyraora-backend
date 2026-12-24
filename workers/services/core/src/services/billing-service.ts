@@ -8,6 +8,10 @@ import type {
 export class BillingService {
   constructor(private readonly billing: BillingRepository) {}
 
+  applySmsPoints(user: number, key: string, amount: number, refund: number | null) {
+    return this.billing.applySmsPoints(user, key, amount, refund);
+  }
+
   findModelPrice(model: string | null): Promise<BillingModelPrice | null> {
     return model ? this.billing.findModelPrice(model) : Promise.resolve(null);
   }

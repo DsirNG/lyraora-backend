@@ -248,6 +248,10 @@ export const SETTINGS_FIELDS: Record<SettingsOwner, Field[]> = {
     field("HERO_SMS_ENABLED", "boolean"),
     field("HERO_SMS_API_KEY", "secret"),
     field("HERO_SMS_BASE_URL", "url"),
+    { ...field("BEE_SMS_ENABLED", "boolean"), defaultValue: "false" },
+    field("BEE_SMS_API_KEY", "secret"),
+    field("BEE_SMS_BASE_URL", "url"),
+    { ...field("SMS_PRICE_MARKUP_PERCENT", "integer", 500, 0), defaultValue: "0" },
   ],
 };
 
@@ -295,6 +299,7 @@ const RUNTIME_SETTING_KEYS = new Set([
   "BLOG_HTML_PREVIEW_MAX_CODE_BYTES", "BLOG_HTML_PREVIEW_RATE_LIMIT_MAX_REQUESTS",
   "BLOG_HTML_PREVIEW_RATE_LIMIT_WINDOW_SECONDS",
   "HERO_SMS_ENABLED", "HERO_SMS_API_KEY", "HERO_SMS_BASE_URL",
+  "BEE_SMS_ENABLED", "BEE_SMS_API_KEY", "BEE_SMS_BASE_URL", "SMS_PRICE_MARKUP_PERCENT",
 ]);
 
 export function settingsSection(key: string): SettingsSection {

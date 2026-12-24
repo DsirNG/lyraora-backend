@@ -18,6 +18,8 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
+  packages/beesms-client: {}
+
   packages/herosms-client: {}
 
   packages/runtime: {}
@@ -102,6 +104,9 @@ importers:
 
   services/sms:
     dependencies:
+      '@dinqor/beesms-client':
+        specifier: workspace:*
+        version: link:../../packages/beesms-client
       '@dinqor/herosms-client':
         specifier: workspace:*
         version: link:../../packages/herosms-client

@@ -382,7 +382,8 @@ export class BeeSmsClient {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let response: Response;
     try {
-      response = await this.fetchImpl(url.toString(), {
+      const doFetch = this.fetchImpl ?? globalThis.fetch.bind(globalThis);
+      response = await doFetch(url.toString(), {
         method: "GET",
         headers: { Accept: "application/json, text/plain;q=0.9" },
         redirect: "manual",

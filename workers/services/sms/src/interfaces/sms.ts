@@ -12,13 +12,24 @@ export type SmsVerificationType = (typeof SMS_VERIFICATION_TYPES)[number];
 
 export const SMS_RENT_DURATIONS = [24, 72, 168, 336, 720, 1440, 2160, 4320] as const;
 
+export const SMS_PROVIDERS = ["herosms", "bee"] as const;
+export type SmsProviderName = (typeof SMS_PROVIDERS)[number];
+
+export interface SmsCountryOption {
+  id: number;
+  name: string;
+  nameEn?: string;
+}
+
 export interface SmsActivationRecord {
   id: string;
   userId: number;
+  provider: SmsProviderName;
   service: string;
   country: number;
   phone: string;
   operator: string;
+  costMilli?: number;
   price: number;
   currency: number;
   verificationType: string;
@@ -54,10 +65,29 @@ export interface SmsActivationPatch {
   expiresAt?: string | null;
 }
 
+export interface Charge {
+  key: string;
+  amount: number;
+  fingerprint: string;
+  state: string;
+  target: number;
+}
+export interface SmsBilling {
+  open(user: number, request: string, fingerprint: string, operation: string, amount: number): Promise<Charge>;
+  claim(user: number, charge: Charge): Promise<void>;
+  close(user: number, charge: Charge, failed: boolean): Promise<void>;
+  flush(user: number): Promise<void>;
+}
+
 export interface SmsRepository {
-  insert(record: SmsActivationRecord): Promise<void>;
+  restart(record: SmsActivationRecord, charge: Charge): Promise<void>;
+  completePurchase(records: SmsActivationRecord[], key: string, difference: number): Promise<void>;
+  purchased(key: string, user: number): Promise<SmsActivationRecord[]>;
   findById(id: string): Promise<SmsActivationRecord | null>;
-  findByUser(userId: number, options?: { status?: number; limit?: number }): Promise<SmsActivationRecord[]>;
+  findByUser(
+    userId: number,
+    options?: { status?: number; limit?: number; provider?: SmsProviderName },
+  ): Promise<SmsActivationRecord[]>;
   update(id: string, patch: SmsActivationPatch, updatedAt: string): Promise<void>;
   replaceId(oldId: string, next: SmsActivationRecord): Promise<void>;
 }
@@ -75,9 +105,13 @@ export interface SmsProviderPort {
   getProlongOptions(activationId: string): Promise<HeroSmsExtendOption[]>;
   prolongActivation(activationId: string, duration: number): Promise<void>;
   getProlongHistory(activationId: string): Promise<unknown[]>;
-  listOtps(activationId: string, query?: { page?: number; size?: number }): Promise<{ data: HeroSmsOtp[]; meta?: unknown }>;
+  listOtps(
+    activationId: string,
+    query?: { page?: number; size?: number },
+  ): Promise<{ data: HeroSmsOtp[]; meta?: unknown }>;
   getOffers(
     verificationType: SmsVerificationType,
     query?: HeroSmsOffersQuery,
-  ): Promise<{ data: Record<string, unknown>; meta?: unknown }>;
+  ): Promise<{ data: unknown; meta?: unknown }>;
+  listCountries?(): Promise<SmsCountryOption[]>;
 }

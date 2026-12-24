@@ -347,9 +347,12 @@ async function localConfigFor(service) {
   if (service.name === "sms") {
     config.vars = {
       ...config.vars,
+      CORE_SERVICE_URL: `http://127.0.0.1:${services.find((target) => target.name === "core").port}`,
       HERO_SMS_ENABLED: process.env.HERO_SMS_ENABLED ?? "false",
+      BEE_SMS_ENABLED: process.env.BEE_SMS_ENABLED ?? "false",
+      SMS_PRICE_MARKUP_PERCENT: process.env.SMS_PRICE_MARKUP_PERCENT ?? "0",
     };
-    const smsOptionalKeys = ["HERO_SMS_API_KEY", "HERO_SMS_BASE_URL"].filter((key) => process.env[key]);
+    const smsOptionalKeys = ["HERO_SMS_API_KEY", "HERO_SMS_BASE_URL", "BEE_SMS_API_KEY", "BEE_SMS_BASE_URL"].filter((key) => process.env[key]);
     if (smsOptionalKeys.length) {
       config.secrets = {
         ...config.secrets,
@@ -607,9 +610,14 @@ try {
           : {}),
         ...(service.name === "sms"
           ? {
+            CORE_SERVICE_TOKEN: tokens.core,
             HERO_SMS_ENABLED: process.env.HERO_SMS_ENABLED ?? "false",
             ...(process.env.HERO_SMS_API_KEY ? { HERO_SMS_API_KEY: process.env.HERO_SMS_API_KEY } : {}),
             ...(process.env.HERO_SMS_BASE_URL ? { HERO_SMS_BASE_URL: process.env.HERO_SMS_BASE_URL } : {}),
+            BEE_SMS_ENABLED: process.env.BEE_SMS_ENABLED ?? "false",
+            SMS_PRICE_MARKUP_PERCENT: process.env.SMS_PRICE_MARKUP_PERCENT ?? "0",
+            ...(process.env.BEE_SMS_API_KEY ? { BEE_SMS_API_KEY: process.env.BEE_SMS_API_KEY } : {}),
+            ...(process.env.BEE_SMS_BASE_URL ? { BEE_SMS_BASE_URL: process.env.BEE_SMS_BASE_URL } : {}),
           }
           : {}),
         ...(service.name === "bloghtml-preview"

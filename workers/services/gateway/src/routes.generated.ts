@@ -968,6 +968,11 @@ export const ROUTES =
     "service": "payment"
   },
   {
+    "method": "POST",
+    "path": "/api/admin/sms/provider-test",
+    "service": "sms"
+  },
+  {
     "method": "DELETE",
     "path": "/api/admin/wechat-credential",
     "service": "core"
@@ -1861,6 +1866,11 @@ export const ROUTES =
     "method": "GET",
     "path": "/api/public/files/*",
     "service": "platform-integration"
+  },
+  {
+    "method": "GET",
+    "path": "/api/sms/countries",
+    "service": "sms"
   },
   {
     "method": "ANY",
