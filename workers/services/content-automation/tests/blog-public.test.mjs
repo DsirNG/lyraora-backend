@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import contentWorker from "../.test-build/index.js";
+import { handleBlogPublicRequest } from "../.test-build/controllers/blog-public-controller.js";
+import { D1BlogPublicMapper } from "../.test-build/mappers/d1-blog-public-mapper.js";
+import { BlogPublicService } from "../.test-build/services/blog-public-service.js";
 
 const token = "blog-public-test-token";
 
@@ -145,4 +148,80 @@ test("managed blog count validates its owner projection and returns the legacy s
     body: JSON.stringify({ userId: 42 }),
   }), env);
   assert.deepEqual(await result.json(), { count: 3 });
+});
+
+test("CONTENT_MINIAPP_ARTICLES_ENABLED=false returns the fallback notice article only for WeChat mini-program requests", async () => {
+  const env = environment();
+  const service = new BlogPublicService(new D1BlogPublicMapper(env.DB));
+  const miniappHeaders = {
+    referer: "https://servicewechat.com/wx63b2e6732ff75cc8/devtools/page-frame.html",
+  };
+
+  const mpPosts = await handleBlogPublicRequest(
+    request("/api/blog/posts?page=1&size=10", { headers: miniappHeaders }),
+    service,
+    { miniappArticlesEnabled: false },
+  );
+  assert.equal(mpPosts.status, 200);
+  const mpListData = (await mpPosts.json()).data;
+  assert.equal(mpListData.total, 1);
+  assert.equal(mpListData.pages, 1);
+  assert.equal(mpListData.hasMore, false);
+  assert.equal(mpListData.records.length, 1);
+  assert.equal(mpListData.records[0].id, 999999001);
+  assert.equal(mpListData.records[0].title, "DinQor 内容专栏更新说明");
+
+  const mpDetail = await handleBlogPublicRequest(
+    request("/api/blog/posts/999999001", { headers: miniappHeaders }),
+    service,
+    { miniappArticlesEnabled: false },
+  );
+  assert.equal(mpDetail.status, 200);
+  assert.match((await mpDetail.json()).data.content, /内容专栏升级中/);
+
+  const mpView = await handleBlogPublicRequest(
+    request("/api/blog/posts/999999001/view", { method: "POST", headers: miniappHeaders }),
+    service,
+    { miniappArticlesEnabled: false },
+  );
+  assert.equal(mpView.status, 200);
+  assert.deepEqual((await mpView.json()).data, { counted: false });
+
+  const mpRecent = await handleBlogPublicRequest(
+    request("/api/blog/posts/recent?limit=5", { headers: miniappHeaders }),
+    service,
+    { miniappArticlesEnabled: false },
+  );
+  assert.equal((await mpRecent.json()).data.length, 1);
+
+  const mpCategories = await handleBlogPublicRequest(
+    request("/api/blog/categories", { headers: miniappHeaders }),
+    service,
+    { miniappArticlesEnabled: false },
+  );
+  assert.deepEqual((await mpCategories.json()).data, [{ id: "notice", name: "公告", count: 1 }]);
+
+  const mpTags = await handleBlogPublicRequest(
+    request("/api/blog/tags/popular?limit=10", { headers: miniappHeaders }),
+    service,
+    { miniappArticlesEnabled: false },
+  );
+  assert.equal((await mpTags.json()).data.length, 2);
+
+  // Normal web traffic is unaffected
+  const webPosts = await handleBlogPublicRequest(
+    request("/api/blog/posts?page=1&size=10"),
+    service,
+    { miniappArticlesEnabled: false },
+  );
+  assert.equal(webPosts.status, 200);
+  assert.equal((await webPosts.json()).data.records.length, 1);
+  assert.equal((await handleBlogPublicRequest(request("/api/blog/posts?page=1&size=10"), service, { miniappArticlesEnabled: false })).status, 200);
+
+  const webCategories = await handleBlogPublicRequest(
+    request("/api/blog/categories"),
+    service,
+    { miniappArticlesEnabled: false },
+  );
+  assert.equal((await webCategories.json()).data[0].id, "backend");
 });

@@ -177,7 +177,16 @@ export class BeeSmsProviderMapper implements SmsProviderPort {
     query?: HeroSmsOffersQuery,
   ): Promise<{ data: unknown }> {
     if (verificationType !== "sms") return { data: [] };
-    const services = query?.services;
+    let services = query?.services?.map((code) => code.toLowerCase());
+    // Older clients sent HeroSMS's OpenAI code. Only use an unambiguous Bee catalogue match.
+    if (services?.includes("dr")) {
+      const catalog = await this.listServices();
+      if (!catalog.some((item) => item.code === "dr")) {
+        const matches = catalog.filter(({ name }) => /^(openai|chatgpt)(?:\s*[/,]\s*(chatgpt|openai))?$/i.test(name.trim()));
+        services = services.flatMap((code) => code !== "dr" ? [code] : matches.length === 1 ? [matches[0].code] : []);
+        if (!services.length) return { data: [] };
+      }
+    }
     const countries = query?.countries;
     const offers = await this.getClient().getPrices({
       ...(countries?.length === 1 ? { country: countries[0] } : {}),
@@ -195,6 +204,10 @@ export class BeeSmsProviderMapper implements SmsProviderPort {
           count: item.count,
         })),
     };
+  }
+
+  listServices() {
+    return this.getClient().getServicesList();
   }
 
   async listCountries(): Promise<SmsCountryOption[]> {

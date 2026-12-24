@@ -1,5 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildToutiaoCover } from "../adapters/htmlPlatforms.js";
+
+test("Toutiao uses the explicit cover, falls back to the first image and surfaces upload errors", async () => {
+  const html = '<img src="https://example.org/body.png">';
+  const upload = async url => ({ url, attrs: { web_uri: "asset", img_width: "800", img_height: "600" } });
+  const cover = "https://example.org/cover.png";
+  const result = await buildToutiaoCover({ cover }, html, upload);
+  assert.equal(result.coverType, 2);
+  assert.equal(result.covers[0].url, cover);
+  assert.equal(result.covers[0].uri, "asset");
+  assert.equal(result.covers[0].thumb_width, 800);
+  assert.equal((await buildToutiaoCover({}, html, upload)).covers[0].url, "https://example.org/body.png");
+  assert.deepEqual(await buildToutiaoCover({}, "", upload), { coverType: 3, covers: [] });
+  await assert.rejects(buildToutiaoCover({ cover }, html, async () => { throw Error("upload failed"); }), /upload failed/);
+});
 import {
   crc32Hex,
   rehostHtmlImages,

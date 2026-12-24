@@ -269,7 +269,9 @@ const contentService = createBusinessService<ContentEnvironment>("content-automa
   if (blogAgentResponse) return blogAgentResponse;
   const hotTopicsResponse = await handleHotTopicsRequest(request, createHotTopicsService(env));
   if (hotTopicsResponse) return hotTopicsResponse;
-  return handleBlogPublicRequest(request, blogPublicService);
+  return handleBlogPublicRequest(request, blogPublicService, {
+    miniappArticlesEnabled: env.CONTENT_MINIAPP_ARTICLES_ENABLED !== "false",
+  });
 });
 
 interface ScheduledControllerLike {

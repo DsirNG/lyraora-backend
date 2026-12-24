@@ -1111,6 +1111,8 @@ AI 回复提示词长度不能超过 1000 个字符|The AI reply prompt must not
 无法读取插件凭据，请在插件页重新连接|The plugin credentials could not be read. Reconnect it on the plugins page
 CSDN 存草稿响应缺少文章信息|The CSDN draft response is missing article information
 掘金草稿标识无效|Invalid Juejin draft identifier
+服务目录暂不可用|Service catalogue temporarily unavailable
+Bee-SMS 不支持该服务，请刷新服务列表后重新选择|Bee-SMS does not support this service. Refresh the service list and choose another.
 接码参数不正确|Invalid SMS activation parameters
 暂无可用号码|No phone numbers are currently available
 短信接码服务暂不可用|The SMS activation service is temporarily unavailable
@@ -1153,6 +1155,8 @@ Bee 线路未启用|The Bee-SMS route is not enabled
 该线路暂不支持租号，请选择普通接码|Long-term rental is not supported on this SMS provider. Please choose a one-time activation
 该线路仅支持短信验证码|This SMS provider only supports SMS verification codes
 当前号码价格已上涨，请重新查询报价|The current number price has increased. Please refresh the quotes and try again
+尚未收到验证码，请取消订单或等待到期|No verification code has been received yet. Cancel the order or wait for it to expire
+Bee-SMS 取号满 30 秒后才可取消|Bee-SMS orders can only be canceled 30 seconds after number allocation
 `.trim().split("\n").map(line => {
   const separator = line.indexOf("|");
   return [line.slice(0, separator), line.slice(separator + 1)];

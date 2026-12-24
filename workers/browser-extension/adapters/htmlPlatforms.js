@@ -636,14 +636,37 @@ async function uploadToutiaoImage(imgUrl) {
   };
 }
 
+// Use the creator account response for both the platform card and draft validation.
+export async function getToutiaoIdentity(timeoutMs = 4000) {
+  const res = await fetchWithTimeout("https://mp.toutiao.com/mp/agw/media/get_media_info", {
+    cache: "no-store",
+  }, timeoutMs);
+  if (res.status === 401 || res.status === 403) return null;
+  if (!res.ok) throw new Error("TOUTIAO_PROFILE_UNAVAILABLE");
+  const body = await res.json().catch(() => null);
+  const user = body?.data?.user;
+  if (Number(body?.err_no ?? 0) !== 0 || !/^[1-9]\d*$/.test(String(user?.id))) return null;
+  return { nickname: user.screen_name || null, avatarUrl: user.https_avatar_url || null };
+}
+
+export async function buildToutiaoCover(article, html, upload = uploadToutiaoImage) {
+  const source = article.cover?.trim() || extractFirstImageSrc(html).replace(/&amp;/g, "&");
+  if (!source) return { coverType: 3, covers: [] };
+  const { url, attrs } = await upload(source);
+  return {
+    coverType: 2,
+    covers: [{
+      id: "", url, uri: attrs.web_uri, ic_uri: "",
+      thumb_width: Number(attrs.img_width), thumb_height: Number(attrs.img_height),
+      extra: { from_content_uri: "", from_content: "0" },
+    }],
+  };
+}
+
 export async function syncToutiao(article, { mode = "draft", onProgress } = {}) {
   return withHeaderRules(TOUTIAO_RULES, async () => {
     onProgress?.({ stage: "checking_auth", message: "正在验证头条号登录状态…" });
-    const mediaInfo = await readJson(
-      await fetchWithTimeout("https://mp.toutiao.com/mp/agw/media/get_media_info"),
-      "检查头条登录状态失败",
-    );
-    if (!mediaInfo?.data?.user?.id) throw new Error("LOCAL_SESSION_MISSING");
+    if (!await getToutiaoIdentity(15000)) throw new Error("LOCAL_SESSION_MISSING");
 
     let adType = "2";
     try {
@@ -658,9 +681,16 @@ export async function syncToutiao(article, { mode = "draft", onProgress } = {}) 
       // Default to standard adType "2"
     }
 
-    onProgress?.({ stage: "uploading_images", message: "正在转存头条正文图片…" });
     let html = article.html || `<p>${article.markdown || ""}</p>`;
-    html = await rehostHtmlImages(html, uploadToutiaoImage, {
+    const uploads = new Map();
+    const upload = (src) => {
+      if (!uploads.has(src)) uploads.set(src, uploadToutiaoImage(src));
+      return uploads.get(src);
+    };
+    onProgress?.({ stage: "uploading_images", message: "正在处理头条封面…" });
+    const { coverType, covers } = await buildToutiaoCover(article, html, upload);
+    onProgress?.({ stage: "uploading_images", message: "正在转存头条正文图片…" });
+    html = await rehostHtmlImages(html, upload, {
       skipPatterns: ["pstatp.com", "toutiao.com", "byteimg.com"],
       onImageProgress: (cur, tot) =>
         onProgress?.({ stage: "uploading_images", current: cur, total: tot, message: `上传头条图片 ${cur}/${tot}` }),
@@ -692,8 +722,8 @@ export async function syncToutiao(article, { mode = "draft", onProgress } = {}) 
     form.append("timer_status", "0");
     form.append("timer_time", "");
     form.append("educluecard", "");
-    form.append("draft_form_data", JSON.stringify({ coverType: 3 }));
-    form.append("pgc_feed_covers", "[]");
+    form.append("draft_form_data", JSON.stringify({ coverType }));
+    form.append("pgc_feed_covers", JSON.stringify(covers));
     form.append("article_ad_type", adType);
     form.append("is_fans_article", "0");
     form.append("govern_forward", "0");

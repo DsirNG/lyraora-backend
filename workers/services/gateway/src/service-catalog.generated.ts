@@ -20,7 +20,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "gateway",
     "inheritsSharedSettings": false,
-    "publicRouteCount": 421,
+    "publicRouteCount": 422,
     "routePrefixes": [],
     "sampleRoutes": []
   },
@@ -524,7 +524,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "sms",
     "inheritsSharedSettings": false,
-    "publicRouteCount": 22,
+    "publicRouteCount": 23,
     "routePrefixes": [
       "/api/admin/runtime-settings",
       "/api/admin/settings",

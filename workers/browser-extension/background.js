@@ -6,6 +6,7 @@ import {
   PLATFORM_URLS,
   SESSION_COOKIE_NAMES,
 } from "./config.js";
+import { getToutiaoIdentity } from "./adapters/htmlPlatforms.js";
 import { runLocalPlatformAdapter } from "./adapters/index.js";
 
 const TASKS_KEY = "authorizationTasks";
@@ -664,13 +665,6 @@ async function probeLocalPlatformIdentity(platform, cookieMap) {
         ? { nickname: body.data.user_name || null, avatarUrl: body.data.avatar_large || null }
         : null;
     }
-    if (platform === "toutiao") {
-      const res = await fetchWithTimeout("https://mp.toutiao.com/mp/agw/media/get_media_info");
-      if (!res.ok) return null;
-      const body = await res.json();
-      const user = body?.data?.user;
-      return user?.id ? { nickname: user.screen_name || null, avatarUrl: user.https_avatar_url || null } : null;
-    }
     if (platform === "baijiahao") {
       const res = await fetchWithTimeout(`https://baijiahao.baidu.com/builder/app/appinfo?_=${Date.now()}`);
       if (!res.ok) return null;
@@ -798,6 +792,18 @@ async function probeLocalPlatformIdentity(platform, cookieMap) {
 }
 
 async function checkSingleLocalPlatform(platform) {
+  if (platform === "toutiao") {
+    const identity = await getToutiaoIdentity().catch(() => {
+      console.warn("TOUTIAO_PROFILE_UNAVAILABLE");
+      return null;
+    });
+    return {
+      authenticated: Boolean(identity),
+      nickname: identity?.nickname ?? null,
+      avatarUrl: identity?.avatarUrl ?? null,
+      checkedAt: Date.now(),
+    };
+  }
   const cookieMap = await getPlatformCookiesMap(platform);
   const required = SESSION_COOKIE_NAMES[platform] || [];
   const hasCookie = required.some((name) => Boolean(cookieMap.get(name)));
@@ -820,7 +826,7 @@ async function checkLocalPlatformsAuth(platforms, forceRefresh = false) {
   const toCheck = [];
   for (const platform of platforms) {
     const cached = stored[platform];
-    if (!forceRefresh && cached && now - (cached.checkedAt || 0) < LOCAL_AUTH_TTL_MS) {
+    if (platform !== "toutiao" && !forceRefresh && cached && now - (cached.checkedAt || 0) < LOCAL_AUTH_TTL_MS) {
       out[platform] = cached;
     } else {
       toCheck.push(platform);
@@ -841,11 +847,13 @@ async function checkLocalPlatformsAuth(platforms, forceRefresh = false) {
 }
 
 async function syncArticleLocally(platform, article, mode = "draft", { senderTabId, requestId, format, signal } = {}) {
-  const cookieMap = await getPlatformCookiesMap(platform);
-  const required = SESSION_COOKIE_NAMES[platform] || [];
-  const hasCookie = required.some((name) => Boolean(cookieMap.get(name)));
-  if (!hasCookie) {
-    return { ok: false, errorCode: "LOCAL_SESSION_MISSING" };
+  // Toutiao validates the creator session inside the adapter before any upload.
+  if (platform !== "toutiao") {
+    const cookieMap = await getPlatformCookiesMap(platform);
+    const required = SESSION_COOKIE_NAMES[platform] || [];
+    if (!required.some((name) => Boolean(cookieMap.get(name)))) {
+      return { ok: false, errorCode: "LOCAL_SESSION_MISSING" };
+    }
   }
 
   const notifyProgress = (progress) => {

@@ -3,6 +3,49 @@ import { ArticleContentTooLargeError } from "../interfaces/external-publication.
 import { BlogPublicService } from "../services/blog-public-service.js";
 
 const MAX_INTERNAL_BODY_BYTES = 8 * 1024;
+const MINIAPP_NOTICE_POST_ID = 999_999_001;
+
+function buildMiniappNoticePost(includeContent: boolean) {
+  return {
+    id: MINIAPP_NOTICE_POST_ID,
+    title: "DinQor 内容专栏更新说明",
+    summary: "我们正在对专栏文章与图文内容进行整理与排版优化，为你带来更清晰流畅的移动阅读体验。",
+    content: includeContent
+      ? [
+          "## 内容专栏升级中",
+          "",
+          "感谢你使用 **DinQor** 小程序。",
+          "",
+          "我们正在对近期发布的文章与图文内容进行统一整理、配图校对与阅读排版优化，期间精选内容将陆续更新上线。",
+          "",
+          "### 当前可用功能",
+          "- **文章与图文阅读**：支持按分类、标签与关键词检索内容，支持图片点击放大预览。",
+          "- **个人中心**：支持账号信息查看、消息通知、积分明细、订单与订阅管理。",
+          "",
+          "如有任何使用问题或建议，可在「我的 → 帮助与反馈」中查看说明。感谢你的耐心等待与支持！",
+        ].join("\n")
+      : null,
+    category: "notice",
+    categoryName: "公告",
+    coverImage: null,
+    postType: "article" as const,
+    images: [],
+    caption: null,
+    tags: ["更新说明", "公告"],
+    userId: null,
+    author: "DinQor",
+    authorHandle: null,
+    authorAvatar: null,
+    authorVerified: true,
+    date: "2026-12-24",
+    readTime: "1 min",
+    tips: null,
+    views: 1,
+    status: 1,
+    csdnSynced: false,
+    juejinSynced: false,
+  };
+}
 
 function success(data: unknown): Response {
   return jsonResponse({ code: 200, message: "success", data });
@@ -77,9 +120,21 @@ function errorResponse(error: unknown): Response {
   return apiError(503, "Content service is temporarily unavailable");
 }
 
+export interface BlogPublicRequestOptions {
+  miniappArticlesEnabled?: boolean;
+}
+
+function isWechatMiniProgramRequest(request: Request): boolean {
+  const referer = request.headers.get("referer") ?? "";
+  if (/^https:\/\/servicewechat\.com\//i.test(referer)) return true;
+  const userAgent = request.headers.get("user-agent") ?? "";
+  return /\bminiProgram\b/i.test(userAgent);
+}
+
 export async function handleBlogPublicRequest(
   request: Request,
   service: BlogPublicService,
+  options: BlogPublicRequestOptions = {},
 ): Promise<Response | null> {
   const { pathname, searchParams } = new URL(request.url);
   if (request.method === "POST" && pathname === "/api/admin/blog/categories") {
@@ -102,11 +157,17 @@ export async function handleBlogPublicRequest(
       return apiError(503, "Content service is temporarily unavailable");
     }
   }
+  const hideForMiniapp =
+    options.miniappArticlesEnabled === false && isWechatMiniProgramRequest(request);
+
   if (request.method === "POST") {
     const viewMatch = pathname.match(/^\/api\/blog\/posts\/(\d+)\/view$/);
     if (!viewMatch) return null;
     const postId = Number(viewMatch[1]);
     if (!Number.isSafeInteger(postId) || postId < 1) return apiError(400, "Invalid article ID");
+    if (hideForMiniapp && postId === MINIAPP_NOTICE_POST_ID) {
+      return success({ counted: false });
+    }
     try {
       const rawIp = request.headers.get("x-dinqor-client-ip")?.trim();
       const rawUserAgent = request.headers.get("user-agent");
@@ -132,6 +193,19 @@ export async function handleBlogPublicRequest(
       if (searchParams.has("userId") && (userId === null || userId < 1)) {
         return apiError(400, "Invalid user ID");
       }
+      if (hideForMiniapp) {
+        const current = Math.max(page, 1);
+        const normalizedSize = Math.min(Math.max(size, 1), 50);
+        const records = current === 1 ? [buildMiniappNoticePost(false)] : [];
+        return success({
+          records,
+          total: 1,
+          current,
+          pages: 1,
+          size: normalizedSize,
+          hasMore: false,
+        });
+      }
       return success(await service.listPublished({
         page,
         size,
@@ -151,20 +225,31 @@ export async function handleBlogPublicRequest(
     if (pathname === "/api/blog/posts/recent") {
       const limit = parseIntegerParameter(searchParams, "limit", 5);
       if (limit === null) return apiError(400, "Invalid limit");
+      if (hideForMiniapp) return success([buildMiniappNoticePost(false)]);
       return success(await service.recentPublished(limit));
     }
     const postIdMatch = pathname.match(/^\/api\/blog\/posts\/(\d+)$/);
     if (postIdMatch) {
       const postId = Number(postIdMatch[1]);
       if (!Number.isSafeInteger(postId) || postId < 1) return apiError(400, "Invalid article ID");
+      if (hideForMiniapp && postId === MINIAPP_NOTICE_POST_ID) {
+        return success(buildMiniappNoticePost(true));
+      }
       const post = await service.findPublishedPost(postId);
       return post ? success(post) : apiError(404, "文章不存在");
     }
-    if (pathname === "/api/blog/categories") return success(await service.listCategories());
-    if (pathname === "/api/blog/tags") return success(await service.listTags());
+    if (pathname === "/api/blog/categories") {
+      if (hideForMiniapp) return success([{ id: "notice", name: "公告", count: 1 }]);
+      return success(await service.listCategories());
+    }
+    if (pathname === "/api/blog/tags") {
+      if (hideForMiniapp) return success([{ name: "更新说明", count: 1 }, { name: "公告", count: 1 }]);
+      return success(await service.listTags());
+    }
     if (pathname === "/api/blog/tags/popular") {
       const limit = parseIntegerParameter(searchParams, "limit", 8);
       if (limit === null) return apiError(400, "Invalid limit");
+      if (hideForMiniapp) return success([{ name: "更新说明", count: 1 }, { name: "公告", count: 1 }]);
       return success(await service.listTags(Math.min(Math.max(limit, 1), 50)));
     }
     return null;

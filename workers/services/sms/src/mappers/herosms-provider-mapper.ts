@@ -92,6 +92,16 @@ export class HeroSmsProviderMapper implements SmsProviderPort {
     return this.getClient().getOffers(verificationType, query);
   }
 
+  async listServices() {
+    const raw = await this.getClient().getServicesList(undefined, "en");
+    const rows = Array.isArray(raw) ? raw : (raw as { services?: unknown } | null)?.services;
+    if (!Array.isArray(rows)) throw new SmsError(502, "服务目录暂不可用");
+    return rows.flatMap((item) =>
+      typeof item?.code === "string" && typeof item?.name === "string"
+        ? [{ code: item.code, name: item.name }] : [],
+    );
+  }
+
   async listCountries(): Promise<SmsCountryOption[]> {
     const raw = await this.getClient().getCountries();
     const result: SmsCountryOption[] = [];

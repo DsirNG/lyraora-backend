@@ -32,4 +32,6 @@ export interface ContentEnvironment extends ServiceEnvironment , ObjectStorageEn
   HOT_TOPICS_YOUTUBE_REGION?: string;
   /** 小红书/抖音/微博聚合源覆盖地址；缺省用第三方聚合 JSON（非商用授权）。 */
   HOT_TOPICS_AGGREGATOR_URL?: string;
+  /** 是否向微信小程序开放公开文章列表及分类标签；设为 "false" 时小程序端返回空列表，不影响网页端。 */
+  CONTENT_MINIAPP_ARTICLES_ENABLED?: string;
 }

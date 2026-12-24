@@ -239,6 +239,10 @@ export class HeroSmsClient {
       const code = legacyErrorCode(text) ?? `HTTP_${response.status}`;
       throw new HeroSmsError(response.status, code, text || `HeroSMS HTTP ${response.status}`);
     }
+    // Directory actions return JSON on success and legacy text codes on failure.
+    if ((action === "getServicesList" || action === "getCountries") && (text.startsWith("{") || text.startsWith("["))) {
+      return text;
+    }
     const code = legacyErrorCode(text);
     if (code) {
       throw new HeroSmsError(LEGACY_ERROR_STATUS[code] ?? 422, code, text);

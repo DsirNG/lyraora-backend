@@ -1908,6 +1908,11 @@ export const ROUTES =
     "service": "platform-integration"
   },
   {
+    "method": "GET",
+    "path": "/api/sms/services",
+    "service": "sms"
+  },
+  {
     "method": "POST",
     "path": "/api/upload/batch",
     "service": "platform-integration"

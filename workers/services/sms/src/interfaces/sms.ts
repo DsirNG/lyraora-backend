@@ -15,6 +15,15 @@ export const SMS_RENT_DURATIONS = [24, 72, 168, 336, 720, 1440, 2160, 4320] as c
 export const SMS_PROVIDERS = ["herosms", "bee"] as const;
 export type SmsProviderName = (typeof SMS_PROVIDERS)[number];
 
+export interface SmsServiceOption {
+  code: string;
+  name: string;
+}
+
+export function isSmsServiceCode(provider: SmsProviderName, code: string): boolean {
+  return provider === "bee" ? /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(code) : /^[a-z]{2,4}$/i.test(code);
+}
+
 export interface SmsCountryOption {
   id: number;
   name: string;
@@ -113,5 +122,6 @@ export interface SmsProviderPort {
     verificationType: SmsVerificationType,
     query?: HeroSmsOffersQuery,
   ): Promise<{ data: unknown; meta?: unknown }>;
+  listServices(): Promise<SmsServiceOption[]>;
   listCountries?(): Promise<SmsCountryOption[]>;
 }

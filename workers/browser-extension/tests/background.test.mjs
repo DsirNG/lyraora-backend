@@ -247,3 +247,40 @@ test("reports cookie, permission, and submission progress to the originating Din
     profile: { nickname: "测试公众号", avatarUrl: "https://wx.qlogo.cn/mmhead/test/0" },
   });
 });
+
+test("Toutiao checks the current creator account on every probe and before drafting", async (context) => {
+  const previous = { chrome: globalThis.chrome, fetch: globalThis.fetch };
+  context.after(() => Object.assign(globalThis, previous));
+  let listener;
+  let signedIn = true;
+  let probes = 0;
+  const cache = { toutiao: { authenticated: false, checkedAt: Date.now() } };
+  const passive = { addListener() {} };
+  globalThis.chrome = {
+    runtime: { onMessage: { addListener(fn) { listener = fn; } } },
+    cookies: { onChanged: passive, getAll: async () => [] },
+    tabs: { onUpdated: passive },
+    alarms: { onAlarm: passive },
+    storage: { local: { get: async (key) => ({ [key]: cache }), set: async () => {} } },
+  };
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "https://mp.toutiao.com/mp/agw/media/get_media_info");
+    assert.equal(options.credentials, "include");
+    assert.equal(options.cache, "no-store");
+    probes++;
+    return Response.json({ data: { user: signedIn ? { id: "1234", screen_name: "Creator" } : { id: "0" } } });
+  };
+  await import("../background.js?test=toutiao");
+  const send = (message) => new Promise((resolve) => {
+    listener(message, { url: "https://www.lyraora.com/workspace/blog-manage" }, resolve);
+  });
+  const check = () => send({ type: "CHECK_LOCAL_AUTH", platforms: ["toutiao"] });
+  const first = (await check()).platforms.toutiao;
+  assert.equal(first.authenticated, true);
+  assert.equal(first.nickname, "Creator");
+  signedIn = false;
+  assert.equal((await check()).platforms.toutiao.authenticated, false);
+  const result = await send({ type: "LOCAL_SYNC_ARTICLE", platform: "toutiao", article: {}, mode: "draft" });
+  assert.equal(result.errorCode, "LOCAL_SESSION_MISSING");
+  assert.equal(probes, 3);
+});

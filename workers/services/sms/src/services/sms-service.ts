@@ -6,6 +6,7 @@ import {
 } from "@dinqor/herosms-client";
 import { BeeSmsError, BEE_CAPABILITIES } from "@dinqor/beesms-client";
 import {
+  isSmsServiceCode,
   SMS_PROVIDERS,
   SMS_RENT_DURATIONS,
   SMS_VERIFICATION_TYPES,
@@ -41,7 +42,6 @@ export function chargeMilliPoints(usd: number, markupPercent = 0): number {
   return Math.ceil((base * (100 + markupPercent)) / 100);
 }
 
-const SERVICE_CODE = /^[a-zA-Z]{2,4}$/;
 const OPERATOR_CSV = /^[a-zA-Z0-9!_]{2,}(,[a-zA-Z0-9!_]{2,}){0,19}$/;
 const PHONE_EXCEPTION = /^[0-9]{4,7}(,[0-9]{4,7}){0,19}$/;
 const FINAL_STATUSES = new Set([6, 8, 10]);
@@ -101,6 +101,7 @@ function mapBeeError(error: BeeSmsError): SmsError {
     case "WRONG_MAX_PRICE":
       return new SmsError(422, "当前号码价格已上涨，请重新查询报价");
     case "BAD_SERVICE":
+      return new SmsError(422, "Bee-SMS 不支持该服务，请刷新服务列表后重新选择");
     case "UNPROCESSABLE_ENTITY":
     case "INVALID_COUNTRY":
       return new SmsError(422, "接码参数不正确");
@@ -124,10 +125,10 @@ function parseVerificationType(value: unknown): SmsVerificationType | undefined 
   return value as SmsVerificationType;
 }
 
-function parseBuyInput(input: unknown): BuyActivationInput {
+function parseBuyInput(input: unknown, provider: SmsProviderName): BuyActivationInput {
   if (!isRecord(input)) throw new SmsError(400, "接码参数不正确");
   const service = typeof input.service === "string" ? input.service.trim() : "";
-  if (!SERVICE_CODE.test(service)) throw new SmsError(400, "接码参数不正确");
+  if (!isSmsServiceCode(provider, service)) throw new SmsError(400, "接码参数不正确");
   const country = input.country;
   if (typeof country !== "number" || !Number.isInteger(country) || country < 0 || country > 999) {
     throw new SmsError(400, "接码参数不正确");
@@ -334,6 +335,17 @@ export class SmsService {
     return this.call(() => this.providerFor(providerName).getOffers(type, query));
   }
 
+  async services(providerName: SmsProviderName) {
+    this.requireProviderEnabled(providerName);
+    const rows = await this.call(() => this.providerFor(providerName).listServices());
+    const names = new Map<string, string>();
+    for (const row of rows) {
+      const code = row.code.trim().toLowerCase();
+      if (isSmsServiceCode(providerName, code) && row.name.trim()) names.set(code, row.name.trim());
+    }
+    return { data: Array.from(names, ([code, name]) => ({ code, name })) };
+  }
+
   async countries(providerName: SmsProviderName = "herosms") {
     this.requireProviderEnabled(providerName);
     const port = this.providerFor(providerName);
@@ -387,7 +399,7 @@ export class SmsService {
   async buy(userId: number, input: unknown): Promise<SmsActivationRecord[]> {
     const providerName = parseProvider(isRecord(input) ? input.provider : undefined);
     this.requireProviderEnabled(providerName);
-    const parsed = parseBuyInput(input);
+    const parsed = parseBuyInput(input, providerName);
     if (providerName === "bee") {
       if (parsed.duration !== undefined) throw new SmsError(422, "该线路暂不支持租号，请选择普通接码");
       if (parsed.verificationType && parsed.verificationType !== "sms") {
@@ -490,6 +502,7 @@ export class SmsService {
   async finish(userId: number, id: string): Promise<SmsActivationRecord> {
     const record = await this.requireOwned(userId, id);
     if (record.status === 8) throw new SmsError(409, "订单已取消");
+    if (!record.otpReceivedAt && !record.smsCode) throw new SmsError(409, "尚未收到验证码，请取消订单或等待到期");
     if (record.provider !== "bee" || record.status !== 6) {
       await this.call(() => this.providerFor(record.provider).finishActivation(id));
     }
@@ -506,6 +519,8 @@ export class SmsService {
     }
     if (FINAL_STATUSES.has(record.status) || record.otpReceivedAt || record.smsCode)
       throw new SmsError(409, "订单无法取消");
+    if (record.provider === "bee" && Date.now() < Date.parse(record.createdAt) + 30_000)
+      throw new SmsError(409, "Bee-SMS 取号满 30 秒后才可取消");
     await this.call(() => this.providerFor(record.provider).cancelActivation(id));
     const now = new Date().toISOString();
     await this.repo.update(id, { status: 8, providerStatus: "STATUS_CANCEL" }, now);
@@ -624,11 +639,15 @@ export class SmsService {
     if (!FINAL_STATUSES.has(record.status)) throw new SmsError(409, "订单尚未结束");
     const charge = await this.extend(record, input, duration, "reactivate");
     if (!charge) return record;
-    const status = await this.call(() => this.providerFor(record.provider).getStatus(id));
     const now = new Date().toISOString();
-    if (duration !== undefined) {
-      await this.repo.update(id, { durationHours: duration, subtype: 2 }, now);
-    }
+    const timing = {
+      activationTime: now,
+      expiresAt: null,
+      durationHours: duration ?? null,
+      subtype: duration !== undefined ? 2 : 1,
+    };
+    await this.repo.update(id, timing, now);
+    const status = await this.call(() => this.providerFor(record.provider).getStatus(id));
     return this.applyStatus(
       {
         ...record,
@@ -637,8 +656,7 @@ export class SmsService {
         smsText: "",
         otpReceivedAt: null,
         status: 4,
-        durationHours: duration ?? record.durationHours,
-        subtype: duration !== undefined ? 2 : record.subtype,
+        ...timing,
       },
       status,
     );
@@ -659,9 +677,11 @@ export class SmsService {
     if (!(await this.extend(record, input, duration, "prolong"))) return record;
     const now = new Date().toISOString();
     const durationHours = (record.durationHours ?? 0) + duration;
-    await this.repo.update(id, { durationHours, subtype: 2 }, now);
+    const expiry = Date.parse(record.expiresAt ?? "");
+    const expiresAt = Number.isFinite(expiry) ? new Date(expiry + duration * 3600000).toISOString() : null;
+    await this.repo.update(id, { durationHours, subtype: 2, expiresAt }, now);
     const status = await this.call(() => this.providerFor(record.provider).getStatus(id));
-    return this.applyStatus({ ...record, durationHours, subtype: 2 }, status);
+    return this.applyStatus({ ...record, durationHours, subtype: 2, expiresAt }, status);
   }
 
   async prolongHistory(userId: number, id: string) {

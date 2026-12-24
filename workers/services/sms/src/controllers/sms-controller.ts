@@ -1,12 +1,11 @@
 import { apiError, jsonResponse } from "@dinqor/worker-runtime";
-import { SMS_PROVIDERS, SMS_VERIFICATION_TYPES, type SmsProviderName } from "../interfaces/sms.js";
+import { isSmsServiceCode, SMS_PROVIDERS, SMS_VERIFICATION_TYPES, type SmsProviderName } from "../interfaces/sms.js";
 import { SmsError } from "../services/sms-error.js";
 import type { SmsService } from "../services/sms-service.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const USER_ID = /^[1-9]\d{0,17}$/;
 const ACTIVATION_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const SERVICE_CODE = /^[a-zA-Z]{2,4}$/;
 
 function success(data: unknown): Response {
   return jsonResponse({ code: 200, message: "success", data });
@@ -104,11 +103,12 @@ function parseOffersQuery(url: URL): {
   if (verificationType && !(SMS_VERIFICATION_TYPES as readonly string[]).includes(verificationType)) {
     throw new SmsError(400, "接码参数不正确");
   }
+  const provider = parseProviderQuery(url);
   const servicesRaw = url.searchParams.get("services");
   let services: string[] | undefined;
   if (servicesRaw) {
     services = servicesRaw.split(",").map((item) => item.trim()).filter(Boolean);
-    if (services.length === 0 || services.length > 20 || services.some((item) => !SERVICE_CODE.test(item))) {
+    if (services.length === 0 || services.length > 20 || services.some((item) => !isSmsServiceCode(provider, item))) {
       throw new SmsError(400, "接码参数不正确");
     }
   }
@@ -129,7 +129,7 @@ function parseOffersQuery(url: URL): {
     ...(verificationType ? { verificationType } : {}),
     ...(services ? { services } : {}),
     ...(countries ? { countries } : {}),
-    provider: parseProviderQuery(url),
+    provider,
   };
 }
 
@@ -184,6 +184,9 @@ async function routeScoped(
       ...(query.services ? { services: query.services } : {}),
       ...(query.countries ? { countries: query.countries } : {}),
     }, query.provider));
+  }
+  if (method === "GET" && suffix === "/services") {
+    return success(await service.services(parseProviderQuery(url)));
   }
   if (method === "GET" && suffix === "/countries") {
     return success(await service.countries(parseProviderQuery(url)));

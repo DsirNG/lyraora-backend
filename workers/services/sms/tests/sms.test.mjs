@@ -632,6 +632,12 @@ test("Bee pre-code cancel calls setStatus 8 and refunds, plus markup pricing set
     assert.equal(buy.status, 200);
     const rec = (await buy.json()).data.data[0];
     assert.equal(rec.costMilli, 38500);
+    const path = `/api/sms/activations/${rec.id}`;
+    assert.equal((await worker.fetch(userRequest(path, { method: "DELETE" }), env)).status, 409);
+    assert.equal((await worker.fetch(userRequest(path + "/finish", { method: "POST" }), env)).status, 409);
+    assert.equal(cancels, 0);
+    await env.DB.prepare("UPDATE sms_activation SET created_at=? WHERE id=?")
+      .bind(new Date(Date.now() - 31000).toISOString(), rec.id).run();
 
     const cancel = await worker.fetch(userRequest(`/api/sms/activations/${rec.id}`, { method: "DELETE" }), env);
     assert.equal(cancel.status, 200);
@@ -747,3 +753,81 @@ test("HeroSMS baseUrl tolerates /api/v1 or handler path suffixes for both REST a
     }
   }
 });
+
+test("provider directories, legacy Bee OpenAI quotes and purchases use the native service code", async (t) => {
+  const env = beeEnv();
+  t.after(() => closeEnvironment(env));
+  const bee = { code: "openai", name: "OpenAI/ChatGPT" };
+  const hero = { code: "dr", name: "OpenAI" };
+  let supported = true;
+  await withFetch((url) => {
+    const q = new URL(url).searchParams;
+    if (q.get("action") === "getCountries") return json({ 41: { eng: "Cameroon" } });
+    if (q.get("action") === "getServicesList") {
+      const services = isBeeUrl(url) ? (supported ? [bee, { code: "m2w", name: "Mail2World" }] : []) : [hero];
+      return json({ status: "success", services });
+    }
+    assert.equal(q.get("service"), "openai");
+    if (q.get("action") === "getPrices") return json({ 187: { openai: { cost: 0.2, count: 8 } } });
+    assert.equal(q.get("action"), "getNumberV2");
+    return json({ activationId: "123", phoneNumber: "5550100", activationCost: 0.2, currency: 840, countryCode: 187 });
+  }, async () => {
+    const get = (path) => worker.fetch(userRequest("/api/sms/" + path), env);
+    assert.equal((await worker.fetch(userRequest("/api/sms/services", { userId: null }), env)).status, 401);
+    assert.equal((await (await get("countries?provider=herosms")).json()).data.data[0].id, 41);
+    assert.deepEqual((await (await get("services?provider=herosms")).json()).data.data, [hero]);
+    assert.deepEqual((await (await get("services?provider=bee")).json()).data.data, [bee, { code: "m2w", name: "Mail2World" }]);
+    for (const code of ["dr", "openai"]) {
+      const response = await get("offers?verificationType=sms&provider=bee&services=" + code);
+      assert.equal(response.status, 200);
+      assert.deepEqual((await response.json()).data.data, [{ country: 187, service: "openai", price: 0.2, count: 8 }]);
+    }
+    assert.equal((await get("offers?provider=herosms&services=openai")).status, 400);
+    assert.equal((await get("offers?provider=bee&services=a%26b")).status, 400);
+    const buy = await worker.fetch(userRequest("/api/sms/activations", {
+      method: "POST", body: { provider: "bee", requestId: crypto.randomUUID(), maxPrice: 0.2, service: "openai", country: 187 },
+    }), env);
+    assert.equal(buy.status, 200);
+    assert.equal((await buy.json()).data.data[0].service, "openai");
+    supported = false;
+    assert.deepEqual((await (await get("offers?provider=bee&services=dr")).json()).data.data, []);
+  });
+});
+
+for (const provider of ["bee", "herosms"]) {
+  test(provider + " background expiry refunds exactly once after provider confirmation", async t => {
+    const refunds = [];
+    const env = beeEnv({}, async request => {
+      refunds.push((await request.json()).refund);
+      return json({ code: 200 });
+    });
+    t.after(() => closeEnvironment(env));
+    const expiredAt = new Date(Date.now() - 60000).toISOString();
+    // The settings fixture only wraps fetch. Run cron with the same persisted admin settings.
+    const cron = workerWithAdminSettings({ fetch: (_, resolved) => rawWorker.scheduled({}, resolved) }, "sms");
+    let confirmed = false;
+    await withFetch(url => {
+      const action = new URL(url).searchParams.get("action");
+      if (action === "getStatus") return text(confirmed ? "STATUS_CANCEL" : "STATUS_WAIT_CODE");
+      if (action === "getNumberV2") return json({
+        activationId: "2541517119212500042", phoneNumber: "14155550001", activationCost: 0.5,
+        currency: 840, countryCode: 187, countryPhoneCode: 1, activationEndTime: expiredAt,
+      });
+      return json({data: [{ id: "123", phone: "14155550001", price: 0.5, status: 4, expiredAt }]});
+    }, async () => {
+      const response = await worker.fetch(userRequest("/api/sms/activations", {
+        method: "POST", body: { provider, requestId: "expiry-" + provider, maxPrice: 0.5, service: "tg", country: 187 },
+      }), env);
+      assert.equal(response.status, 200);
+      const order = (await response.json()).data.data[0];
+      assert.equal(order.expiresAt, expiredAt);
+      await cron.fetch(null, env);
+      assert.deepEqual(refunds, [null]);
+      confirmed = true;
+      await env.DB.prepare("UPDATE sms_activation SET next_check=NULL WHERE id=?").bind(order.id).run();
+      await cron.fetch(null, env);
+      await cron.fetch(null, env);
+      assert.deepEqual(refunds, [null, order.costMilli]);
+    });
+  });
+}

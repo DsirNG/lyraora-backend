@@ -128,7 +128,9 @@ export class D1SmsMapper implements SmsRepository {
       .all<{ user_id: number; id: string }>();
     for (const row of rows.results ?? []) {
       await this.db
-        .prepare("UPDATE sms_activation SET next_check=datetime('now','+15 minutes') WHERE id=?")
+        .prepare(`UPDATE sms_activation SET next_check=CASE
+          WHEN datetime(expires_at)>CURRENT_TIMESTAMP THEN min(datetime(expires_at),datetime('now','+15 minutes'))
+          ELSE datetime('now','+5 minutes') END WHERE id=?`)
         .bind(row.id)
         .run();
     }
