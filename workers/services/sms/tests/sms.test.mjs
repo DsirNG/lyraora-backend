@@ -718,3 +718,32 @@ test("Bee offers, countries and admin provider test endpoints", async (t) => {
     assert.deepEqual((await tested.json()).data, { provider: "bee", ok: true, balanceUsd: 56.32 });
   });
 });
+
+
+test("HeroSMS baseUrl tolerates /api/v1 or handler path suffixes for both REST and legacy calls", async () => {
+  for (const suffix of ["/api/v1", "/stubs/handler_api.php", ""]) {
+    const env = makeEnvironment({ HERO_SMS_BASE_URL: `https://hero-sms.example${suffix}` });
+    try {
+      await withFetch((url, init) => {
+      if (url === "https://hero-sms.example/api/v1/activations" && (init.method ?? "GET") === "POST") {
+        return json({ data: [{ id: "9001", status: 4, phone: "79990001", service: "tg", country: 2, price: 0.2 }] });
+      }
+      if (url.startsWith("https://hero-sms.example/stubs/handler_api.php?")) {
+        return text("STATUS_OK:556677");
+      }
+      throw new Error(`Unexpected URL for baseUrl suffix ${suffix}: ${url}`);
+    }, async () => {
+      const buy = await worker.fetch(userRequest("/api/sms/activations", {
+        method: "POST",
+        body: { requestId: crypto.randomUUID(), maxPrice: 1, service: "tg", country: 2 },
+      }), env);
+      assert.equal(buy.status, 200);
+      const polled = await worker.fetch(userRequest("/api/sms/activations/9001"), env);
+      assert.equal(polled.status, 200);
+      assert.equal((await polled.json()).data.smsCode, "556677");
+      });
+    } finally {
+      closeEnvironment(env);
+    }
+  }
+});

@@ -17,9 +17,10 @@ const envFilePath = resolve(workspace, ".deploy.env");
 
 // Split-account production topology:
 // - "dinqor" (default Wrangler profile): core, agent, payment, gateway
-// - "dinqor-web" (Wrangler profile "aural-target"): platform-integration, content-automation, bloghtml-preview, sms
+// - "dinqor-web" (Wrangler profile "aural-target"): platform-integration, content-automation, bloghtml-preview
+// - "sculta" (Wrangler profile "sms-deploy"): sms (overridable via CF_SCULTA_PROFILE)
 const ACCOUNT_TARGETS = {
-  sculta: { envAccountKey: "CF_SCULTA_ACCOUNT_ID", envNameKey: "CF_SCULTA_ACCOUNT_NAME", defaultName: "sculta", profile: null },
+  sculta: { envAccountKey: "CF_SCULTA_ACCOUNT_ID", envNameKey: "CF_SCULTA_ACCOUNT_NAME", defaultName: "sculta", profile: "sms-deploy" },
   dinqor: { envAccountKey: "CLOUDFLARE_ACCOUNT_ID", envNameKey: "CF_WORKERS_ACCOUNT_NAME", defaultName: "dinqor", profile: null },
   "dinqor-web": { envAccountKey: "CF_WEB_ACCOUNT_ID", envNameKey: "CF_WEB_ACCOUNT_NAME", defaultName: "dinqor-web", profile: "aural-target" },
 };

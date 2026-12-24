@@ -198,7 +198,11 @@ function buildQuery(params: Record<string, unknown>): string {
 
 function normalizeBaseUrl(baseUrl: string | undefined): string {
   const raw = (baseUrl ?? DEFAULT_BASE_URL).trim() || DEFAULT_BASE_URL;
-  return raw.replace(/\/+$/, "");
+  return raw
+    .replace(/\/+$/, "")
+    .replace(/\/api\/v1$/i, "")
+    .replace(/\/stubs\/handler_api\.php$/i, "")
+    .replace(/\/+$/, "");
 }
 
 export class HeroSmsClient {
