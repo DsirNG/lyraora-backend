@@ -202,3 +202,24 @@ to the active source; rollback of the Worker can keep both partial indexes.
 Verify idx_agent_compaction_lookup and idx_agent_delivery_lookup. Rehearse again
 on empty staging with 33 migrations and recalculate restore costs before cutover.
 Never apply this directly to the sealed destination.
+
+## 0036 — In-turn instructions
+
+Apply `0036_agent_steering.sql` to the Agent D1 before rolling out the Agent Worker,
+then release the web client. The partial unique index protects retries by conversation,
+run and instruction key. No backfill or new binding is required. Drain old executors
+before enabling the new client, since older executors cannot process the new messages.
+
+Authenticated `POST /api/agent/conversations/{id}/messages?steer=1` accepts
+`{ "runVersion": 3, "clientTurnId": "client_update_001", "instruction": "Use a shorter title" }`.
+Send plain text (up to 2,000 UTF-16 code units, 12 instructions per run). Reuse the
+same key when retrying a lost acknowledgement. A successful response contains
+`{ id, runVersion }`. It acknowledges storage only. A 409 means the instruction
+could not be accepted, including stale runs, approval flows and exhausted limits.
+Never redirect a rejected update to another run.
+
+The replayable `steering_applied` event carries `{ runVersion, messageId, updates }`.
+Each update contains its durable message ID, invocation ID and user text so other tabs can reconcile by ID.
+Discard provisional answer text and reset delta offsets at this boundary. Keep
+completed tool results. Running tools can finish before the next planning pass.
+Stopping a run remains a separate operation.

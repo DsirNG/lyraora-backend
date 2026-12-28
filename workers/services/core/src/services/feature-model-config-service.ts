@@ -130,6 +130,7 @@ export class FeatureModelConfigService {
           }
         }
         cleaned.push({
+        reasoningEfforts: item.reasoningEfforts,
           model,
           label: item.label?.trim() ? item.label.trim().slice(0, 60) : model,
           isDefault: Boolean(item.isDefault),

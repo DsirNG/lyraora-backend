@@ -245,3 +245,21 @@ test("load_tools throws recoverable AgentToolExecutionError with available tools
     (err) => err.name === "AgentToolExecutionError" && err.code === "INVALID_ARGUMENTS",
   );
 });
+test("only a complete current PPTX satisfies a single native download plan", () => {
+  const ledger = new DeliveryLedger();
+  ledger.require({sandboxFiles:1});
+  const file = {id:7,size:12000,name:"presentation-abc-v2.pptx",url:"https://files.test/7",
+    contentType:"application/vnd.openxmlformats-officedocument.presentationml.presentation"};
+  for (const invalid of [null,{...file,size:0},{...file,url:""},{...file,contentType:"image/png"},
+    {...file,name:"presentation-abc-v1.pptx"},{...file,name:"presentation-xyz-v2.pptx"}]) {
+    ledger.confirmNativePresentation("abc",2,invalid);
+    assert.equal(ledger.pending,true);
+  }
+  ledger.confirmNativePresentation("abc",2,file);
+  assert.equal(new DeliveryLedger(ledger.snapshot()).pending,false);
+  const multi = new DeliveryLedger();
+  multi.require({sandboxFiles:2});
+  multi.confirmNativePresentation("abc",2,file);
+  assert.equal(multi.pending,true);
+  assert.deepEqual(multi.snapshot().attachments,[]);
+});

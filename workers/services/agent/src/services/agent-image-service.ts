@@ -93,6 +93,10 @@ export class AgentImageService {
 
   batchCount(input: unknown): number { return imageBatchCount(input, this.maxBatchCount); }
 
+  readPresentationArt(userId: number, assetId: number, signal: AbortSignal) {
+    return this.media.readOwned(userId, assetId, signal);
+  }
+
   async generate(userId: number, conversationId: number, runVersion: number, input: unknown,
     onPreview?: (preview: AgentImagePreview) => Promise<void>,
     ensureActive: () => Promise<void> = async () => {}) {

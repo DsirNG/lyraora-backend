@@ -32,6 +32,15 @@ export function parseElements(value: unknown): PresentationElement[] {
     for (const [key, min, max] of [["fontSize", 8, 160], ["strokeWidth", 0, 30], ["radius", 0, 360], ["opacity", 0, 1]] as const) {
       if (item[key] !== undefined) result[key] = number(item[key], min, max);
     }
+    if (item.gradient !== undefined) {
+      if (!Array.isArray(item.gradient) || item.gradient.length !== 2) return invalid();
+      result.gradient = [sceneColor(item.gradient[0]), sceneColor(item.gradient[1])];
+    }
+    if (item.gradientAngle !== undefined) result.gradientAngle = number(item.gradientAngle, 0, 360);
+    if (item.shadow !== undefined) {
+      if (typeof item.shadow !== "boolean") return invalid();
+      result.shadow = item.shadow;
+    }
     for (const [key, limit] of [["text", 4000], ["svg", 32000], ["alt", 300]] as const) {
       if (item[key] !== undefined) {
         if (typeof item[key] !== "string" || item[key].length > limit || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(item[key])) return invalid();

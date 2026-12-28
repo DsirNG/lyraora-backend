@@ -1,3 +1,4 @@
+import { currentInstructions } from "./agent-steering-sql.js";
 import type { D1Binding } from "@dinqor/worker-runtime";
 import type {
   AgentApprovalDecision,
@@ -37,7 +38,7 @@ export class D1AgentToolApprovalMapper implements AgentToolApprovalRepository {
         )
         SELECT ?, ?, ?, ?, ?, 'WAITING_APPROVAL', ?
         WHERE EXISTS (SELECT 1 FROM agent_conversation WHERE id = ? AND user_id = ? AND run_version = ?
-          AND status = 'running' AND cancel_requested = 0 AND run_lease_owner IS ?)
+          AND status = 'running' AND cancel_requested = 0 AND run_lease_owner IS ? AND ${currentInstructions()})
         RETURNING id
       `).bind(input.conversationId, input.runVersion, input.invocationId, input.toolName, input.argumentsJson,
         token, input.conversationId, input.userId, input.runVersion, input.leaseOwner ?? null),

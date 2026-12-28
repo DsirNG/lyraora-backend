@@ -83,10 +83,10 @@ function createDb(role = "ADMIN") {
         async run() {
           if (sql.startsWith("INSERT INTO feature_model_config")) {
             const [featureKey, enabled, primaryProviderId, primaryModel, primaryApiStyle,
-              fallbackProviderId, fallbackModel, fallbackApiStyle] = values;
+              fallbackProviderId, fallbackModel, fallbackApiStyle, selectableModelsJson] = values;
             configs.set(featureKey, {
               featureKey, enabled, primaryProviderId, primaryModel, primaryApiStyle,
-              fallbackProviderId, fallbackModel, fallbackApiStyle, updatedAt: "2026-10-10T00:00:00.000Z",
+              fallbackProviderId, fallbackModel, fallbackApiStyle, selectableModelsJson, updatedAt: "2026-10-10T00:00:00.000Z",
             });
             return { success: true, meta: { changes: 1 } };
           }
@@ -517,4 +517,31 @@ test("WeChat environment updates require admin, validate enum, and preserve the 
   assert.equal(response.status, 400);
   response = await coreWorker.fetch(await put({ appId: "wx-test", envVersion: "trial" }), env("USER"));
   assert.equal(response.status, 403);
+});
+
+test("per-model effort overrides survive admin save and reach the active candidate and catalog", async () => {
+  const environment = env();
+  const created = await coreWorker.fetch(await request("/api/admin/model-providers", {
+    method: "POST", body: {name:"Provider", vendor:"openai_compatible", baseUrl:"https://models.example/v1", apiKey:"test-key"},
+  }), environment);
+  const primaryProviderId = (await created.json()).data.id;
+  const save = async reasoningEfforts => coreWorker.fetch(await request("/api/admin/feature-model-configs/agent", {
+    method:"PUT", body:{enabled:true, primaryProviderId, primaryModel:"custom", primaryApiStyle:"RESPONSES",
+      selectableModels:[
+        {model:"custom",primaryProviderId,reasoningEfforts},
+        {model:"gpt-6-luna",primaryProviderId},
+        {model:"gpt-6.3-astra",primaryProviderId,primaryApiStyle:"CHAT_COMPLETIONS"},
+      ]},
+  }),environment);
+  assert.equal((await save(["ultra"])).status,400);
+  assert.equal((await save(["high","high"])).status,400);
+  const saved = await save(["low","max"]);
+  assert.equal(saved.status,200);
+  assert.deepEqual((await saved.json()).data.selectableModels[0].reasoningEfforts,["low","max"]);
+  const response = await coreWorker.fetch(new Request("https://core.test/internal/agent/model-config", {
+    method:"POST", headers:{"content-type":"application/json","x-dinqor-service-token":serviceToken}, body:"{}",
+  }),environment);
+  const {availableModels,candidates} = await response.json();
+  assert.deepEqual(availableModels.map(m=>m.reasoningEfforts.length),[2,6,4]);
+  assert.deepEqual(candidates[0].reasoningEfforts,["low","max"]);
 });

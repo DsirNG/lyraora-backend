@@ -28,6 +28,10 @@
       "types": "./src/agent-topology.ts",
       "default": "./src/agent-topology.ts"
     },
+    "./reasoning": {
+      "types": "./src/reasoning.ts",
+      "default": "./src/reasoning.ts"
+    },
     "./settings": {
       "types": "./src/settings.ts",
       "default": "./src/settings.ts"

@@ -20,7 +20,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "gateway",
     "inheritsSharedSettings": false,
-    "publicRouteCount": 425,
+    "publicRouteCount": 431,
     "routePrefixes": [],
     "sampleRoutes": []
   },
@@ -40,7 +40,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "core",
     "inheritsSharedSettings": true,
-    "publicRouteCount": 110,
+    "publicRouteCount": 115,
     "routePrefixes": [
       "/api/admin/billing",
       "/api/admin/cloud-credentials",
@@ -48,6 +48,7 @@ export const SERVICE_CATALOG =
       "/api/admin/model-providers",
       "/api/admin/notifications",
       "/api/admin/operations",
+      "/api/admin/quick-links",
       "/api/admin/runtime-settings",
       "/api/admin/services",
       "/api/admin/settings",
@@ -59,6 +60,7 @@ export const SERVICE_CATALOG =
       "/api/payment-handoffs",
       "/api/points",
       "/api/profile",
+      "/api/quick-links",
       "/api/recitations"
     ],
     "sampleRoutes": [
@@ -133,7 +135,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "agent",
     "inheritsSharedSettings": true,
-    "publicRouteCount": 106,
+    "publicRouteCount": 107,
     "routePrefixes": [
       "/api/admin/agent-conversations",
       "/api/admin/agent-web-search",

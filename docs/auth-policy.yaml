@@ -390,6 +390,12 @@ explicit_public_write:
 # ===================== 6. 公开 GET 列表（access=public + identity_mode=optional） =====================
 # 语义：匿名可访问，但带 Token 时仍解析身份（保留 trySetUserContext 语义）。
 public_get:
+  - id: quick-links-list
+    match: {method: GET, path: /api/quick-links}
+    owner: core
+    access: public
+    identity_mode: none
+    note: "公共便捷网站入口目录，仅返回管理员已启用的站点。"
   - id: agent-config-read
     match: {method: GET, path: /api/agent/config}
     owner: agent
@@ -635,6 +641,10 @@ protected:
   - id: agent-model-export
     match: {method: POST, path: /api/agent/models/export}
     owner: agent
+  - id: agent-speech-transcribe
+    match: {method: POST, path: /api/agent/speech/transcribe}
+    owner: agent
+    note: "语音听写录音上传与转写接口，要求登录用户鉴权。"
   - id: agent-conversation-create
     match: {method: POST, path: /api/agent/conversations}
     owner: agent

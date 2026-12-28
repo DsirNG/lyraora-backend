@@ -1,8 +1,72 @@
 /** The workspace and the next model turn read the same durable tool event families.
  * Never turn a missing or uncertain external receipt into a successful action. */
 export const TOOL_RESULT_EVENTS = ["tool_result", "tool_end", "tool_error", "tool_unknown"] as const;
+export const PRESENTATION_DECK_TOOLS = new Set([
+  "create_presentation", "get_presentation", "revise_presentation_slide", "retry_presentation",
+]);
+const ACTIVE_PRESENTATION_STATUSES = new Set(["queued", "rendering", "uploading"]);
 const record = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === "object" && !Array.isArray(value));
+
+/** Strip full slide element trees, asset catalogs and expiring file URLs from durable/historical model receipts. */
+export function compactPresentationResult(value: unknown): unknown {
+  if (!record(value) || typeof value.id !== "string" || (!record(value.deck) && !record(value.files) && !Array.isArray(value.assets))) {
+    return value;
+  }
+  const next: Record<string, unknown> = { ...value };
+  delete next.assets;
+  delete next.history;
+  if (record(value.deck)) {
+    if (typeof value.deck.title === "string") next.title = value.deck.title.slice(0, 120);
+    if (typeof value.deck.theme === "string") next.theme = value.deck.theme;
+    if (Array.isArray(value.deck.slides)) {
+      next.slideCount = value.deck.slides.length;
+      next.slides = value.deck.slides.slice(0, 20).map((slide, slideIndex) => record(slide) ? {
+        slideIndex,
+        ...(typeof slide.layout === "string" ? { layout: slide.layout } : {}),
+        ...(typeof slide.title === "string" ? { title: slide.title.slice(0, 100) } : {}),
+      } : { slideIndex });
+    }
+    delete next.deck;
+  }
+  if (record(value.files)) {
+    next.files = {
+      pptxReady: Boolean(value.files.pptx),
+      previewCount: Array.isArray(value.files.previews) ? value.files.previews.length : 0,
+    };
+  }
+  return next;
+}
+
+/** Project live presentation tool outputs for the model while keeping full UI event payloads intact. */
+export function projectPresentationObservation(
+  tool: string,
+  value: unknown,
+  options?: { includeDeck?: boolean },
+): unknown {
+  if (!PRESENTATION_DECK_TOOLS.has(tool) || !record(value)) return value;
+  if (options?.includeDeck) {
+    const full: Record<string, unknown> = { ...value };
+    delete full.assets;
+    delete full.history;
+    if (record(value.files)) {
+      full.files = {
+        pptxReady: Boolean(value.files.pptx),
+        previewCount: Array.isArray(value.files.previews) ? value.files.previews.length : 0,
+      };
+    }
+    return full;
+  }
+  const compact = compactPresentationResult(value);
+  if (tool === "get_presentation" && record(compact) && typeof compact.status === "string"
+      && ACTIVE_PRESENTATION_STATUSES.has(compact.status)) {
+    return {
+      ...compact,
+      pollHint: "Still rendering; pass waitMs: 20000 on the next get_presentation call to wait instead of rapid polling.",
+    };
+  }
+  return compact;
+}
 
 /** Newest first. An UNKNOWN receipt supersedes any earlier optimistic result for
  * that attempt, without hiding separate retries or unrelated legacy events. */
@@ -19,7 +83,13 @@ export function visibleToolEvents<T extends { eventType?: string; dataContent: s
 }
 
 export function projectToolEvent(type: string, payload: unknown): unknown {
-  if (!record(payload) || (type !== "tool_error" && type !== "tool_unknown")) return payload;
+  if (!record(payload)) return payload;
+  if (type !== "tool_error" && type !== "tool_unknown") {
+    if (typeof payload.tool === "string" && PRESENTATION_DECK_TOOLS.has(payload.tool) && record(payload.result)) {
+      return { ...payload, result: compactPresentationResult(payload.result) };
+    }
+    return payload;
+  }
   const result = record(payload.result) ? payload.result : {};
   return { ...payload, result: { ...result, ok: false,
     ...(payload.error ? { error: payload.error } : {}),
@@ -27,7 +97,25 @@ export function projectToolEvent(type: string, payload: unknown): unknown {
   } };
 }
 
-const fields = ["invocationId", "tool", "objective", "completed", "galleryId", "resolvedCount", "expectedCount", "partial", "id", "postId", "externalId", "assetId", "taskId", "planId", "seriesId",
+/** Queue recovery also sends confirmed results from the action journal. Only omit
+ * an exact, plain event copy; keep errors, other attempts and richer evidence. */
+export function historyWithoutRecoveredResults(history: unknown[], recovered?: unknown[]) {
+  if (!recovered?.length || !history.length) return history;
+  const confirmed = new Map<string, Record<string, unknown>>();
+  for (const row of recovered) {
+    if (record(row) && row.status === "SUCCEEDED" && !row.truncated && row.invocationId
+        && typeof row.invocationId === "string" && typeof row.tool === "string" && row.result != null) {
+      confirmed.set(row.invocationId, row);
+    }
+  }
+  return history.filter(event => {
+    if (!record(event) || typeof event.invocationId !== "string" || Object.keys(event).length !== 3) return true;
+    const row = confirmed.get(event.invocationId);
+    return !row || row.tool !== event.tool || JSON.stringify(row.result) !== JSON.stringify(event.result);
+  });
+}
+
+const fields = ["invocationId", "tool", "name", "objective", "completed", "model", "reasoning", "durationMs", "galleryId", "resolvedCount", "expectedCount", "partial", "id", "postId", "externalId", "assetId", "taskId", "planId", "seriesId",
   "approvalId", "approved", "requiresApproval", "pendingApproval", "attachmentId", "presentationId", "quizSessionId", "reminderId", "platform", "ok", "status", "deliveryStatus",
   "outcomeUnknown", "cancelled", "errorCode", "title", "error", "receiptNote", "url", "publicUrl"];
 

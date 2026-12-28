@@ -12,6 +12,9 @@ export function requestCost(call: AgentModelToolCall, asyncImages:boolean): numb
   const toolName = call.name;
   if (toolName === "read_project_file") return 4;
   if (toolName === "read_project_image") return 2;
+  // A PPT lookup can poll the task, then fetch up to 20 owner-scoped previews and call vision.
+  // Leave headroom for the final preview read after the renderer finishes a long revision.
+  if (toolName === "get_presentation") return 12;
   if (toolName === "run_python") {
     // Reserve owner lookup + staging per asset (or two inline read attempts),
     // one read per managed attachment, execution and a ZIP import + URL.

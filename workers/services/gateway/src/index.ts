@@ -469,7 +469,13 @@ async function applyCoarseRateLimit(
   dynamicConfig: GatewayDynamicConfig,
 ): Promise<Response | null> {
   const actor = identity?.userId || request.headers.get("cf-connecting-ip")?.trim() || "unknown";
-  const key = `${route.service}:${route.method}:${route.path}:${actor}`;
+  // Public media is one URL per image: a page of images must not share a single
+  // per-IP bucket, so each object gets its own bucket instead of the wildcard route.
+  const pathname = new URL(request.url).pathname;
+  const bucketPath = request.method === "GET" && pathname.startsWith("/api/public/blog/media/")
+    ? pathname
+    : route.path;
+  const key = `${route.service}:${route.method}:${bucketPath}:${actor}`;
 
   if (!checkSoftRateLimit(key, dynamicConfig.softRateLimitPerMinute)) {
     const limited = apiError(429, "请求过于频繁，请稍后再试");

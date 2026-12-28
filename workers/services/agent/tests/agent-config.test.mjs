@@ -80,6 +80,7 @@ test("GET /api/agent/config is publicly readable without authentication and defa
     assert.equal(response.headers.get("cache-control"), "no-store");
     const body = await response.json();
     assert.deepEqual(body.data, {
+      availableModels: [], defaultModel: null,
       approvalMode: "ask",
       chatEnabled: false,
       webChatEnabled: false,
@@ -148,6 +149,7 @@ test("User miniapp chat preference is per-user, defaults to off, and is gated by
     // Default for logged-in user 42: admin switch is on by default, user switch is off by default.
     let body = await (await agentWorker.fetch(configRequest("GET", "42"), env)).json();
     assert.deepEqual(body.data, {
+      availableModels: [], defaultModel: null,
       approvalMode: "ask",
       chatEnabled: false,
       webChatEnabled: false,
@@ -190,6 +192,7 @@ test("User miniapp chat preference is per-user, defaults to off, and is gated by
 
     body = await (await agentWorker.fetch(configRequest("GET", "42"), env)).json();
     assert.deepEqual(body.data, {
+      availableModels: [], defaultModel: null,
       approvalMode: "ask",
       chatEnabled: true,
       webChatEnabled: true,

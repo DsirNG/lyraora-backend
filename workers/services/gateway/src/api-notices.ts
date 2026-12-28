@@ -50,6 +50,10 @@ Agent 监控地址未全部确认，请核对服务注册表|Some Agent monitori
 消息 ID 无效|Invalid message ID
 对话已变化或包含工具执行记录，请刷新后使用分支编辑|The conversation changed or contains tool records. Refresh and edit in a new branch.
 轮次标识无效|Invalid turn identifier
+补充指令过长|Additional instructions are too long
+补充指令或轮次无效|Invalid instructions or turn
+当前轮次无法接收补充指令，请检查执行状态或稍后重新发送|This turn cannot accept instructions. Check its status or retry later.
+无法恢复本轮原始请求，请重新发送|Could not restore the original request. Please resend it.
 轮次无效|Invalid run version
 草稿请求缺少幂等标识|Missing draft request idempotency key
 系列计划请求缺少幂等标识|Missing series request idempotency key
@@ -180,6 +184,7 @@ PPT 修改内容过大|The slide revision is too large
 PPT 参数无效|Invalid presentation parameters
 PPT 请求格式无效|Invalid presentation request format
 PPT 服务暂不可用|The presentation service is temporarily unavailable
+当前 PPT 仅生成 JSON 与 PPTX 文件，未生成 PNG 预览|This presentation delivers JSON scenes and PPTX without PNG previews
 身份无效|Invalid identity
 PPT 标识无效|Invalid presentation ID
 PPT 渲染或质量检查失败，请精简文字后重试|Presentation rendering or validation failed. Shorten the slide text and retry
@@ -192,6 +197,21 @@ PPT 不存在|Presentation not found
 PPT 操作缺少请求标识|A request ID is required for this presentation action
 请求标识已被其他操作使用|This request ID was used for another action
 PPT 版本已更新，请刷新后操作|The presentation version has changed. Refresh before continuing
+PPT 版本已更新|The presentation version has changed
+PPT 版本未完成|This presentation version is not ready yet
+PPT 版本已更新或审稿图不完整|The presentation version has changed or some review images are missing
+PPT 审稿暂不可用|Presentation review is temporarily unavailable
+PPT 审稿参数无效|Invalid presentation review parameters
+PPT 审稿图不完整|Some presentation review images are missing
+PPT 审稿图格式无效|Invalid presentation review image format
+PPT 审稿图生成失败|Could not generate the presentation review images
+图表表达方式无效，请使用 line、columns、dot、bars、partition 或 auto|Invalid chart type. Choose line, columns, dot, bars, partition or auto
+分区图需要完整互斥的分项，百分比之和应为 100%。可改用 bars 或 dot 保留原值|A partition chart requires mutually exclusive parts of a whole. Percentages must total 100%. Use bars or dot to retain the original values
+时间点乱序、重复或间距不等，请用 columns 比较或用 canvas 按实际时间间距排点|The timestamps are out of order, duplicated or unevenly spaced. Use columns for comparison or canvas to plot the actual intervals
+chart.emphasis 请使用图表中唯一且完全匹配的 label，不强调时传空数组|Use exact, unique chart labels in chart.emphasis. Pass an empty array to highlight nothing
+指定 chart.display 或 chart.emphasis 请使用 layout=directed，已排版的 canvas 直接编辑元素|Use layout=directed for chart.display or chart.emphasis. Edit the elements of an existing canvas directly
+分区图需要 2 至 4 个完整分项，每项至少占 6%。请缩短标签或改用 canvas 自行排版|A partition chart needs 2 to 4 parts of a whole, each at least 6%. Shorten the labels or use canvas
+所选图表在本页无法完整显示，请缩短标题、标签和单位，或改用 canvas 自行排版|The chart does not fit on this slide. Shorten the title, labels and units or use canvas
 只有失败或取消的 PPT 可以重试|Only failed or cancelled presentations can be retried
 此版本重试次数已达上限，请修改页面后生成新版本|This version has reached its retry limit. Revise a page to create a new version
 请等待当前 PPT 完成或取消后修改|Wait for generation to finish or cancel it before editing
@@ -203,6 +223,18 @@ PPT 版本不存在|Presentation version not found
 PPT 参数必须是对象|Presentation parameters must be an object
 PPT 文字为空、过长或格式无效|Presentation text is empty, too long or invalid
 PPT 页面布局无效|Invalid slide layout
+lesson 版式需要 2 至 4 个 blocks，使用整套配色。自定义背景、图表或图示请用 canvas。|Lesson layouts require two to four blocks and use the deck palette. Use canvas for custom backgrounds, charts or diagrams.
+briefing 版式需要 2 至 4 个 blocks 与 1 至 3 个 stats|Briefing layout requires two to four blocks and one to three stats
+briefing 版式使用 blocks 和 stats，不接受 bullets 或 table|Briefing layout uses blocks and stats and does not accept bullets or table
+scorecard 版式需要 2 至 4 个 stats 与 2 至 4 个 blocks|Scorecard layout requires two to four stats and two to four blocks
+scorecard 版式使用 stats 和 blocks，不接受 bullets 或 table|Scorecard layout uses stats and blocks and does not accept bullets or table
+rail 版式需要 table（2 至 4 列、1 至 6 行）与 1 至 3 个 stats|Rail layout requires a table (two to four columns, one to six rows) and one to three stats
+rail 版式使用 table 和 stats，不接受 blocks 或 bullets|Rail layout uses table and stats and does not accept blocks or bullets
+flow 版式需要 3 至 4 个 blocks 与 2 至 3 条 bullets|Flow layout requires three to four blocks and two to three bullets
+flow 版式使用 blocks 和 bullets，不接受 stats 或 table|Flow layout uses blocks and bullets and does not accept stats or table
+architecture 版式需要 3 至 5 个 blocks|Architecture layout requires three to five blocks
+architecture 版式使用 blocks，不接受 bullets、stats 或 table|Architecture layout uses blocks and does not accept bullets, stats or table
+模型思考档位无效或重复|Invalid or duplicate reasoning effort levels
 PPT 页面内容超过布局容量|The slide content exceeds the layout capacity
 请将页面标题改写为70字内的清晰结论|Rewrite the slide title as a clear conclusion within 70 characters
 PPT 最多四个内容模块|A slide supports up to four content blocks
@@ -216,6 +248,8 @@ PPT 单页内容无法在页面与备注中完整保留，请拆分内容|The sl
 PPT 来源最多四条|Each slide supports up to four sources
 PPT 来源链接无效|Invalid presentation source URL
 PPT 需要 1 到 20 页|A presentation must contain 1 to 20 slides
+PPT 主题或页数无效|Invalid presentation theme or slide count
+标题过长，请缩短标题或使用 canvas 布局|Shorten the title or use the canvas layout
 PPT 语言或主题无效|Invalid presentation language or theme
 PPT 内容过大，请精简页面|The presentation is too large. Shorten the slides
 邮件服务返回的结果与本次请求不匹配|The mail service returned a result for a different request
@@ -1173,6 +1207,45 @@ AI 对话可选模型最多配置 20 个|At most 20 selectable chat models can b
 AI 对话模型接口风格必须为 RESPONSES 或 CHAT_COMPLETIONS|Chat model API style must be RESPONSES or CHAT_COMPLETIONS
 同一模型的第一供应商与第二供应商不能相同|Primary and secondary providers for the same model must be different
 模型名称无效|Invalid model name
+PPT 指标卡格式无效|Invalid presentation stat format
+hero 版式只接受 title、kicker、subtitle 和最多 3 条 bullets 元信息|Hero layouts accept only title, kicker, subtitle and up to 3 bullet lines of meta information
+hero 版式最多 3 条 bullets 元信息|Hero layouts allow at most 3 bullet lines of meta information
+agenda 版式需要 2 至 6 个 blocks（heading 章节名，body 说明）|Agenda layouts need 2 to 6 blocks (heading as chapter name, body as description)
+agenda 版式使用 blocks，不接受 bullets 或 stats|Agenda layouts use blocks and do not accept bullets or stats
+stats 版式需要 1 至 4 个 stats（label、value、可选 note）|Stats layouts need 1 to 4 stats (label, value and optional note)
+stats 版式使用 stats，不接受 blocks 或 bullets|Stats layouts use stats and do not accept blocks or bullets
+compare 版式需要恰好 2 个 blocks（左、右两栏）|Compare layouts need exactly 2 blocks (left and right columns)
+compare 版式使用 blocks，不接受 bullets 或 stats|Compare layouts use blocks and do not accept bullets or stats
+points 版式需要 2 至 5 个 blocks（heading 要点、body 说明）|Points layouts need 2 to 5 blocks (heading as the point, body as the explanation)
+points 版式使用 blocks，不接受 bullets 或 stats|Points layouts use blocks and do not accept bullets or stats
+quadrant 版式需要恰好 4 个 blocks（四个象限）|Quadrant layouts need exactly 4 blocks (one per quadrant)
+quadrant 版式使用 blocks，不接受 bullets 或 stats|Quadrant layouts use blocks and do not accept bullets or stats
+bars 版式需要 chart 且包含 2 至 8 个 points|Bars layouts need a chart with 2 to 8 points
+bars 版式使用 chart，不接受 blocks、bullets 或 stats|Bars layouts use chart and do not accept blocks, bullets or stats
+section 版式只接受 title、kicker 和 subtitle|Section layouts accept only title, kicker and subtitle
+quote 版式只接受 title（引文）、subtitle（出处）和 kicker|Quote layouts accept only title (the quote), subtitle (attribution) and kicker
+outro 版式只接受 title、kicker、subtitle 和最多 3 条 bullets 元信息|Outro layouts accept only title, kicker, subtitle and up to 3 bullet lines of meta information
+outro 版式最多 3 条 bullets 元信息|Outro layouts allow at most 3 bullet lines of meta information
+table 版式的 headers 需要 2 至 6 列|Table layouts need 2 to 6 headers columns
+table 版式的 rows 需要 1 至 8 行|Table layouts need 1 to 8 rows
+table 版式每行单元格数量必须与 headers 列数一致|Every table row must have as many cells as there are headers
+table 版式需要 table（headers 2 至 6 列，rows 1 至 8 行）|Table layouts need a table (2 to 6 header columns, 1 to 8 rows)
+table 版式使用 table，不接受 blocks、bullets 或 stats|Table layouts use table and do not accept blocks, bullets or stats
+layers 版式需要 2 至 6 个 blocks（heading 层名、body 用顿号分隔模块）|Layers layouts need 2 to 6 blocks (heading as the layer name, body modules separated by commas)
+layers 版式使用 blocks，不接受 bullets 或 stats|Layers layouts use blocks and do not accept bullets or stats
+网站名称不能为空，且长度不能超过 80 个字符|Site name is required and must be at most 80 characters
+网站地址必须是有效的 HTTP 或 HTTPS 链接|Site URL must be a valid HTTP or HTTPS link
+网站描述格式不正确|Invalid site description format
+网站描述长度不能超过 240 个字符|Site description must be at most 240 characters
+分类名称格式不正确|Invalid category name format
+分类名称长度不能超过 40 个字符|Category name must be at most 40 characters
+图标地址必须是有效的 HTTPS 链接|Icon URL must be a valid HTTPS link
+排序值必须是 -99999 到 99999 之间的整数|Sort order must be an integer between -99999 and 99999
+启用状态格式不正确|Invalid enabled status
+便捷网站数量已达上限（200 条）|Quick links limit reached (200)
+该网站地址已存在，请勿重复添加|This site URL already exists. Do not add it again
+便捷网站记录不存在|Quick link not found
+取号满 2 分钟后才可取消|Orders can only be canceled 2 minutes after number allocation
 `.trim().split("\n").map(line => {
   const separator = line.indexOf("|");
   return [line.slice(0, separator), line.slice(separator + 1)];

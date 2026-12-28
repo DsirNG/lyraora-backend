@@ -1,7 +1,7 @@
 import type { AgentActionReceipt, AgentTurnRepository } from "../interfaces/agent-run-repository.js";
 import { DeliveryLedger, type DeliverySnapshot } from "./agent-delivery-review.js";
 import { boundedToolResults } from "./agent-tool-projection.js";
-import { journalIdentity, readToolBatch, type ToolBatchCheckpoint } from "./agent-tool-batch.js";
+import { journalIdentity, planAction, readToolBatch, type ToolBatchCheckpoint } from "./agent-tool-batch.js";
 
 function projectedReceipt(receipt: AgentActionReceipt) {
   const { invocationId, attemptId, status, tool, resultJson } = receipt;
@@ -11,7 +11,17 @@ function projectedReceipt(receipt: AgentActionReceipt) {
   return { invocationId: attemptId ?? invocationId, status, tool, result };
 }
 
-export type RecoveredTurn = { started: boolean; deliveries?: DeliverySnapshot; generation?: number; batch?: ToolBatchCheckpoint; receipts?: unknown[]; uncertain?: boolean; uncertainMessage?: string };
+export type RecoveredTurn = {
+  started: boolean;
+  deliveries?: DeliverySnapshot;
+  generation?: number;
+  batch?: ToolBatchCheckpoint;
+  receipts?: unknown[];
+  steeringVersion?: number;
+  signatures?: string[];
+  uncertain?: boolean;
+  uncertainMessage?: string;
+};
 
 /** Only an action with no durable intent is safe to start after a crash. Never infer
  * a negative result from a missing HTTP response or from absence of a UI event. */
@@ -78,12 +88,22 @@ export async function recoverQueuedTurn(repository: AgentTurnRepository, convers
   const deliveries = ledger.snapshot();
   // Unstarted actions may depend on the failed step. Return the receipts for
   // read-only synthesis instead of replaying the batch or claiming an unknown write.
+  const actions = batch?.actions.filter(a => !completed.has(journalIdentity(conversationId, runVersion, a))) ?? [];
   if (batch && !failed) {
-    const actions = batch.actions.filter(a => !completed.has(journalIdentity(conversationId, runVersion, a)));
     if (actions.length || (batch.decisionOnly && receipts.length)) return { started, generation: state.generation, batch: { ...batch, actions, deliveries },
       receipts: receipts.length ? boundedToolResults(receipts.map(projectedReceipt), 64_000) : undefined };
   }
   // A continuation model response may have been lost. Summarize durable receipts with
   // tools disabled instead of asking a fresh model to recreate the old plan.
-  return { started, generation: state.generation, deliveries, receipts: receipts.length ? boundedToolResults(receipts.map(projectedReceipt), 64_000) : undefined };
+  const recovered: RecoveredTurn = { started, generation: state.generation, deliveries,
+    receipts: receipts.length ? boundedToolResults(receipts.map(projectedReceipt), 64_000) : undefined };
+  if (batch && receipts.length) {
+    // An exhausted batch still fences previously applied instructions and writes.
+    // Exclude reservations for siblings skipped after a failed action.
+    const reserved = new Set(await Promise.all(actions.filter(a => !a.readOnly)
+      .map(async a => (await planAction(conversationId, runVersion, a.call, 0)).signature)));
+    recovered.signatures = batch.signatures.filter(key => !reserved.has(key));
+    if (batch.steeringVersion !== undefined) recovered.steeringVersion = batch.steeringVersion;
+  }
+  return recovered;
 }

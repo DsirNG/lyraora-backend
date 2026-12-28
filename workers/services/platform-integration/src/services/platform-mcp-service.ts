@@ -59,7 +59,7 @@ export class PlatformMcpService {
     const workspaceTools: McpToolDefinition[] = [
       ...["completed", "failed"].map(event => ({
         name: "notify_task_" + event,
-        description: "Call once when a task has " + event + " if the user requested email updates. Sends a plain-text summary only to their verified notification mailbox. Costs email points. Requires mail:notify. Omit secrets and reuse taskId on retries.",
+        description: "Call once when a task has " + event + " if the user requested email updates. Sends a plain-text summary only to their verified notification mailbox. Free (no point charge). Requires mail:notify. Omit secrets and reuse taskId on retries.",
         inputSchema: {
           ...schema({
             taskId: { type: "string", pattern: "^[A-Za-z0-9._:-]{1,60}$", description: "Stable unique ID for this task execution" },

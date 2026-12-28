@@ -190,23 +190,25 @@ test("provider errors are mapped to actionable status codes", async () => {
     });
 
     await withFetch(() => json({ data: [{
-      id: "3003", status: 4, phone: "79990000001", service: "tg", country: 2, price: 0.4,
+      id: "3003", status: 4, phone: 687953173, service: "tg", country: 185, price: 0.4,
     }] }), async () => {
-      await worker.fetch(userRequest("/api/sms/activations", {
+      const bought = await worker.fetch(userRequest("/api/sms/activations", {
         method: "POST",
-        body: { requestId: crypto.randomUUID(), maxPrice: 2, service: "tg", country: 2 },
+        body: { requestId: crypto.randomUUID(), maxPrice: 2, service: "tg", country: 185 },
       }), env);
+      assert.equal(bought.status, 200);
+      assert.equal((await bought.json()).data.data[0].phone, "687953173");
     });
 
     await withFetch((url, init) => {
       if (url === "https://hero-sms.com/api/v1/activations/3003" && init.method === "DELETE") {
-        return json({ title: "EARLY_CANCEL_DENIED", details: "OTP received" }, 409);
+        return json({ title: "EARLY_CANCEL_DENIED", details: "Cancel allowed after 2 minutes" }, 409);
       }
       throw new Error(`Unexpected fetch: ${url}`);
     }, async () => {
       const response = await worker.fetch(userRequest("/api/sms/activations/3003", { method: "DELETE" }), env);
       assert.equal(response.status, 409);
-      assert.equal((await response.json()).message, "接码已收到验证码，无法取消");
+      assert.equal((await response.json()).message, "取号满 2 分钟后才可取消");
     });
   } finally {
     closeEnvironment(env);

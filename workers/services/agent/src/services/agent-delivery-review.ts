@@ -59,6 +59,16 @@ function count(value: unknown, max=160) {
  * A later inspection or an unrelated successful tool must not close an outstanding delivery. */
 export class DeliveryLedger {
   private readonly ids = new Set<number>();
+  // A plan may have requested one generic download on a presentation-only
+  // runtime. Accept only the renderer's current, owned PPTX, never its previews.
+  confirmNativePresentation(id: string, version: number, file: unknown) {
+    if (this.series || this.target !== 1 || this.goals.sandboxFiles !== 1 || this.ids.size ||
+        !object(file) || file.name !== `presentation-${id}-v${version}.pptx` ||
+        file.contentType !== "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
+        !count(file.id,Number.MAX_SAFE_INTEGER) || !count(file.size,Number.MAX_SAFE_INTEGER) ||
+        typeof file.url !== "string" || !file.url) return;
+    this.ids.add(Number(file.id));
+  }
   private target = 0;
   series?:SeriesGoal;
   private positions:Record<string,number>={};

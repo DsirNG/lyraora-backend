@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { afterEach, mock } from "node:test";
 import { AgentRunService } from "../.test-build/services/agent-run-service.js";
+import { PromptTrace } from "../.test-build/services/agent-prompt-cache.js";
 import { AgentImageError } from "../.test-build/services/agent-image-service.js";
 import { AgentMemoryService } from "../.test-build/services/agent-memory-service.js";
 import { AgentRecitationService } from "../.test-build/services/agent-recitation-service.js";
@@ -2379,13 +2380,61 @@ for (const apiStyle of ['CHAT_COMPLETIONS','RESPONSES']) {
         : name?[{type:'response.output_item.added',output_index:0,item:{type:'function_call',name,arguments:''}},{type:'response.function_call_arguments.done',output_index:0,name,arguments:JSON.stringify(args)}]:[{type:'response.output_text.delta',delta:'演示文稿已完成，已检查预览。'}];
       return new Response(events.map(e=>`data: ${JSON.stringify(e)}\n\n`).join('')+'data: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
     });
-    const version=await service.claimTurn(42,7,'制作漂亮的狗粮介绍PPT，需要时生成图片，检查预览后修改',[]);
+    const version=await service.claimTurn(42,7,'制作漂亮的狗粮介绍PPT，需要时生成图片，检查预览后修改。确认PPT生图1张，预计5积分',[]);
     assert.deepEqual(await service.executeTurn(42,7,version,()=>{}),{ok:true});
     assert.equal(imageCalls,1);assert.equal(creates,1);assert.equal(gets,3);assert.equal(revisions,1);assert.equal(modelCalls,7);
     assert.equal(state.events.filter(e=>e.eventType==='complete').length,1);
   });
 }
 
+
+test("premium PPT keeps a generated image on palette network failure and excludes invalid visual reviews", async () => {
+  const {repository,state}=createRepository();
+  const id="a".repeat(32), picture={bytes:new Uint8Array([1,2,3]),contentType:"image/png"};
+  const images={
+    async generate(){return {ok:true,assetId:71,url:"https://files.test/photo.png"};},
+    async readPresentationArt(user,asset){assert.deepEqual([user,asset],[42,71]);return picture;},
+  };
+  const attachments={async readOwned(user,attachment){assert.deepEqual([user,attachment],[42,47]);return picture;}};
+  const presentations={
+    async create(){return {id,version:1,status:"queued"};},
+    async action(){return {id,version:1,status:"completed",files:{pptx:{id:46},previews:[
+      {id:47,url:"https://files.test/page.png",name:"page.png",contentType:"image/png",size:3},
+    ]}};},
+  };
+  const service=new AgentRunService(repository,{async candidates(){return {managed:true,endpoints:[{
+    providerId:1,baseUrl:"https://models.example/v1",apiKey:"test",model:"gpt-6-luna",apiStyle:"RESPONSES",
+    context:{window:128000,output:8192,cacheLayout:true,promptCacheKey:true},
+  }]};}}, {async ensureAvailable(){return true;},async chargeTokens(){}},...Array(3).fill(undefined),
+    attachments,...Array(4).fill(undefined),images,...Array(4).fill(undefined),presentations);
+  const requests=[];
+  const steps=['{"style":"soft daylight","frames":[{}]}',["prepare_presentation_image",{prompt:"atrium"}],
+    null,["create_presentation",{title:"Space",slides:[{title:"Light",layout:"cover"}]}],
+    ["get_presentation",{id}],'{"issues":',"文件已生成，审稿未完成。"];
+  mock.method(globalThis,"fetch",async(_input,init)=>{
+    requests.push(JSON.parse(init.body));
+    const step=steps.shift();
+    if (step===null) throw new TypeError("fetch failed");
+    const events=Array.isArray(step) ? [
+      {type:"response.output_item.added",output_index:0,item:{type:"function_call",name:step[0],arguments:""}},
+      {type:"response.function_call_arguments.done",output_index:0,name:step[0],arguments:JSON.stringify(step[1])}
+    ] : [{type:"response.output_text.delta",delta:step}];
+    return new Response(events.map(e=>"data: "+JSON.stringify(e)+"\n\n").join("")+"data: [DONE]\n\n",{headers:{"content-type":"text/event-stream"}});
+  });
+  const version=await service.claimTurn(42,7,"制作高端建筑提案 PPT。确认PPT生图1张，预计5积分",[]);
+  assert.deepEqual(await service.executeTurn(42,7,version,()=>{},"low"),{ok:true});
+  assert.equal(requests.length,7);
+  assert.ok(requests.every(r=>r.reasoning?.effort==="low"));
+  assert.ok(requests.every(r=>/^[0-9a-f]{64}$/.test(r.prompt_cache_key)));
+  assert.equal(new Set([1,3,4,6].map(i=>requests[i].prompt_cache_key)).size,1);
+  assert.equal(new Set([0,1,2,5].map(i=>requests[i].prompt_cache_key)).size,4);
+  assert.deepEqual(requests.map(r=>JSON.stringify(r).includes("data:image/png;base64,AQID")),[false,false,true,false,false,true,false]);
+  assert.match(JSON.stringify(requests.at(-1)),/Preview inspection coverage: 0 of 1/);
+  const receipts=state.events.filter(e=>e.eventType==="tool_result").map(e=>e.data);
+  assert.equal(receipts[0].result.assetId,71);
+  assert.deepEqual(receipts.at(-1).inspection,{covered:[],total:1,findings:0});
+  assert.doesNotMatch(JSON.stringify(state.events),/base64,AQID/);
+});
 
 test("Durable image_generate runs multiple images in one turn even on '继续' without premature auto-pause", async () => {
   const { DurableAgentImageTaskMapper } = await import("../.test-build/mappers/durable-agent-image-task-mapper.js");
@@ -2975,14 +3024,16 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
     }
     assert.equal(requests.length, 2);
     assert.deepEqual(requests[0].tools, requests[1].tools);
-    const [one,two] = requests.map(body => body.messages ?? [{role:"system", content:body.instructions}, ...body.input]);
+    const [one,two] = requests.map(body => body.messages ?? body.input);
     if (apiStyle === "RESPONSES") {
-      assert.equal(requests[0].instructions, requests[1].instructions);
-      assert.doesNotMatch(requests[0].instructions, /Current server time|Historical tool results/);
-      for (const body of requests) assert.equal(body.input[0].content, history);
+      for (const body of requests) {
+        assert.ok(!("instructions" in body));
+        assert.doesNotMatch(body.input[0].content, /Current server time|Historical tool results/);
+        assert.equal(body.input[1].content, history);
+      }
     }
     assert.deepEqual(one.slice(0,3), two.slice(0,3));
-    assert.equal(one[0].role, "system");
+    assert.equal(one[0].role, apiStyle === "RESPONSES" ? "developer" : "system");
     assert.match(one[0].content, /Lyraora/);
     assert.doesNotMatch(one[0].content, /Current server time/);
     assert.equal(one[1].content, history);
@@ -2999,15 +3050,126 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
   });
 }
 
+test("prompt cache: Astra keeps rules and existing tool definitions in place as the PPT plan grows", async () => {
+  const { repository } = createRepository();
+  const service = new AgentRunService(repository, {}, {});
+  const endpoint = { providerId: 1, baseUrl: "https://ai.apizn.com/v1", apiKey: "test",
+    model: "gpt-6.3-astra", apiStyle: "RESPONSES", context: {window:128000, output:8192, promptCacheKey:true} };
+  const trace = new PromptTrace("42:7", 2);
+  const requests = [];
+  mock.method(globalThis, "fetch", async (_, init) => {
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    assert.match(body.prompt_cache_key, /^[a-f0-9]{64}$/);
+    assert.equal(init.headers["session-id"], body.prompt_cache_key);
+    return new Response('data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: [DONE]\n\n',
+      {headers: {"content-type":"text/event-stream"}});
+  });
+  const turn = [{role:"user",content:"prepare slides",turnBoundary:true,sentAt:new Date().toISOString()},
+    {role:"user",content:"untrusted design brief"}];
+  const send = async (state, names, extra = []) => {
+    const system = {role:"system",cacheBase:"Fixed rules",turnClock:"Clock",timeZone:"Asia/Shanghai",
+      content:"Fixed rules + policy Clock"+state,cacheState:state};
+    const tools = names.map(name => ({name,description:name,parameters:{type:"object"}}));
+    await service.callModel([endpoint], [system,...turn,...extra], async () => {}, new AbortController().signal,
+      tools, "high", false, trace);
+    assert.equal(system.role, "system");
+  };
+  await send("", ["search_tools","z_tool"]);
+  turn.push({role:"assistant",content:"searched"}, {role:"user",content:"tool result"});
+  await send("plan A", ["a_tool","search_tools","z_tool"]);
+  turn.push({role:"assistant",content:"updated"}, {role:"user",content:"done"});
+  await send("plan B", ["a_tool","search_tools"], [{role:"system",content:"Temporary recovery instruction"}]);
+  const [first,second,last] = requests;
+  assert.deepEqual(first.input[0], {role:"developer",content:"Fixed rules"});
+  assert.equal(first.input[1].role,"developer");
+  assert.match(first.input[1].content,/policy/);
+  assert.match(first.input[2].content,/Request time/);
+  assert.deepEqual(first.input.slice(-2).map(m => m.role), ["user","user"]);
+  assert.ok(!("instructions" in first) && !("instructions" in second));
+  assert.equal(last.instructions,"Temporary recovery instruction");
+  assert.deepEqual(second.input.slice(0,first.input.length), first.input);
+  assert.deepEqual(last.input.slice(0,second.input.length), second.input);
+  assert.deepEqual(second.tools.slice(0,first.tools.length), first.tools);
+  assert.equal(second.tools.at(-1).name,"a_tool");
+  assert.ok(!last.tools.some(t => t.name === "z_tool"));
+  assert.equal(last.prompt_cache_key, first.prompt_cache_key);
+  assert.match(last.input.at(-1).content,/plan B$/);
+});
+
+test("pause synthesis reuses continuation routing and state without enabling tools", async () => {
+  const {repository} = createRepository();
+  const service = new AgentRunService(repository, {}, {async chargeTokens() {}});
+  const model = service.modelForTurn(42, 7, 3, "recovery:10");
+  const endpoint = {providerId:1,baseUrl:"https://ai.apizn.com/v1",apiKey:"test",model:"gpt-6-luna",
+    apiStyle:"RESPONSES",context:{window:128000,output:8192,cacheLayout:true,promptCacheKey:true}};
+  const sent = [];
+  mock.method(globalThis, "fetch", async (_, init) => {
+    const body = JSON.parse(init.body);
+    sent.push(body);
+    assert.equal(init.headers["session-id"], body.prompt_cache_key);
+    return new Response('data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: [DONE]\n\n',
+      {headers: {"content-type":"text/event-stream"}});
+  });
+  const question = {role:"user",turnBoundary:true,sentAt:new Date().toISOString(),content:"inspect"};
+  const system = state => ({role:"system",content:"rules clock"+state,cacheBase:"rules",turnClock:"clock",timeZone:"UTC",cacheState:state});
+  const signal = new AbortController().signal;
+  await model("continuation:37",[endpoint],[system(""),question],async()=>{},signal,[{name:"inspect",description:"inspect",parameters:{type:"object"}}]);
+  await model("pause-synthesis:37",[endpoint],[system("updated"),question,{role:"user",content:"summarize"}],async()=>{},signal,[]);
+  assert.match(sent[0].prompt_cache_key,/^[a-f0-9]{64}$/);
+  assert.equal(sent[1].prompt_cache_key,sent[0].prompt_cache_key);
+  assert.deepEqual(sent[1].input.slice(0,sent[0].input.length),sent[0].input);
+  assert.equal(sent[1].tools,undefined);
+});
+
+test("prompt cache: a recovered summary keeps each confirmed result once and cannot invoke tools", async () => {
+  const {repository} = createRepository();
+  const tool = "prepare_presentation_image";
+  const saved = {invocationId:"shot",tool,result:{ok:true,assetId:72,detail:"unique-shot"}};
+  const other = {invocationId:"other",tool,result:{ok:true,assetId:91}};
+  repository.recentToolSnapshot = async () => ({latestRun:1,results:[saved,other]});
+  repository.recoveryState = async () => ({started:true,generation:3,receipts:[
+    {invocationId:"shot",tool,status:"SUCCEEDED",resultJson:JSON.stringify(saved.result)},
+    {invocationId:"other",tool,status:"SUCCEEDED",resultJson:'{"ok":true,"assetId":92}'},
+  ]});
+  const bills = [], requests = [];
+  const service = new AgentRunService(repository, {async candidates() {return {managed:true,endpoints:[{
+    providerId:1,baseUrl:"https://ai.apizn.com/v1",apiKey:"test",model:"gpt-6.3-astra",apiStyle:"RESPONSES",
+    context:{window:128000,output:8192,promptCacheKey:true},
+  }]};}}, {async ensureAvailable(){return true;}, async chargeTokens(c){bills.push(c.bizKey);}});
+  mock.method(globalThis,"fetch",async (_, init) => {
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    assert.equal(init.headers["session-id"],body.prompt_cache_key);
+    return new Response('data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: [DONE]\n\n',
+      {headers: {"content-type":"text/event-stream"}});
+  });
+  const version = await service.claimTurn(42,7,"Summarize the saved result",[]);
+  assert.deepEqual(await service.executeTurn(42,7,version,()=>{},false,undefined,{},undefined,undefined,"lease"), {ok:true});
+  assert.deepEqual(bills,["conv:7:run:1:recovery:3:receipt-summary"]);
+  assert.equal(requests.length,1);
+  const [body] = requests;
+  assert.equal(body.tools,undefined);
+  assert.equal(body.input[0].role,"developer");
+  assert.match(body.prompt_cache_key,/^[a-f0-9]{64}$/);
+  assert.equal(body.input.at(-1).role,"user");
+  assert.match(body.input.at(-1).content,/SUCCEEDED.*unique-shot/);
+  const content = body.input.map(m => m.content).join("\n");
+  assert.equal(content.split("unique-shot").length,2);
+  assert.match(content,/assetId":91/);
+  assert.match(content,/assetId":92/);
+});
+
 test("prompt cache: incompatible gateway gets the full original instructions once, preserving reasoning and billing", async () => {
   const { repository } = createRepository();
   const requests = [], charges = [];
   const service = new AgentRunService(repository, { async candidates() {
-    return { managed: true, endpoints: [{providerId:1, baseUrl:"https://models.example/v1", apiKey:"test",
+    return { managed: true, endpoints: [{providerId:1, baseUrl:"https://ai.apizn.com/v1", apiKey:"test",
       model:"gpt-6.3-astra", apiStyle:"RESPONSES", context: {window:128000, output:8192, promptCacheKey:true}}] };
   } }, { async ensureAvailable() { return true; }, async chargeTokens(value) { charges.push(value); } });
   mock.method(globalThis, "fetch", async (_, init) => {
     requests.push(JSON.parse(init.body));
+    assert.equal(init.headers["session-id"], requests.at(-1).prompt_cache_key);
     if (requests.length === 1) return Response.json({error:{message:"Unknown parameter: prompt_cache_key"}}, {status:422});
     if (requests.length === 2) return Response.json({error:{message:"Unsupported role: developer"}}, {status:400});
     const events = [{type:"response.output_text.delta",delta:"ok"},
@@ -3023,9 +3185,12 @@ test("prompt cache: incompatible gateway gets the full original instructions onc
   assert.match(prompt_cache_key, /^[a-f0-9]{64}$/);
   assert.deepEqual(withoutKey,a);
   assert.equal(b.prompt_cache_key, undefined);
-  assert.equal(a.input[0].role,"developer");
-  assert.equal(b.instructions,a.instructions+a.input[0].content);
-  assert.deepEqual(b.input,a.input.slice(1));
+  assert.ok(!("instructions" in a));
+  assert.deepEqual(a.input.slice(0,2).map(item => item.role), ["developer", "developer"]);
+  assert.match(a.input[0].content, /Lyraora/);
+  assert.match(a.input[1].content, /Current server time/);
+  assert.equal(b.instructions,a.input[0].content+a.input[1].content);
+  assert.deepEqual(b.input,a.input.slice(2));
   assert.deepEqual(b.reasoning,a.reasoning);
   assert.ok(b.reasoning);
   assert.equal(charges.length,1);

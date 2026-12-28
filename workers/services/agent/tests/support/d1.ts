@@ -24,7 +24,8 @@ class Stmt {
   async run() { return this.exec(); }
   exec(): { results: any[]; success: boolean; meta: { changes: number } } {
     const stmt = this.db.prepare(this.sql);
-    if (/\bRETURNING\b/i.test(this.sql)) {
+    // D1 batch() returns rows for both SELECT and writes with RETURNING.
+    if (stmt.columns().length > 0) {
       const results = stmt.all(...this.args) as any[];
       return { results, success: true, meta: { changes: results.length } };
     }

@@ -178,3 +178,16 @@ test("existing scheduled reminders retain the future lead-time requirement", asy
   await assert.rejects(service.create(42, { ...input, scheduledAt: now }), error => error.status === 400);
   assert.equal(messages.length, 0);
 });
+
+test("MCP task notification emails are sent free without charging points", async (t) => {
+  const { service, messages, charges } = setup(t);
+  const res = await handleEmailReminderRequest(
+    request({ ...input, clientRequestId: "mcp:task-notify-1" }),
+    service,
+  );
+  assert.equal(res.status, 200);
+  const { data } = await res.json();
+  assert.equal(data.status, "SENT");
+  assert.equal(messages.length, 1);
+  assert.equal(charges.length, 0);
+});

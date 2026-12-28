@@ -1,3 +1,4 @@
+import { isEffort, type ReasoningMode } from "../reasoning.js";
 import { replayDelay, replayPage } from "../services/agent-replay.js";
 import { apiError, jsonResponse } from "@dinqor/worker-runtime";
 import { AgentRunService, ResponseError } from "../services/agent-run-service.js";
@@ -14,7 +15,7 @@ interface TurnRequest extends AgentLanguagePreferences {
   clientTurnId?: string;
   content: string;
   attachments: unknown[];
-  deepThinking: boolean;
+  deepThinking: ReasoningMode;
 }
 
 const MAX_REQUEST_BYTES = 32 * 1024;
@@ -65,7 +66,7 @@ async function readTurnRequest(request: Request): Promise<TurnRequest | Response
     edit = { messageId: Number(input.messageId), version: Number(input.version) };
   }
   if (content.length > MAX_MESSAGE_LENGTH) return apiError(400, "消息内容不能超过 4000 个字符");
-  if ((body.deepThinking !== undefined && typeof body.deepThinking !== "boolean")) {
+  if ((body.reasoningEffort !== undefined && !isEffort(body.reasoningEffort)) || (body.deepThinking !== undefined && typeof body.deepThinking !== "boolean")) {
     return apiError(400, "请求内容格式不正确");
   }
   let model: string | undefined;
@@ -94,7 +95,7 @@ async function readTurnRequest(request: Request): Promise<TurnRequest | Response
   return {
     requestedTools: body.requestedTools as string[] | undefined,
     requestedCapabilities: body.requestedCapabilities as string[] | undefined,
-    content, attachments, edit, clientTurnId: body.clientTurnId, deepThinking: body.deepThinking === true,
+    content, attachments, edit, clientTurnId: body.clientTurnId, deepThinking: body.reasoningEffort ?? (body.deepThinking === true),
     locale: body.locale as AgentLanguagePreferences["locale"],
     replyLanguage: body.replyLanguage as AgentLanguagePreferences["replyLanguage"],
     timeZone,
@@ -334,6 +335,19 @@ export async function handleAgentRunRequest(
       const cursorText = headerCursor?.trim() || queryCursor || "0";
       const cursor = /^\d+$/.test(cursorText) ? Number(cursorText) : 0;
       return eventsResponse(service, userId, conversationId, conversation.runVersion, cursor, false);
+    }
+
+    if (action === "messages" && url.searchParams.has("steer")) {
+      const raw = await request.text();
+      if (raw.length > 16000) return apiError(413, "补充指令过长");
+      let body: unknown;
+      try { body = JSON.parse(raw); } catch { return apiError(400, "请求内容格式不正确"); }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return apiError(400, "请求内容格式不正确");
+      const { instruction, runVersion, clientTurnId } = body as Record<string, unknown>;
+      if (typeof instruction !== "string" || !instruction.trim() || instruction.length > 2000 ||
+          !validTurnId(clientTurnId) || typeof runVersion !== "number" || !Number.isSafeInteger(runVersion) || runVersion < 1)
+        return apiError(400, "补充指令或轮次无效");
+      return success(await service.steerTurn(userId, conversationId, runVersion, clientTurnId, instruction.trim()));
     }
 
     const turnRequest = await readTurnRequest(request);

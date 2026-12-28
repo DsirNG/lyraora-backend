@@ -123,7 +123,7 @@ test("HTTP contract: list, install, update, uninstall and error mapping", async 
   const { svc } = make();
   const list = await call(svc, "GET", "/api/agent/plugins");
   assert.equal(list!.status, 200);
-  assert.equal(((await list!.json()) as any).data.length, 7);
+  assert.equal(((await list!.json()) as any).data.length, 5);
 
   const installed = await call(svc, "POST", "/api/agent/plugins/dinqor/install", { capabilities: ["blog_read"] });
   assert.equal(installed!.status, 200);

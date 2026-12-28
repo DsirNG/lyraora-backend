@@ -128,6 +128,23 @@ test('PPT export binds ownership, exact version and ordered previews to a readab
   assert.deepEqual(reads,[12,7]);
   assert.equal(output.getPageCount(),2);
   assert.equal(result.data.artifact.files[0].attachmentId,15);
+  const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  let pdfFromJson;
+  const jsonOnDemand = presentationPdfTool({ action: async (_owner, id, op, params) => op === 'render-previews'
+    ? { previews: [pngB64, pngB64] }
+    : { id, conversationId: 7, version: params.version, status: 'completed', deck: { slides: [{}, {}] }, files: { previews: [] } }
+  }, {
+    async readOwnedBytes() { assert.fail('must not read stored PNG'); },
+    async upload(_owner, file) { pdfFromJson = await PDFDocument.load(file.bytes); return { name: file.name, id: 22, size: file.size, contentType: file.type, url: 'https://local.invalid/pdf' }; },
+  });
+  const onDemandResult = await jsonOnDemand.execute(ctx, args);
+  assert.equal(pdfFromJson.getPageCount(), 2);
+  assert.equal(onDemandResult.data.artifact.files[0].attachmentId, 22);
+  const noRenderer = presentationPdfTool({ action: async (_owner, id, op, params) => op === 'render-previews'
+    ? { previews: [] }
+    : { id, conversationId: 7, version: params.version, status: 'completed', deck: { slides: [{}] }, files: { previews: [] } }
+  }, { async readOwnedBytes() { assert.fail('must not read'); }, async upload() { assert.fail('must not upload'); } });
+  await assert.rejects(noRenderer.execute(ctx, args), err => err.message.includes('未生成 PNG 预览'));
 });
 
 test('a partial member never silently disappears from an otherwise executable batch',async()=>{
@@ -137,4 +154,14 @@ test('a partial member never silently disappears from an otherwise executable ba
   ]}}]};
   await assert.rejects(consumeChatStream(new Response('data: '+JSON.stringify(event)+'\n\n'),
     {apiStyle:'CHAT_COMPLETIONS'},async()=>{}));
+});
+
+test("Responses distinguishes missing, replaced and echoed prompt cache keys without returning their values", async () => {
+  for (const [key, expected] of [[undefined,"absent"], [null,"null"], ["other-key","different"], ["original-key","match"]]) {
+    const event = {type:"response.completed",response:{prompt_cache_key:key,usage:{input_tokens:40000,output_tokens:6,input_tokens_details:{cached_tokens:38000}}}};
+    const result = await consumeChatStream(new Response("data: "+JSON.stringify(event)+"\n\n"),{apiStyle:"RESPONSES"},async()=>{},undefined,"original-key");
+    assert.equal(result.cacheKeyEcho,expected);
+    assert.equal(result.reportedCache,38000);
+    assert.doesNotMatch(JSON.stringify(result),/other-key|original-key/);
+  }
 });

@@ -7,7 +7,7 @@ export const shortText = (text = "", max = 180) => {
   return cleaned.length > max ? `${cleaned.slice(0, max)}...` : cleaned;
 };
 
-export async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+export async function fetchWithTimeout(url, options = {}, timeoutMs = 15000, stage = "") {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -18,7 +18,7 @@ export async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
     });
   } catch (err) {
     if (err?.name === "AbortError") {
-      throw new Error(`请求超时（${Math.round(timeoutMs / 1000)}秒）`);
+      throw new Error(`${stage}请求超时（${Math.round(timeoutMs / 1000)}秒）`);
     }
     throw err;
   } finally {
@@ -110,9 +110,9 @@ export async function blobToDataUri(blob) {
   return `data:${blob.type || "image/png"};base64,${b64}`;
 }
 
-export async function downloadImageBlob(url) {
+export async function downloadImageBlob(url, timeoutMs = 15000, stage = "") {
   if (url.startsWith("data:")) return dataUriToBlob(url);
-  const res = await fetchWithTimeout(url, { method: "GET", credentials: "omit" }, 15000);
+  const res = await fetchWithTimeout(url, { method: "GET", credentials: "omit" }, timeoutMs, stage);
   if (!res.ok) {
     throw new Error(`下载图片失败: HTTP ${res.status}`);
   }

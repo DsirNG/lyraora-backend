@@ -208,3 +208,28 @@ test('a checkpoint releases its fence before publishing, retries failed sends, n
     assert.equal(message.state.retries,Number(mode==='failed'));
   }
 });
+
+test('validates all explicit reasoning levels without accepting arbitrary provider options', async () => {
+  const { isEffort } = await import('../.test-build/reasoning.js');
+  for (const level of ['none','minimal','low','medium','high','xhigh','max']) assert.equal(isEffort(level), true);
+  for (const level of ['auto','unlimited',true,null,{}]) assert.equal(isEffort(level), false);
+});
+
+test("effort is scoped to the model and the provider API on failover", async () => {
+  const { modelEfforts, isEffortList } = await import("@dinqor/worker-runtime/reasoning");
+  const { endpointEffort } = await import("../.test-build/reasoning.js");
+  const responses = modelEfforts("gpt-6.3-astra","RESPONSES");
+  assert.deepEqual(responses, ["low","medium","high","xhigh","max"]);
+  assert.equal(modelEfforts("gpt-6-luna","RESPONSES").length, 6);
+  assert.equal(modelEfforts("gpt-6-sol","RESPONSES").length, 6);
+  assert.equal(modelEfforts("openai/gpt-5.4-mini-2026-03-17","RESPONSES").length, 5);
+  assert.equal(modelEfforts("gpt-5.2-pro","RESPONSES").length, 3);
+  assert.deepEqual(modelEfforts("gpt-6-luna","CHAT_COMPLETIONS"), ["none"]);
+  assert.equal(endpointEffort("max",responses),"max");
+  assert.equal(endpointEffort("max",modelEfforts("gpt-6.3-astra","CHAT_COMPLETIONS")),"medium");
+  assert.equal(endpointEffort("high",modelEfforts("private","RESPONSES")),undefined);
+  assert.deepEqual(modelEfforts("private","RESPONSES",["max","low"]),["low","max"]);
+  assert.deepEqual(modelEfforts("gpt-6-luna","RESPONSES",[]),[]);
+  assert.equal(isEffortList(["auto"]),false);
+  assert.equal(isEffortList(["max","max"]),false);
+});

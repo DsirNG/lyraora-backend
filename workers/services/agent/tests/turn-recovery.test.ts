@@ -57,6 +57,23 @@ test('known failures preserve completed receipts without replaying dependent act
   assert.equal((await recoverQueuedTurn(repo as any, 7, 1)).uncertain, true);
 });
 
+for (const status of ['SUCCEEDED', 'FAILED'] as const) {
+  test(`steering recovery retains the applied revision and executed writes after ${status}`, async () => {
+    const { recoverQueuedTurn } = await import('../src/services/agent-turn-recovery.js');
+    const done = await planAction(7, 1, call('image_generate', {prompt:'first'}), 0);
+    const skipped = await planAction(7, 1, call('image_generate', {prompt:'second'}), 1);
+    const actions = status === 'FAILED' ? [done, skipped] : [done];
+    const batch = JSON.stringify({ schema:1, actions:actions.map(a => a.action), steeringVersion:67,
+      signatures:['previous', ...actions.map(a => a.signature)], callsExecuted:3, mutationRevision:3 });
+    const receipts = [{ invocationId:done.action.invocationId, tool:'image_generate', status, resultJson:'{}' }];
+    const repo = { recoveryState:async () => ({ started:true, generation:2, batch, receipts }) };
+    const state = await recoverQueuedTurn(repo as any, 7, 1);
+    assert.equal(state.batch, undefined);
+    assert.equal(state.steeringVersion, 67);
+    assert.deepEqual(state.signatures, ['previous', done.signature]);
+  });
+}
+
 for (const phase of ['before-model', 'after-write', 'uncertain'] as const) {
   test(`queue recovers ${phase} without replaying an external write`, async t => {
     const { db, repo, runs } = turnFixture(t);
@@ -511,7 +528,7 @@ test('document failure switches to a verified Python PDF without a second docume
   assert.equal((await repo.findOwnedConversation(42,7))!.status,'ready');
 });
 
-for(const change of ['disabled','lowered','empty'])test(`queued segment rechecks ${change} before its first write`,async t=>{
+for(const steer of [false,true]) for(const change of ['disabled','lowered','empty'])test(`queued segment rechecks ${change} before its first write (steered=${steer})`,async t=>{
   const {repo,runs,db}=turnFixture(t);
   const service=runs([]);const internal=service as any;
   const planned=await planAction(7,1,call('run_python',{code:'must not execute'}),0);
@@ -519,6 +536,7 @@ for(const change of ['disabled','lowered','empty'])test(`queued segment rechecks
   await repo.claimRunLease(42,7,1,'first');
   await repo.withLease('first').saveToolBatch(42,7,1,JSON.stringify({schema:1,actions:[planned.action],signatures:[planned.signature],callsExecuted:1,mutationRevision:1,segment:1,...work}));
   await repo.releaseRunLease(42,7,1,'first');
+  if (steer) await service.steerTurn(42,7,1,'pause_update_0001','Use a different filename');
   internal.policy={...internal.policy,autoContinue:change!=='disabled',maxSegments:change==='lowered'?1:8};
   internal.billing.ensureAvailable=async()=>change!=='empty';
   await runAgentRunBatch({queue:'test',messages:[{body:work,ack(){},retry(){assert.fail();}}]},

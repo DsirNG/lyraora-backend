@@ -70,6 +70,69 @@ export class AgentAudioService {
     private readonly options: { transcribeModel?: string; understandModel?: string } = {},
   ) {}
 
+  async transcribeUploadedAudio(
+    input: {
+      bytes: Uint8Array;
+      name: string;
+      contentType: string;
+      language?: string;
+    },
+    endpoints: AgentModelEndpoint[],
+    signal?: AbortSignal,
+  ): Promise<{ text: string; language?: string; durationSec?: number; model?: string }> {
+    if (!input.bytes.byteLength) {
+      throw new AgentAudioError("INVALID_AUDIO", "请求内容为空", 400, false);
+    }
+    const ext = fileExtension(input.name, input.contentType);
+    if (!OPENAI_NATIVE_TRANSCRIBE_EXTENSIONS.has(ext) && ext !== "aac" && ext !== "opus") {
+      throw new AgentAudioError("UNSUPPORTED_AUDIO", "未能从该音频提取有效内容", 400, false);
+    }
+    if (endpoints.length === 0) {
+      throw new AgentAudioError("MODEL_UNCONFIGURED", "音频识别模型尚未配置", 503, false);
+    }
+
+    let transcribeBytes = input.bytes;
+    let transcribeName = input.name || `voice.${ext || "webm"}`;
+    let transcribeMime = mimeForExtension(ext, input.contentType);
+    if (!OPENAI_NATIVE_TRANSCRIBE_EXTENSIONS.has(ext)) {
+      if (!this.audioProcessor) {
+        throw new AgentAudioError("AUDIO_TRANSCODE_REQUIRED", "音频理解服务暂不可用", 422, false);
+      }
+      const transcoded = await this.audioProcessor.transcodeToMp3(input.bytes, ext, signal);
+      transcribeBytes = transcoded.bytes;
+      transcribeName = transcribeName.replace(/\.[^.]+$/, "") + ".mp3";
+      transcribeMime = "audio/mpeg";
+    }
+
+    const language = typeof input.language === "string" && /^[a-z]{2,8}$/i.test(input.language.trim())
+      ? input.language.trim().toLowerCase()
+      : undefined;
+
+    let lastError: AgentAudioError | undefined;
+    for (const endpoint of endpoints) {
+      try {
+        const speech = await this.openAiAudio.transcribeSpeech(endpoint, {
+          bytes: transcribeBytes,
+          name: transcribeName,
+          contentType: transcribeMime,
+          language,
+          model: this.options.transcribeModel,
+        }, signal);
+        return {
+          text: speech.text.trim(),
+          ...(speech.language ? { language: speech.language } : {}),
+          ...(speech.durationSec !== undefined ? { durationSec: speech.durationSec } : {}),
+          ...(speech.model ? { model: speech.model } : {}),
+        };
+      } catch (error) {
+        lastError = error instanceof AgentAudioError
+          ? error
+          : new AgentAudioError("AUDIO_TRANSCRIBE_FAILED", "语音转写失败", 502, true);
+      }
+    }
+    throw lastError ?? new AgentAudioError("AUDIO_TRANSCRIBE_FAILED", "语音转写失败", 502, true);
+  }
+
   async readAudio(
     userId: number,
     args: Record<string, unknown>,

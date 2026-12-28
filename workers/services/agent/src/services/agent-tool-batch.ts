@@ -1,4 +1,6 @@
+import { type ReasoningMode } from "../reasoning.js";
 import type { AgentLanguagePreferences } from "./response-language.js";
+import type { PresentationPalette } from "../interfaces/agent-presentation.js";
 
 export interface AgentModelToolCall {
   callId?: string;
@@ -30,9 +32,64 @@ export interface PlannedAction {
   invocationId: string;
 }
 
+interface PresentationCheckpoint {
+  style?: string;
+  firstAsset?: number;
+  attempts?: number;
+  palette?: PresentationPalette;
+  drafts: [id: string, version: number, pending: boolean][];
+  inspected: string[];
+  review?: { id:string; version:number; pptx:number; total:number; covered:number[]; flagged:number[]; repeated:boolean };
+}
+
+/** Keep only same-turn design metadata. Never persist media, preview links or review prose. */
+export function presentationCheckpoint(raw?: PresentationCheckpoint): PresentationCheckpoint | undefined {
+  if (!raw || typeof raw !== "object") return;
+  const saved: PresentationCheckpoint = { drafts: [], inspected: [] };
+  if (typeof raw.style === "string" && raw.style.length <= 350 &&
+      !/(?:\/\/|www\.|data:|blob:|[a-z0-9_-]+\.[a-z]{2,}\b|[a-z0-9+/_-]{64})/i.test(raw.style)) {
+    saved.style = raw.style.trim() || undefined;
+  }
+  if (Number.isSafeInteger(raw.attempts) && raw.attempts! > 0) saved.attempts = raw.attempts;
+  if (typeof raw.firstAsset === "number" && Number.isSafeInteger(raw.firstAsset) && raw.firstAsset > 0) {
+    saved.firstAsset = raw.firstAsset;
+  }
+  if (raw.palette) {
+    const { background, foreground, muted, accent, surface } = raw.palette;
+    const palette = { background, foreground, muted, accent, surface };
+    if (Object.values(palette).every(c => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c))
+        && background.toLowerCase() !== foreground.toLowerCase()) saved.palette = palette;
+  }
+  if (Array.isArray(raw.drafts)) for (const row of raw.drafts.slice(-20)) {
+    if (!Array.isArray(row)) continue;
+    const [id, version, pending] = row;
+    if (typeof id === "string" && /^[a-f0-9]{32}$/.test(id) && Number.isSafeInteger(version) && version > 0) {
+      saved.drafts.push([id, version, pending === true]);
+    }
+  }
+  if (Array.isArray(raw.inspected)) for (const key of raw.inspected.slice(0, 2)) {
+    if (typeof key !== "string" || !/^[a-f0-9]{32}:[1-9]\d{0,15}$/.test(key)) continue;
+    const [id, version] = key.split(":");
+    if (saved.drafts.some(([draft, current]) => id === draft && Number(version) <= current)) saved.inspected.push(key);
+  }
+  if (raw.review) {
+    const {id, version, pptx, total, covered, flagged, repeated} = raw.review;
+    if (saved.drafts.some(([key, current]) => key === id && current === version)
+        && Number.isSafeInteger(pptx) && pptx > 0 && Number.isInteger(total) && total > 0 && total <= 20
+        && Array.isArray(covered) && covered.length <= total && new Set(covered).size === covered.length
+        && covered.every(page => Number.isInteger(page) && page >= 1 && page <= total)
+        && Array.isArray(flagged) && flagged.length <= 2 && flagged.every(page => covered.includes(page))) {
+      saved.review = {id, version, pptx, total, covered, flagged, repeated:repeated === true};
+    }
+  }
+  return saved.attempts || saved.style || saved.firstAsset || saved.palette || saved.drafts.length ? saved : undefined;
+}
+
 /** Persist the validated order and the run-wide limits, not the prompt, model credentials or signed URLs from prior results. */
 export interface ToolBatchCheckpoint {
+  steeringVersion?: number;
   schema: 1;
+  presentation?: PresentationCheckpoint;
   segment?: number;
   routing?: {groups:string[];focus?:string;selected?:string;preferred?:string[]};
   reviewsUsed?: number;
@@ -52,7 +109,7 @@ export interface ToolBatchCheckpoint {
   signatures: string[];
   callsExecuted: number;
   mutationRevision: number;
-  deepThinking: boolean;
+  deepThinking: ReasoningMode;
   language: AgentLanguagePreferences;
 }
 
@@ -61,7 +118,7 @@ export function readToolBatch(raw: string): ToolBatchCheckpoint {
   if (value?.schema !== 1 || !Array.isArray(value.actions) || !Array.isArray(value.signatures)
     || (value.projectPages !== undefined && (!Array.isArray(value.projectPages) || value.projectPages.length > 512
       || !value.projectPages.every(key => typeof key === "string" && /^[hmfiadst]:\d+:\d+$/.test(key))))
-    || [value.segment,value.idleCalls,value.idleSegments,value.subtaskOffset,value.subtaskBatchTotal].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 0))
+    || [value.steeringVersion,value.segment,value.idleCalls,value.idleSegments,value.subtaskOffset,value.subtaskBatchTotal].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 0))
     || (value.decisionOnly !== undefined && (value.decisionOnly !== true || value.actions.length !== 0 || !value.segment))
     || (value.acknowledgedFailures !== undefined && (!Array.isArray(value.acknowledgedFailures) || !value.acknowledgedFailures.every(id => typeof id === "string")))
     || !Number.isSafeInteger(value.callsExecuted) || value.callsExecuted < value.actions.length
@@ -70,6 +127,7 @@ export function readToolBatch(raw: string): ToolBatchCheckpoint {
       && typeof a.call?.name === "string" && typeof a.call.arguments === "string")) {
     throw new Error("Invalid agent action checkpoint");
   }
+  if (value.presentation !== undefined) value.presentation = presentationCheckpoint(value.presentation);
   return value;
 }
 

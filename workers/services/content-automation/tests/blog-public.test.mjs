@@ -225,3 +225,14 @@ test("CONTENT_MINIAPP_ARTICLES_ENABLED=false returns the fallback notice article
   );
   assert.equal((await webCategories.json()).data[0].id, "backend");
 });
+
+test("official posts have stable public views without changing analytics or matching names", async () => {
+  const row = postRow({ userId: 1, views: 12 });
+  const service = new BlogPublicService({ recentPublished: async () => [row, postRow()] });
+  const [official, other] = await service.recentPublished(2);
+  assert.ok(official.views >= 72 && official.views <= 312);
+  assert.equal(other.views, 0);
+  assert.equal(row.views, 12);
+  row.views++;
+  assert.equal((await service.recentPublished(2))[0].views, official.views + 1);
+});

@@ -148,7 +148,7 @@ export function createAgentRunGraph(env: AgentEnvironment) {
   approvalService.setContinuationRunner((input) => runService.continueAfterApproval(input));
   return {
     galleryStore, contentMedia, webSettings, presentations, documentConverter, codeSandboxMapper, attachmentService,
-    mcpService, approvalService, runService, pluginService, pluginOAuth, skillService, memoryService,
+    audioService, modelGateway, mcpService, approvalService, runService, pluginService, pluginOAuth, skillService, memoryService,
   };
 }
 

@@ -59,7 +59,7 @@ function toRecord(row: SmsActivationRow): SmsActivationRecord {
     provider: row.provider === "bee" ? "bee" : "herosms",
     service: row.service,
     country: Number(row.country),
-    phone: row.phone,
+    phone: String(row.phone ?? "").trim().replace(/\.0+$/, ""),
     operator: row.operator,
     costMilli: row.cost_milli ?? undefined,
     price: Number(row.price),

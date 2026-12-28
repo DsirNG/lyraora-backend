@@ -518,6 +518,17 @@ export const ACCESS_POLICY =
   ],
   "public_get": [
     {
+      "id": "quick-links-list",
+      "match": {
+        "method": "GET",
+        "path": "/api/quick-links"
+      },
+      "owner": "core",
+      "access": "public",
+      "identity_mode": "none",
+      "note": "公共便捷网站入口目录，仅返回管理员已启用的站点。"
+    },
+    {
       "id": "agent-config-read",
       "match": {
         "method": "GET",
@@ -1179,6 +1190,15 @@ export const ACCESS_POLICY =
         "path": "/api/agent/models/export"
       },
       "owner": "agent"
+    },
+    {
+      "id": "agent-speech-transcribe",
+      "match": {
+        "method": "POST",
+        "path": "/api/agent/speech/transcribe"
+      },
+      "owner": "agent",
+      "note": "语音听写录音上传与转写接口，要求登录用户鉴权。"
     },
     {
       "id": "agent-conversation-create",

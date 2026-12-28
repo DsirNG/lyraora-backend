@@ -118,7 +118,7 @@ function mapProviderError(error: HeroSmsError, markupPercent = 0): SmsError {
     case "BANNED":
       return new SmsError(403, "接码账号已被供应商限制");
     case "EARLY_CANCEL_DENIED":
-      return new SmsError(409, "接码已收到验证码，无法取消");
+      return new SmsError(409, "取号满 2 分钟后才可取消");
     case "NO_ACTIVATION":
     case "WRONG_ACTIVATION_ID":
       return new SmsError(404, "接码记录不存在");
@@ -231,6 +231,12 @@ function parseDuration(value: unknown): number {
   return value;
 }
 
+function normalizePhone(raw: unknown): string {
+  if (raw === null || raw === undefined) return "";
+  if (typeof raw === "number") return Number.isFinite(raw) ? String(Math.trunc(raw)) : "";
+  return String(raw).trim().replace(/\.0+$/, "");
+}
+
 function recordFromActivation(
   userId: number,
   activation: HeroSmsActivation,
@@ -245,7 +251,7 @@ function recordFromActivation(
     provider,
     service: activation.service || input.service,
     country: Number(activation.country ?? input.country),
-    phone: activation.phone ?? "",
+    phone: normalizePhone(activation.phone),
     operator: activation.operator ?? input.operator ?? "",
     price: Number(activation.price ?? 0),
     currency: Number(activation.currency ?? 840),
@@ -626,7 +632,7 @@ export class SmsService {
     const nextRecord: SmsActivationRecord = {
       ...record,
       id: nextId,
-      phone: next.phone ?? record.phone,
+      phone: next.phone !== undefined && next.phone !== null ? normalizePhone(next.phone) : record.phone,
       price: Number(next.price ?? record.price),
       status: Number(next.status ?? 4),
       providerStatus: "",

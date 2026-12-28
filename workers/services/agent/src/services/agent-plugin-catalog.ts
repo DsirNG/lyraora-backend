@@ -23,7 +23,7 @@ export interface AgentPluginDefinition {
   status: AgentPluginAvailability;
   version: string;
   /** OAuth provider for third-party plugins; null for platform-owned plugins. */
-  provider: "github" | "notion" | "linear" | "google" | null;
+  provider: "github" | "notion" | "google" | null;
   /**
    * Static availability. OAUTH plugins are downgraded to COMING_SOON at runtime while the
    * server has no OAuth credentials configured for their provider.
@@ -76,14 +76,12 @@ export const AGENT_PLUGIN_CATALOG: readonly AgentPluginDefinition[] = [
       { key: "notion_read", access: "READ", tools: ["notion_search", "notion_get_page", "notion_query_database"] },
     ],
   },
-  { key: "linear", category: "development", kind: "OAUTH", status: "COMING_SOON", version: "0.0.0", provider: "linear", defaultInstalled: false, capabilities: [] },
   {
     key: "gmail", category: "communication", kind: "OAUTH", status: "AVAILABLE", version: "0.1.0", provider: "google", defaultInstalled: false,
     capabilities: [
       { key: "gmail_read", access: "READ", scopes: ["https://www.googleapis.com/auth/gmail.readonly"], tools: ["gmail_search_messages", "gmail_get_message"] },
     ],
   },
-  { key: "google_drive", category: "productivity", kind: "OAUTH", status: "COMING_SOON", version: "0.0.0", provider: "google", defaultInstalled: false, capabilities: [] },
   {
     key: "google_calendar", category: "productivity", kind: "OAUTH", status: "AVAILABLE", version: "0.1.0", provider: "google", defaultInstalled: false,
     capabilities: [

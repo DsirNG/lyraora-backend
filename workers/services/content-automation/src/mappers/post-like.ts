@@ -16,11 +16,11 @@ export class D1PostLikes implements PostLikes {
       ).bind(userId, postId));
     }
     statements.push(this.db.prepare(`
-      SELECT (SELECT COUNT(*) FROM blog_post_like WHERE post_id = p.id) AS total,
+      SELECT p.user_id AS authorId, (SELECT COUNT(*) FROM blog_post_like WHERE post_id = p.id) AS total,
              EXISTS (SELECT 1 FROM blog_post_like WHERE post_id = p.id AND user_id = ?) AS liked
       FROM blog_post p WHERE p.id = ? AND p.status = 1
     `).bind(userId, postId));
     const row = (await this.db.batch(statements)).at(-1)?.results?.[0];
-    return row ? { count: Number(row.total), liked: Boolean(row.liked) } : null;
+    return row ? { authorId: Number(row.authorId), count: Number(row.total), liked: Boolean(row.liked) } : null;
   }
 }

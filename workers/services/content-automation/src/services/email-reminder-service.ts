@@ -329,15 +329,19 @@ export class EmailReminderService {
       }
       const next = nextOccurrence(task, now);
       if (!await this.repository.finish(task, next?.toISOString() ?? null, now.toISOString())) return;
-      try {
-        const points = await this.billing.flatPoints("EMAIL_REMINDER");
-        if (points > 0) await this.billing.charge({
-          userId: task.userId, bizType: "EMAIL_REMINDER",
-          bizKey: "email:" + task.id + ":" + new Date(task.scheduledAt).getTime(),
-          bizRef: "task:" + task.id, points, remark: "定时邮件提醒发送成功",
-        });
-      } catch {
-        // Delivery is committed; the ledger request uses a deterministic key for reconciliation.
+      const isFreeTaskNotification =
+        task.deliveryMode === "IMMEDIATE" && task.clientRequestId.startsWith("mcp:");
+      if (!isFreeTaskNotification) {
+        try {
+          const points = await this.billing.flatPoints("EMAIL_REMINDER");
+          if (points > 0) await this.billing.charge({
+            userId: task.userId, bizType: "EMAIL_REMINDER",
+            bizKey: "email:" + task.id + ":" + new Date(task.scheduledAt).getTime(),
+            bizRef: "task:" + task.id, points, remark: "定时邮件提醒发送成功",
+          });
+        } catch {
+          // Delivery is committed; the ledger request uses a deterministic key for reconciliation.
+        }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message.slice(0, 1000) : "邮件投递暂时失败";

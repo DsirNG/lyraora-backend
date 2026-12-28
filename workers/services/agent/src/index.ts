@@ -22,6 +22,7 @@ import { handleAgentConfigRequest } from "./controllers/agent-config-controller.
 import { D1AgentUserPreferencesMapper } from "./mappers/d1-agent-user-preferences-mapper.js";
 import { AgentConfigService } from "./services/agent-config-service.js";
 import { handleAgentAttachmentRequest } from "./controllers/agent-attachment-controller.js";
+import { handleAgentSpeechRequest } from "./controllers/agent-speech-controller.js";
 import { handleAgentApprovalRequest } from "./controllers/agent-approval-controller.js";
 import { handleAgentRunRequest } from "./controllers/agent-run-controller.js";
 import { handleAgentWebSocketRequest } from "./controllers/agent-websocket-controller.js";
@@ -102,6 +103,8 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   }
   const attachmentResponse = await handleAgentAttachmentRequest(request, graph.attachmentService, resolveUser);
   if (attachmentResponse) return attachmentResponse;
+  const speechResponse = await handleAgentSpeechRequest(request, graph.audioService, graph.modelGateway, resolveUser);
+  if (speechResponse) return speechResponse;
   const webSocketResponse = await handleAgentWebSocketRequest(request, graph.runService, resolveUser, context);
   if (webSocketResponse) return webSocketResponse;
   const mcpResponse = await handleAgentMcpRequest(request, graph.mcpService, auth);

@@ -28,6 +28,7 @@ const routeToService = {
 };
 const workersOwnedRoutes = [
   { method: "POST", path: "/api/agent/models/export", service: "agent" },
+  { method: "POST", path: "/api/agent/speech/transcribe", service: "agent" },
   { method: "GET", path: "/api/agent/projects", service: "agent" },
   { method: "GET", path: "/api/blog/authors/{handle}", service: "content-automation" },
   { method: "POST", path: "/api/agent/projects", service: "agent" },
@@ -38,6 +39,9 @@ const workersOwnedRoutes = [
   { method: "PUT", path: "/api/agent/conversations/{id}/project", service: "agent" },
   { method: "ANY", path: "/api/mcp/wechat_mp", service: "platform-integration" },
   ...["GET", "POST"].map(method => ({ method, path: "/api/profile/task-email", service: "core" })),
+  { method: "GET", path: "/api/quick-links", service: "core" },
+  ...["GET", "POST"].map(method => ({ method, path: "/api/admin/quick-links", service: "core" })),
+  ...["PUT", "DELETE"].map(method => ({ method, path: "/api/admin/quick-links/{id}", service: "core" })),
   { method: "GET", path: "/api/authenticator/accounts", service: "core" },
   { method: "POST", path: "/api/authenticator/accounts", service: "core" },
   { method: "POST", path: "/api/authenticator/accounts/import", service: "core" },

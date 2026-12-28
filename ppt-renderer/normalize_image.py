@@ -8,6 +8,13 @@ from PIL import Image, ImageOps
 from svg_safety import safe_svg
 
 
+def encode_photo(image):
+    """Encode a fully opaque raster without carrying source metadata."""
+    output = io.BytesIO()
+    image.convert('RGB').save(output, format='JPEG', quality=93, optimize=True)
+    return output.getvalue()
+
+
 def normalize_image(payload):
     Image.MAX_IMAGE_PIXELS = 16000000
     raw = base64.b64decode(payload['data'], validate=True)
@@ -24,9 +31,20 @@ def normalize_image(payload):
         if source.format not in ('PNG', 'JPEG', 'WEBP', 'GIF') or source.width * source.height > 16000000:
             raise ValueError('Invalid image')
         image = ImageOps.exif_transpose(source).convert('RGBA')
-        image.thumbnail((2560, 2560), Image.Resampling.LANCZOS)
-        output = io.BytesIO(); image.save(output, format='PNG', optimize=True)
-        png = output.getvalue()
-        if len(png) > 8 * 1024 * 1024:
+        compact = payload.get('compact') is True
+        # A thin transparent edge may disappear during resampling. Check the original alpha first.
+        photo = compact and payload['contentType'] != 'image/svg+xml' and image.getchannel('A').getextrema() == (255, 255)
+        limit = 1920 if compact else 2560
+        image.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+        if photo:
+            encoded = encode_photo(image)
+        else:
+            output = io.BytesIO()
+            image.save(output, format='PNG', optimize=True)
+            encoded = output.getvalue()
+        if len(encoded) > 8 * 1024 * 1024:
             raise ValueError('Image too large')
-        return dict(data=base64.b64encode(png).decode(), width=image.width, height=image.height)
+        result = dict(data=base64.b64encode(encoded).decode(), width=image.width, height=image.height)
+        if compact:
+            result['contentType'] = 'image/jpeg' if photo else 'image/png'
+        return result

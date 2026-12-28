@@ -1,4 +1,5 @@
 """Transport-only contracts for the shared 1280 x 720 presentation scene."""
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -27,6 +28,9 @@ class Element(BaseModel):
     bold: bool = False
     align: Literal["left", "center", "right"] = "left"
     fill: str | None = Field(default=None, pattern=r"^#[a-fA-F0-9]{6}$")
+    gradient: list[str] | None = None
+    gradientAngle: float = Field(default=90, ge=0, le=360)
+    shadow: bool = False
     stroke: str | None = Field(default=None, pattern=r"^#[a-fA-F0-9]{6}$")
     strokeWidth: float = Field(default=1, ge=0, le=30)
     shape: Literal["rect", "ellipse", "line"] = "rect"
@@ -48,6 +52,9 @@ class Element(BaseModel):
             raise ValueError("Image requires exactly one owned reference")
         if self.type == "svg" and not self.svg.strip():
             raise ValueError("SVG element is empty")
+        if self.gradient is not None:
+            if len(self.gradient) != 2 or any(not re.fullmatch(r"#[a-fA-F0-9]{6}", color) for color in self.gradient):
+                raise ValueError("Gradient needs exactly two hex colors")
         return self
 
 

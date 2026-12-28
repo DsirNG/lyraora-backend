@@ -1,3 +1,4 @@
+import { type ReasoningMode } from "./reasoning.js";
 import type { AgentEnvironment } from "./interfaces/agent-environment.js";
 import type { AgentLanguagePreferences } from "./services/response-language.js";
 
@@ -13,7 +14,7 @@ export interface AgentTurnMessage {
   userId: number;
   conversationId: number;
   runVersion: number;
-  deepThinking: boolean;
+  deepThinking: ReasoningMode;
   language: AgentLanguagePreferences;
 }
 

@@ -191,7 +191,8 @@ export async function handleBlogMediaRequest(
       const directUrl = download ? null : await service.publicImageRedirect(objectKey);
       if (directUrl) return new Response(null, { status: 302, headers: {
         location: directUrl,
-        "cache-control": "no-store",
+        // Shorter than the 24h signature so a cached redirect never points at an expired URL.
+        "cache-control": "private, max-age=600",
         "referrer-policy": "no-referrer",
         "access-control-allow-origin": "*",
       } });

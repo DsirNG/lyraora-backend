@@ -6,10 +6,31 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from render import Deck, compile_deck, slide_svg
+from unittest.mock import patch
+from PIL import Image
+from render import Deck, compile_deck, review_pages, slide_svg
 
 
 class RenderTests(unittest.TestCase):
+    def test_review_renders_bounded_pages_in_order_without_export_or_source(self):
+        deck = Deck.model_validate({"title": "Review", "slides": [
+            {"title": "Layout", "layout": "canvas", "background": color, "notes": "private",
+             "elements": [{"type": "text", "x": 60, "y": 60, "width": 500, "height": 90,
+                           "fontSize": 36, "text": "标题"}]}
+            for color in ("#FDFDFD", "#101010")
+        ]})
+        with patch("render.export_deck", side_effect=AssertionError("unexpected PPTX export")):
+            result = review_pages(deck)
+        self.assertEqual(set(result), {"revision", "previews"})
+        self.assertEqual(len(result["previews"]), 2)
+        for index, encoded in enumerate(result["previews"]):
+            raw = base64.b64decode(encoded, validate=True)
+            self.assertLessEqual(len(raw), 256 * 1024)
+            with Image.open(io.BytesIO(raw)) as page:
+                self.assertEqual(page.format, "JPEG")
+                self.assertEqual(page.size, (960, 540))
+                self.assertEqual(page.getpixel((0, 0))[0] > 128, index == 0)
+
     def test_semantic_layouts_preserve_heading_body_and_data(self):
         for layout, blocks in [('cards', 4), ('comparison', 2), ('process', 3)]:
             deck = Deck.model_validate({'title': 'Product story', 'slides': [{
@@ -77,6 +98,16 @@ class RenderTests(unittest.TestCase):
             (path / "native.pptx").write_bytes(base64.b64decode(result["pptx"]))
             for index, png in enumerate(result["previews"]):
                 (path / f"preview-{index + 1}.png").write_bytes(base64.b64decode(png))
+
+    def test_compile_deck_omits_png_previews_when_disabled(self):
+        deck = Deck.model_validate({"title": "JsonOnly", "language": "zh-CN", "slides": [
+            {"title": "JSON 首屏", "layout": "canvas", "elements": [{"type": "text", "text": "矢量文本", "x": 60, "y": 60, "width": 500, "height": 80, "fontSize": 40, "color": "#111111"}]},
+        ]})
+        result = compile_deck(deck, include_previews=False)
+        self.assertEqual(result["previews"], [])
+        self.assertEqual(len(result["source"]["scenes"]), 1)
+        self.assertTrue(result["quality"]["passed"])
+        self.assertEqual(result["quality"]["visualReview"], "json-only")
 
 
 if __name__ == "__main__":

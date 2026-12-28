@@ -4,6 +4,9 @@ import { handleCloudCredentialImport } from "./controllers/cloud-credential-cont
 import { HttpPhoneCredentialMapper } from "./mappers/http-phone-credential-mapper.js";
 import { CloudCredentialService } from "./services/cloud-credential-service.js";
 import { handleServiceRegistryRequest } from "./controllers/service-registry-controller.js";
+import { handleQuickLinksRequest } from "./controllers/quick-links-controller.js";
+import { QuickLinksService } from "./services/quick-links-service.js";
+import { D1QuickLinksMapper } from "./mappers/d1-quick-links-mapper.js";
 import { handleCloudflareAccountRequest } from "./controllers/cloudflare-account-controller.js";
 import { ServiceRegistryService } from "./services/service-registry-service.js";
 import { D1ServiceRegistryMapper } from "./mappers/d1-service-registry-mapper.js";
@@ -328,6 +331,12 @@ async function handleCoreRequest(
     if (runtimeResponse) return runtimeResponse;
     const controlPlaneResponse = await routeControlPlane(request, env, authorizeCoreAdmin);
     if (controlPlaneResponse) return controlPlaneResponse;
+    const quickLinksResponse = await handleQuickLinksRequest(
+      request,
+      new QuickLinksService(new D1QuickLinksMapper(env.DB)),
+      authorizeCoreAdmin,
+    );
+    if (quickLinksResponse) return quickLinksResponse;
     env = await resolveRuntimeSettings(env, "core");
     const registryResponse = await handleServiceRegistryRequest(request,
       new ServiceRegistryService(new D1ServiceRegistryMapper(env.DB), new HttpServiceHealthMapper(env.SERVICE_REGISTRY_ALLOWED_HOSTS || "", undefined, env.CLUSTER_INTERNAL_SECRET), env.SERVICE_REGISTRY_ALLOWED_HOSTS || ""), authorizeCoreAdmin);

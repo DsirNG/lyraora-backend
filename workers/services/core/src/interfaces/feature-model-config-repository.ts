@@ -1,4 +1,5 @@
 export interface SelectableChatModelConfig {
+  reasoningEfforts?: import("@dinqor/worker-runtime/reasoning").Effort[];
   model: string;
   label?: string;
   isDefault?: boolean;

@@ -22,10 +22,10 @@ export class AgentPresentationTaskObject {
     const legacy = new OssAgentAttachmentStorageMapper(env);
     const storage = env.STORAGE_SERVICE_URL ? new HttpManagedStorageMapper(env, legacy, undefined, "agent.presentation") : legacy;
     const attachments = new AgentAttachmentService(new D1AgentAttachmentMapper(env.DB), storage, media);
-    return new AgentPresentationTaskService(state.storage,
-      new HttpPresentationRendererMapper(env.PPT_RENDERER_URL ?? "", env.PPT_RENDERER_TOKEN ?? ""),
+    const renderer = new HttpPresentationRendererMapper(env.PPT_RENDERER_URL ?? "", env.PPT_RENDERER_TOKEN ?? "");
+    return new AgentPresentationTaskService(state.storage, renderer,
       new AgentAttachmentService(new D1AgentAttachmentMapper(env.DB), storage),
-      callback => state.blockConcurrencyWhile(callback), new PresentationAssetMapper(attachments, media));
+      callback => state.blockConcurrencyWhile(callback), new PresentationAssetMapper(attachments, media, undefined, asset => renderer.compact(asset)));
   }
   async fetch(request: Request): Promise<Response> {
     if (!backgroundAllowed(this.env.AGENT_CUTOVER_MODE)) return cutoverUnavailable();
@@ -36,6 +36,17 @@ export class AgentPresentationTaskObject {
       const userId = input.userId;
       if (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0) return apiError(401, "身份无效");
       const action = new URL(request.url).pathname.slice(1);
+      if (action === "review-pages") {
+        if (typeof input.conversationId !== "number" || !Number.isSafeInteger(input.conversationId)
+            || typeof input.version !== "number" || !Number.isSafeInteger(input.version) || input.version < 1)
+          return apiError(400, "PPT 审稿参数无效");
+        const previews = await tasks.reviewPages(userId, input.conversationId, input.version);
+        return jsonResponse({ code: 200, message: "success", data: { previews } });
+      }
+      if (action === "render-previews") {
+        const version = input.version !== undefined ? Number(input.version) : undefined;
+        return jsonResponse({ code: 200, message: "success", data: { previews: await tasks.renderPreviews(userId, version) } });
+      }
       if (action === "start") {
         if (typeof input.id !== "string" || !/^[a-f0-9]{32}$/.test(input.id)
           || typeof input.conversationId !== "number" || !Number.isSafeInteger(input.conversationId) || input.conversationId <= 0) return apiError(400, "PPT 参数无效");

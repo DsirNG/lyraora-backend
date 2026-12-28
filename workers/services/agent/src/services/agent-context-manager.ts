@@ -1,3 +1,4 @@
+import { routes } from "./agent-tool-catalog.js";
 import type { AgentInputMessage } from "./agent-context-engine.js";
 import type { GalleryStore } from "./agent-gallery.js";
 import { isAudioAttachment } from "./agent-attachment-service.js";
@@ -95,7 +96,7 @@ export function isAssistantPortraitSaveRequest(history: { role: string; content:
 
 export function isPresentationRequest(history: { role: string; content: string }[]): boolean {
   const latest = [...history].reverse().find(item => item.role === "user")?.content ?? "";
-  return /(?:pptx?|powerpoint|演示文稿|幻灯片|presentation|汇报材料)/i.test(latest);
+  return routes.presentation.test(latest);
 }
 
 export function isQuestionOnlyWithoutPublishIntent(rawText: string): boolean {

@@ -994,6 +994,11 @@ export const ROUTES =
   },
   {
     "method": "POST",
+    "path": "/api/agent/speech/transcribe",
+    "service": "agent"
+  },
+  {
+    "method": "POST",
     "path": "/api/auth/phone/confirm-link",
     "service": "core"
   },
@@ -1373,6 +1378,16 @@ export const ROUTES =
     "service": "agent"
   },
   {
+    "method": "PUT",
+    "path": "/api/admin/quick-links/{id}",
+    "service": "core"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/quick-links/{id}",
+    "service": "core"
+  },
+  {
     "method": "DELETE",
     "path": "/api/agent/mcp-servers/{id}",
     "service": "agent"
@@ -1466,6 +1481,16 @@ export const ROUTES =
     "method": "POST",
     "path": "/api/admin/mcp-servers",
     "service": "agent"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/quick-links",
+    "service": "core"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/quick-links",
+    "service": "core"
   },
   {
     "method": "GET",
@@ -1966,6 +1991,11 @@ export const ROUTES =
     "method": "PUT",
     "path": "/api/blog/posts/{id}",
     "service": "content-automation"
+  },
+  {
+    "method": "GET",
+    "path": "/api/quick-links",
+    "service": "core"
   },
   {
     "method": "ANY",

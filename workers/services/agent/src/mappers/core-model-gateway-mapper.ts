@@ -1,3 +1,4 @@
+import { modelEfforts } from "@dinqor/worker-runtime/reasoning";
 import type {
   AgentAvailableModel,
   AgentModelEndpoint,
@@ -90,12 +91,17 @@ export class CoreModelGatewayMapper implements AgentModelGateway {
       }
       const candidates = result.candidates.filter(isEndpoint).map((endpoint) => ({
         ...endpoint,
+        reasoningEfforts: modelEfforts(endpoint.model, endpoint.apiStyle, endpoint.reasoningEfforts),
         context: contextFor(this.env.AGENT_MODEL_CONTEXT, endpoint.model),
         apiStyle: endpoint.apiStyle === "CHAT_COMPLETIONS" ? "CHAT_COMPLETIONS" as const : "RESPONSES" as const,
       }));
-      const availableModels = Array.isArray(result.availableModels)
+      const catalog: AgentAvailableModel[] = Array.isArray(result.availableModels)
         ? result.availableModels.filter(isAvailableModel)
         : (candidates[0]?.model ? [{ model: candidates[0].model, label: candidates[0].model, isDefault: true }] : []);
+      const availableModels = catalog.map(({ model, label, isDefault, reasoningEfforts }) => ({
+        model, label, isDefault,
+        reasoningEfforts: modelEfforts(model, candidates.find(c => c.model === model)?.apiStyle ?? "RESPONSES", reasoningEfforts),
+      }));
       const defaultModel = typeof result.defaultModel === "string" && result.defaultModel.trim()
         ? result.defaultModel.trim()
         : (availableModels.find((m) => m.isDefault)?.model ?? availableModels[0]?.model ?? null);
@@ -117,10 +123,11 @@ export class CoreModelGatewayMapper implements AgentModelGateway {
     }
     const apiStyle = this.env.AGENT_MODEL_API_STYLE?.trim().toUpperCase() === "CHAT_COMPLETIONS"
       ? "CHAT_COMPLETIONS" : "RESPONSES";
+    const reasoningEfforts = modelEfforts(model, apiStyle);
     return {
       managed: false,
-      endpoints: [{ providerId: 0, baseUrl, apiKey, model, apiStyle, context: contextFor(this.env.AGENT_MODEL_CONTEXT, model) }],
-      availableModels: [{ model, label: model, isDefault: true }],
+      endpoints: [{ providerId: 0, baseUrl, apiKey, model, apiStyle, reasoningEfforts, context: contextFor(this.env.AGENT_MODEL_CONTEXT, model) }],
+      availableModels: [{ model, label: model, isDefault: true, reasoningEfforts }],
       defaultModel: model,
     };
   }

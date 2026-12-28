@@ -1,3 +1,4 @@
+import { modelEfforts } from "@dinqor/worker-runtime/reasoning";
 import type { D1Binding } from "@dinqor/worker-runtime";
 import { decryptSecret } from "./secret-service.js";
 import { D1ModelGatewayMapper } from "../mappers/d1-model-gateway-mapper.js";
@@ -79,11 +80,15 @@ export async function resolveAgentModelGateway(
         { id: entry.primaryProviderId, model: entry.model, apiStyle: entry.primaryApiStyle },
         { id: entry.fallbackProviderId, model: entry.model, apiStyle: entry.fallbackApiStyle },
       ]);
+      for (const endpoint of endpoints) {
+        endpoint.reasoningEfforts = modelEfforts(endpoint.model, endpoint.apiStyle, entry.reasoningEfforts);
+      }
       if (endpoints.length > 0) validEntries.push({ entry, candidates: endpoints });
     }
     if (validEntries.length > 0) {
       const defaultIdx = Math.max(0, validEntries.findIndex(({ entry }) => entry.isDefault));
-      const availableModels: AgentAvailableModel[] = validEntries.map(({ entry }, index) => ({
+      const availableModels: AgentAvailableModel[] = validEntries.map(({ entry, candidates }, index) => ({
+        reasoningEfforts: candidates[0]!.reasoningEfforts,
         model: entry.model.trim(),
         label: entry.label?.trim() || entry.model.trim(),
         isDefault: index === defaultIdx,
@@ -105,7 +110,8 @@ export async function resolveAgentModelGateway(
   return {
     managed: true,
     candidates,
-    availableModels: primaryName ? [{ model: primaryName, label: primaryName, isDefault: true }] : [],
+    availableModels: primaryName ? [{ model: primaryName, label: primaryName, isDefault: true,
+      reasoningEfforts: modelEfforts(primaryName, candidates[0]?.apiStyle ?? "RESPONSES") }] : [],
     defaultModel: primaryName,
   };
 }

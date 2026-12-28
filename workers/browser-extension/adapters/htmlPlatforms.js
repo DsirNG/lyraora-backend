@@ -476,8 +476,11 @@ const BJH_RULES = [
 ];
 const BJH_APP_ID = "1589639493090961";
 
+const BJH_AUTH_MS = 30000;
+const BJH_TRANSFER_MS = 60000;
+
 async function uploadBaijiahaoImage(authToken, imgUrl) {
-  const blob = await downloadImageBlob(imgUrl);
+  const blob = await downloadImageBlob(imgUrl, BJH_TRANSFER_MS, "下载百家号正文图片");
   const fd = new FormData();
   fd.append("media", blob, imageFilenameFromUrl(imgUrl, blob.type));
   fd.append("type", "image");
@@ -491,7 +494,7 @@ async function uploadBaijiahaoImage(authToken, imgUrl) {
     method: "POST",
     headers: { token: authToken },
     body: fd,
-  });
+  }, BJH_TRANSFER_MS, "上传百家号图片");
   const json = await readJson(res, "上传百家号图片失败");
   const rawUrl = json?.ret?.https_url || json?.ret?.url;
   if (!rawUrl) throw new Error(json?.errmsg || "百家号图片未返回地址");
@@ -499,14 +502,14 @@ async function uploadBaijiahaoImage(authToken, imgUrl) {
 }
 
 async function uploadBaijiahaoCover(authToken, imgUrl) {
-  const blob = await downloadImageBlob(imgUrl);
+  const blob = await downloadImageBlob(imgUrl, BJH_TRANSFER_MS, "下载百家号封面");
   const dataUri = await blobToDataUri(blob);
   const base64 = dataUri.slice(dataUri.indexOf(",") + 1);
   const res = await fetchWithTimeout("https://baijiahao.baidu.com/pcui/picture/processproxy", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", token: authToken },
     body: new URLSearchParams({ "action[0]": "save", base64: `,${base64}` }),
-  });
+  }, BJH_TRANSFER_MS, "上传百家号封面");
   const json = await readJson(res, "上传百家号封面失败");
   const rawUrl = json?.ret?.https_url || json?.ret?.url || json?.ret?.original_url;
   if (!rawUrl) return "";
@@ -517,12 +520,12 @@ export async function syncBaijiahao(article, { mode = "draft", onProgress } = {}
   return withHeaderRules(BJH_RULES, async () => {
     onProgress?.({ stage: "checking_auth", message: "正在验证百家号登录状态…" });
     const appInfo = await readJson(
-      await fetchWithTimeout(`https://baijiahao.baidu.com/builder/app/appinfo?_=${Date.now()}`),
+      await fetchWithTimeout(`https://baijiahao.baidu.com/builder/app/appinfo?_=${Date.now()}`, {}, BJH_AUTH_MS, "验证百家号登录状态"),
       "检查百家号登录失败",
     );
     if (!appInfo?.data?.user?.userid) throw new Error("LOCAL_SESSION_MISSING");
 
-    const editPage = await fetchWithTimeout("https://baijiahao.baidu.com/builder/rc/edit");
+    const editPage = await fetchWithTimeout("https://baijiahao.baidu.com/builder/rc/edit", {}, BJH_AUTH_MS, "获取百家号发布凭证");
     if (!editPage.ok) throw new Error(`获取百家号凭证失败: HTTP ${editPage.status}`);
     const authToken = (await editPage.text()).match(/window\.__BJH__INIT__AUTH__\s*=\s*['"]([^'"]+)['"]/)?.[1];
     if (!authToken) throw new Error("未能提取百家号发布凭证，请重新登录百家号");
@@ -581,7 +584,7 @@ export async function syncBaijiahao(article, { mode = "draft", onProgress } = {}
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", token: authToken },
       body: params,
-    });
+    }, BJH_TRANSFER_MS, "保存百家号草稿");
     const saved = await readJsonp(saveRes, "保存百家号草稿失败");
     const articleId = saved?.ret?.article_id;
     if ((saved?.errno !== 0 && saved?.errmsg !== "success") || !articleId) {

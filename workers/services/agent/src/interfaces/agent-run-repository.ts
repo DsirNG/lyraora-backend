@@ -29,6 +29,9 @@ export interface AgentConversationRecord {
 }
 
 export interface AgentRunMessage {
+  invocationId?: string | null;
+  runVersion?: number;
+  createdAt?: string;
   id: number;
   role: "user" | "assistant";
   kind?: string;
@@ -96,6 +99,8 @@ export interface AgentTurnRepository {
   pendingDispatches?(): Promise<import("../agent-run-dispatcher.js").AgentTurnMessage[]>;
   markDispatched?(conversationId: number, runVersion: number): Promise<void>;
   findOwnedConversation(userId: number, conversationId: number): Promise<AgentConversationRecord | null>;
+  steerTurn?(userId: number, conversationId: number, runVersion: number, key: string, content: string): Promise<number | null>;
+  steeringVersion?(userId: number, conversationId: number, runVersion: number): Promise<number>;
   claimTurn(userId: number, conversationId: number, content: string, attachments: unknown[], options?: AgentTurnClaim): Promise<number | null>;
   saveToolBatch?(userId: number, conversationId: number, runVersion: number, checkpoint: string): Promise<boolean>;
   loadToolBatch?(userId: number, conversationId: number, runVersion: number): Promise<string | null>;
@@ -107,7 +112,9 @@ export interface AgentTurnRepository {
   latestModel?(userId:number, conversationId:number):Promise<string | undefined>;
   recentMessages(conversationId: number, limit?: number): Promise<AgentRunMessage[]>;
   previousImageReceipts?(userId:number,conversationId:number,runVersion:number):Promise<{tool:string;prompt:string;assetId:number}[]>;
+  interruptedPresentationRead?(userId:number,conversationId:number,runVersion:number):Promise<{id:string;version:number} | undefined>;
   previousDelivery?(userId:number,conversationId:number,runVersion:number):Promise<import("../services/agent-delivery-review.js").DeliverySnapshot | undefined>;
+  recentToolSnapshot?(conversationId: number): Promise<{ results: unknown[]; latestRun?: number }>;
   recentToolResults?(conversationId: number): Promise<unknown[]>;
   appendEvent(conversationId: number, runVersion: number, eventType: string, data: unknown): Promise<number>;
   /** False means the run is no longer active or this execution identity already exists. */
@@ -121,7 +128,7 @@ export interface AgentTurnRepository {
     kind: AgentSpecialMessageKind,
     content: unknown,
   ): Promise<void>;
-  finishTurn(userId: number, conversationId: number, runVersion: number, answer: string): Promise<{ completeEventId: number }>;
+  finishTurn(userId: number, conversationId: number, runVersion: number, answer: string, steeringVersion?: number): Promise<{ completeEventId: number }>;
   failTurn(userId: number, conversationId: number, runVersion: number, message: string): Promise<number>;
   requestCancellation?(userId: number, conversationId: number, runVersion: number): Promise<boolean>;
   /** Refreshes updated_at while the turn orchestrator is actively reasoning or streaming so watchdogs do not reclaim live turns. */
@@ -131,7 +138,7 @@ export interface AgentTurnRepository {
   /** Returns the lease after a failed attempt so a queue retry can claim the same run version again. */
   releaseRunLease?(userId: number, conversationId: number, runVersion: number, owner?: string): Promise<void>;
   cancelTurn(userId: number, conversationId: number, expectedRunVersion?: number): Promise<AgentConversationRecord | null>;
-  isCancellationRequested(userId: number, conversationId: number, runVersion: number): Promise<boolean>;
+  isCancellationRequested(userId: number, conversationId: number, runVersion: number, observeSteering?: (revision: number) => void): Promise<boolean>;
   ownedEventPage?(userId: number, conversationId: number, runVersion: number, cursor: number): Promise<{events: AgentRunEvent[]; running: boolean}>;
   listEventsAfter(conversationId: number, runVersion: number, afterEventId: number): Promise<AgentRunEvent[]>;
 }

@@ -395,6 +395,8 @@ test("Agent sends owned images and files as Responses API content blocks", async
   const blocks = requestBody.input.at(-1).content;
   assert.deepEqual(blocks.map((block) => block.type), ["input_text", "input_image", "input_file"]);
   assert.equal(blocks[1].image_url, image.url);
+  assert.equal(blocks[1].detail,"auto");
+  assert.equal(service.responsesContent("preview",[image],true,[image.id])[1].detail,"low");
   assert.equal(blocks[2].file_url, file.url);
 });
 

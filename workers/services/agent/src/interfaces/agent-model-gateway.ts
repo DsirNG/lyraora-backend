@@ -8,6 +8,7 @@ export interface AgentModelContext {
 }
 
 export interface AgentModelEndpoint {
+  reasoningEfforts?: import("@dinqor/worker-runtime/reasoning").Effort[];
   context?: AgentModelContext;
   providerId: number;
   baseUrl: string;
@@ -17,6 +18,7 @@ export interface AgentModelEndpoint {
 }
 
 export interface AgentAvailableModel {
+  reasoningEfforts?: import("@dinqor/worker-runtime/reasoning").Effort[];
   model: string;
   label: string;
   isDefault: boolean;

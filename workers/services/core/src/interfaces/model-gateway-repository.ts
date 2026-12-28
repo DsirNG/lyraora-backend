@@ -22,6 +22,7 @@ export interface ModelGatewayRepository {
 }
 
 export interface AgentModelEndpoint {
+  reasoningEfforts?: import("@dinqor/worker-runtime/reasoning").Effort[];
   providerId: number;
   baseUrl: string;
   apiKey: string;
@@ -30,6 +31,7 @@ export interface AgentModelEndpoint {
 }
 
 export interface AgentAvailableModel {
+  reasoningEfforts?: import("@dinqor/worker-runtime/reasoning").Effort[];
   model: string;
   label: string;
   isDefault: boolean;

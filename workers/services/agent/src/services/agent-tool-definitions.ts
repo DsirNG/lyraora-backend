@@ -412,10 +412,11 @@ export const PUBLISH_POST_TOOL: AgentFunctionTool = {
 
 export const DELEGATE_SUBTASK_TOOLS: AgentFunctionTool[] = [{
   name: "delegate_subtask",
-  description: "把需要多步只读取证（含项目历史、文档、附件或按页查看项目原图）的独立问题交给一个上下文隔离的子智能体，只返回它的结论。brief 必须自包含。",
+  description: "把需要多步只读取证（含项目历史、文档、附件或按页查看项目原图）的独立问题交给一个上下文隔离的子智能体，只返回它的结论。互相独立的子任务可在同一轮并发调用多个 delegate_subtask，并传简短 name 作为分工名称。brief 必须自包含。",
   parameters: {
     type: "object",
     properties: {
+      name: { type: "string", maxLength: 80, description: "可选，简短的子智能体分工名称（如 Runtime review、历史文章核对）" },
       objective: { type: "string", minLength: 1, maxLength: 300 },
       brief: { type: "string", maxLength: 2000 },
       tools: { type: "array", maxItems: 8, items: { type: "string" } },

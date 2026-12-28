@@ -345,7 +345,7 @@ test("legacy public image links redirect to OSS without reading bytes and reject
   const response = await handleBlogMediaRequest(new Request("https://api.example/api/public/blog/media/" + asset.storedName), service);
   assert.equal(response.status, 302);
   assert.match(response.headers.get("location"), /^https:\/\/images\.oss-cn-beijing/);
-  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("cache-control"), "private, max-age=600");
   const missing = await handleBlogMediaRequest(new Request("https://api.example/api/public/blog/media/42/2026/11/00000000-0000-0000-0000-000000000000.png"), service);
   assert.equal(missing.status, 404);
 });

@@ -13,6 +13,14 @@ export const presentationPdfDefinition = {
   },
 };
 
+function decodeBase64Png(value: unknown): Uint8Array | null {
+  if (typeof value !== "string" || !value.length || value.length > 6_000_000 || value.length % 4 || /[^A-Za-z0-9+/=]/.test(value)) return null;
+  const raw = atob(value);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71 ? bytes : null;
+}
+
 export function presentationPdfTool(service:PresentationPort,
     attachments:Pick<AgentAttachmentService,"readOwnedBytes"|"upload">): AgentTool {
   return {
@@ -21,16 +29,36 @@ export function presentationPdfTool(service:PresentationPort,
       ctx.signal.throwIfAborted();
       const deck = await service.action(ctx.userId,String(args.id),"get",{version:args.version});
       const previews = deck.files?.previews;
-      if (deck.id !== args.id || deck.conversationId !== ctx.conversationId || deck.version !== args.version ||
-          deck.status !== "completed" || !previews?.length || previews.length !== deck.deck.slides.length) {
+      if (deck.id !== args.id || deck.conversationId !== ctx.conversationId || deck.version !== args.version || deck.status !== "completed") {
         throw new AgentToolExecutionError("INVALID_INPUT","PPT 版本未完成或预览不完整");
       }
+      let pageImages: Uint8Array[] = [];
+      if (previews?.length === deck.deck.slides.length) {
+        for (const preview of previews) {
+          ctx.signal.throwIfAborted();
+          const file = await attachments.readOwnedBytes(ctx.userId,preview.id,ctx.signal);
+          if (file.contentType !== "image/png") throw new AgentToolExecutionError("INVALID_INPUT","PPT 预览格式无效");
+          pageImages.push(file.bytes);
+        }
+      } else {
+        let transient: unknown;
+        try {
+          transient = await service.action(ctx.userId,String(args.id),"render-previews",{version:args.version});
+        } catch {
+          throw new AgentToolExecutionError("INVALID_INPUT","当前 PPT 仅生成 JSON 与 PPTX 文件，未生成 PNG 预览");
+        }
+        const list = (transient as { previews?: unknown } | null)?.previews;
+        if (!Array.isArray(list) || list.length !== deck.deck.slides.length) {
+          throw new AgentToolExecutionError("INVALID_INPUT","当前 PPT 仅生成 JSON 与 PPTX 文件，未生成 PNG 预览");
+        }
+        const decoded = list.map(decodeBase64Png);
+        if (decoded.some(item => !item)) throw new AgentToolExecutionError("INVALID_INPUT","PPT 预览格式无效");
+        pageImages = decoded as Uint8Array[];
+      }
       const pdf = await PDFDocument.create();
-      for (const preview of previews) {
+      for (const png of pageImages) {
         ctx.signal.throwIfAborted();
-        const file = await attachments.readOwnedBytes(ctx.userId,preview.id,ctx.signal);
-        if (file.contentType !== "image/png") throw new AgentToolExecutionError("INVALID_INPUT","PPT 预览格式无效");
-        const image = await pdf.embedPng(file.bytes);
+        const image = await pdf.embedPng(png);
         await image.embed();
         const width = 960;
         const height = width * image.height / image.width;

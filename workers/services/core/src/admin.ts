@@ -1,3 +1,4 @@
+import { isEffortList } from "@dinqor/worker-runtime/reasoning";
 import { ModelProbeService } from "./services/model-probe-service.js";
 import { HttpModelProbeMapper } from "./mappers/http-model-probe-mapper.js";
 import { ModelProviderBalanceService, normalizeBalanceProvider } from "./services/model-provider-balance-service.js";
@@ -356,7 +357,11 @@ async function featureConfigs(
       if (Number.isNaN(itemPrimaryId) || Number.isNaN(itemFallbackId) || itemPrimaryId === null) {
         return apiError(400, "供应商 ID 格式不正确");
       }
+      if (item.reasoningEfforts !== undefined && !isEffortList(item.reasoningEfforts)) {
+        return apiError(400, "模型思考档位无效或重复");
+      }
       selectableModels.push({
+        reasoningEfforts: item.reasoningEfforts,
         model: text(item.model) || "",
         label: text(item.label) || undefined,
         isDefault: item.isDefault === true,

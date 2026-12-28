@@ -542,6 +542,31 @@ test("coarse rate limiting keys requests by route and authenticated user or edge
   managedRateLimit = false;
 });
 
+test("public media rate limit buckets are per image, not shared across the wildcard route", async () => {
+  const keys = [];
+  managedRateLimit = true;
+  const env = {
+    ...environment(),
+    GATEWAY_RATE_LIMIT_ENABLED: "true",
+    GATEWAY_RATE_LIMITER: { async limit({ key }) { keys.push(key); return { success: true }; } },
+  };
+  const paths = [
+    "/api/public/blog/media/3/2026/11/f12134ac-8e69-4b08-ae6a-20694f896466.png",
+    "/api/public/blog/media/3/2026/11/a12134ac-8e69-4b08-ae6a-20694f896467.png",
+  ];
+  await withFetch(async () => new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "content-type": "image/png" } }), async () => {
+    for (const path of paths) {
+      const response = await gatewayWorker.fetch(
+        new Request("https://api.example" + path, { headers: { "cf-connecting-ip": "198.51.100.25" } }), env);
+      assert.equal(response.status, 200);
+    }
+  });
+  managedRateLimit = false;
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
+  assert.ok(keys[0].endsWith(paths[0] + ":198.51.100.25"));
+});
+
 test("Swagger UI and OpenAPI docs are public and generated from the Gateway route manifest", async () => {
   const ui = await gatewayWorker.fetch(
     new Request("https://gateway.example/swagger-ui/index.html"),

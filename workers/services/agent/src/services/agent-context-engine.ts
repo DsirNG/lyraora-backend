@@ -18,6 +18,16 @@ export interface AgentInputMessage {
   /** Main-turn projection only; never serialized as model input. */
   nativeSearch?: boolean;
   cacheBase?: string;
+  turnClock?: string;
+  sentAt?: string;
+  messageRun?: number;
+  receiptRun?: number;
+  historyReceipt?: boolean;
+  recoveredSteps?: boolean;
+  presentationTurn?: boolean;
+  presentationPolicyEnd?: boolean;
+  compactPreviewIds?: number[];
+  timeZone?: string;
   cacheState?: string;
   turnBoundary?: boolean;
 }

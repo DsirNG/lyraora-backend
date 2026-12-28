@@ -11,7 +11,7 @@ from concurrent.futures import ProcessPoolExecutor
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import ValidationError
 
-from render import Deck, compile_deck
+from render import Deck, compile_deck, review_pages
 from normalize_image import normalize_image
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -138,11 +138,14 @@ async def render(request: Request):
             raise ValueError("Text block too long")
     except (ValidationError, ValueError, TypeError):
         raise HTTPException(400, "Invalid slide data") from None
+    preview_mode = request.query_params.get("previews")
     if busy.locked():
         raise HTTPException(429, "Renderer busy; retry later")
     async with busy:
         try:
-            return await asyncio.get_running_loop().run_in_executor(pool, compile_deck, deck)
+            if preview_mode == "review":
+                return await asyncio.get_running_loop().run_in_executor(pool, review_pages, deck)
+            return await asyncio.get_running_loop().run_in_executor(pool, compile_deck, deck, preview_mode != "0")
         except ValueError as error:
             detail = str(error)
             if detail.startswith(("PPT_TEXT_FIT:", "PPT_SVG_INVALID:", "PPT_ASSET_INVALID:")):

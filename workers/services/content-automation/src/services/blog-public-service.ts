@@ -1,3 +1,4 @@
+import { publicPostOffsets } from "./public-post-counts.js";
 import type { ArticleContentReader } from "../interfaces/external-publication.js";
 import type {
   BlogPostRecord,
@@ -163,7 +164,7 @@ function toResponse(
     date: row.date,
     readTime: row.readTime,
     tips: row.tips,
-    views: row.views,
+    views: row.views + publicPostOffsets(row.id, row.userId).views,
     status: row.status,
     csdnSynced: Boolean(row.csdnSynced),
     juejinSynced: Boolean(row.juejinSynced),

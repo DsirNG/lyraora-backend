@@ -11,10 +11,29 @@ from xml.etree import ElementTree as ET
 import resvg_py
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from normalize_image import encode_photo
 from svg_safety import safe_svg
 
 FONT = "Noto Sans CJK SC"
 Image.MAX_IMAGE_PIXELS = 16000000
+LINE_HEIGHT_RATIO = 1.35
+MIN_TEXT_FIT_TOLERANCE_PX = 6.0
+MAX_TEXT_FIT_TOLERANCE_PX = 12.0
+TEXT_FIT_TOLERANCE_RATIO = 0.2
+MIN_AUTO_FIT_SCALE = 0.85
+MIN_FONT_SIZE_PX = 8.0
+PHOTO_COMPACT_THRESHOLD = 12 * 1024 * 1024
+
+
+def text_fit_tolerance(font_size):
+    """Allow harmless trailing leading and rounding drift without failing the deck."""
+    return min(MAX_TEXT_FIT_TOLERANCE_PX, max(MIN_TEXT_FIT_TOLERANCE_PX, font_size * TEXT_FIT_TOLERANCE_RATIO))
+
+
+def _measure_text(el, size):
+    lines = wrap_text(el["text"], size, el["width"], el["bold"], el["fontFamily"])
+    line_height = size * LINE_HEIGHT_RATIO
+    return lines, line_height, len(lines) * line_height
 
 
 @lru_cache(maxsize=64)
@@ -32,28 +51,80 @@ def font(size, bold=False, family=FONT):
     raise RuntimeError("A CJK font is required for preview and text measurement")
 
 
+_CJK_OPEN = "（《【“‘(["
+_CJK_CLOSE = "，。；：！？、）》】”’)]"
+_CLAUSE_BREAK = "，、；：｜|—/ "
+
+
+def _greedy_wrap_paragraph(paragraph, measured, width):
+    if not paragraph:
+        return [""]
+    result = []
+    line = ""
+    # Preserve every character. Prefer a word boundary when a Latin word crosses a line.
+    for char in paragraph:
+        candidate = line + char
+        if line and measured.getlength(candidate) > width:
+            split = line.rfind(" ")
+            if (len(line) > 1 and (char in "，。；：！？、）》】”’" or line[-1] in "（《【“‘")
+                    and measured.getlength(line[-1] + char) <= width):
+                result.append(line[:-1])
+                line = line[-1] + char
+            elif split > 0 and ord(char) < 128 and char.isalnum() and line[-1].isalnum():
+                result.append(line[:split])
+                line = line[split + 1:] + char
+            else:
+                result.append(line)
+                line = char
+        else:
+            line = candidate
+    result.append(line)
+    return result
+
+
+def _balance_two_line_cjk_heading(paragraph, measured, width):
+    total_w = measured.getlength(paragraph)
+    if total_w <= width or len(paragraph) < 6 or not any("\u4e00" <= c <= "\u9fff" for c in paragraph):
+        return None
+    best_punct = None
+    best_even = None
+    for i in range(1, len(paragraph) - 1):
+        prev_c, next_c = paragraph[i - 1], paragraph[i]
+        if prev_c in _CJK_OPEN or next_c in _CJK_CLOSE:
+            continue
+        if prev_c.isascii() and prev_c.isalnum() and next_c.isascii() and next_c.isalnum():
+            continue
+        left = paragraph[:i].rstrip()
+        right = paragraph[i:].lstrip()
+        if not left or not right:
+            continue
+        lw, rw = measured.getlength(left), measured.getlength(right)
+        if lw > width or rw > width:
+            continue
+        dist = abs(lw - rw)
+        ratio = lw / total_w
+        if prev_c in _CLAUSE_BREAK and 0.25 <= ratio <= 0.75:
+            if best_punct is None or dist < best_punct[0]:
+                best_punct = (dist, [left, right])
+        if 2 <= i <= len(paragraph) - 2:
+            if best_even is None or dist < best_even[0]:
+                best_even = (dist, [left, right])
+    chosen = best_punct or best_even
+    return chosen[1] if chosen else None
+
+
 def wrap_text(value, size, width, bold, family=FONT):
     measured = font(size, bold, family)
+    if size >= 32 and "\n" not in value:
+        greedy = _greedy_wrap_paragraph(value, measured, width)
+        if len(greedy) == 2:
+            balanced = _balance_two_line_cjk_heading(value, measured, width)
+            if balanced:
+                return balanced
+        return greedy
     result = []
     for paragraph in value.split("\n"):
-        if not paragraph:
-            result.append("")
-            continue
-        line = ""
-        # Preserve every character. Prefer a word boundary when a Latin word crosses a line.
-        for char in paragraph:
-            candidate = line + char
-            if line and measured.getlength(candidate) > width:
-                split = line.rfind(" ")
-                if split > 0 and ord(char) < 128 and char.isalnum() and line[-1].isalnum():
-                    result.append(line[:split])
-                    line = line[split + 1:] + char
-                else:
-                    result.append(line)
-                    line = char
-            else:
-                line = candidate
-        result.append(line)
+        result.extend(_greedy_wrap_paragraph(paragraph, measured, width))
     return result
 
 
@@ -139,7 +210,7 @@ def prepare_scene(deck, item, index, assets):
     source = [v.model_dump(exclude_none=True) for v in item.elements] if item.layout == "canvas" else legacy_elements(deck, item, index)
     if item.layout != "canvas" and item.elements:
         source.extend(v.model_dump(exclude_none=True) for v in item.elements)
-    scene = {"background": item.background or p["background"], "elements": []}
+    scene = {"background": item.background or p["background"], "elements": [], "warnings": []}
     if item.layout == "canvas" and not source:
         raise ValueError(f"PPT_TEXT_FIT: page {index + 1} canvas has no elements; author visible content in elements")
     for n, original in enumerate(source):
@@ -151,10 +222,23 @@ def prepare_scene(deck, item, index, assets):
             el.setdefault("align", "left")
             el.setdefault("color", p["foreground"])
             el.setdefault("fontFamily", FONT)
-            el["_lines"] = wrap_text(el["text"], el["fontSize"], el["width"], el["bold"], el["fontFamily"])
-            el["_lineHeight"] = el["fontSize"] * 1.35
-            if len(el["_lines"]) * el["_lineHeight"] > el["height"] + .1:
-                raise ValueError(f"PPT_TEXT_FIT: page {index + 1} element {n + 1} needs {len(el['_lines']) * el['_lineHeight']:.0f}px height, has {el['height']:g}px; enlarge the box or rewrite the text")
+            original_size = el["fontSize"]
+            lines, line_height, needed = _measure_text(el, original_size)
+            if needed > el["height"] + text_fit_tolerance(original_size):
+                # Step down gently (up to 15%) before failing so near-miss layouts keep all text intact.
+                min_size = max(MIN_FONT_SIZE_PX, math.ceil(original_size * MIN_AUTO_FIT_SCALE))
+                fitted = None
+                for candidate in range(math.floor(original_size - 0.01), int(min_size) - 1, -1):
+                    c_lines, c_line_height, c_needed = _measure_text(el, float(candidate))
+                    if c_needed <= el["height"] + text_fit_tolerance(float(candidate)):
+                        fitted = (candidate, c_lines, c_line_height)
+                        break
+                if fitted is None:
+                    raise ValueError(f"PPT_TEXT_FIT: page {index + 1} element {n + 1} needs {needed:.0f}px height, has {el['height']:g}px; enlarge the box or rewrite the text")
+                el["fontSize"], lines, line_height = fitted
+                scene["warnings"].append(f"page {index + 1} element {n + 1}: fontSize {original_size:g}->{el['fontSize']:g}px to fit {el['height']:g}px")
+            el["_lines"] = lines
+            el["_lineHeight"] = line_height
         elif el["type"] in ("image", "svg"):
             w, h = max(1, round(el["width"] * 1.5)), max(1, round(el["height"] * 1.5))
             if el["type"] == "svg":
@@ -174,6 +258,8 @@ def prepare_scene(deck, item, index, assets):
                 if key not in assets:
                     raise ValueError(f"PPT_ASSET_INVALID: page {index + 1} element {n + 1} missing {key}")
                 image = assets[key].copy()
+                if image.getchannel("A").getextrema() != (255, 255):
+                    el["_source_transparent"] = True
             if el.get("fit", "cover") == "contain":
                 image.thumbnail((w, h), Image.Resampling.LANCZOS)
                 canvas = Image.new("RGBA", (w, h))
@@ -195,9 +281,42 @@ def prepare_scene(deck, item, index, assets):
     return scene
 
 
+def prepare_scenes(deck):
+    """Choose a shared raster format before generating previews, contrast checks and PPTX."""
+    assets = decode_assets(deck.assets)
+    scenes = [prepare_scene(deck, slide, index, assets) for index, slide in enumerate(deck.slides)]
+    del assets
+    # PowerPoint reuses identical pictures, so repeated logos and backgrounds count only once.
+    pictures = {}
+    for scene in scenes:
+        for el in scene["elements"]:
+            if el["type"] == "image" and not el.get("_source_transparent"):
+                pictures.setdefault(el["_png"], []).append(el)
+    if sum(map(len, pictures)) <= PHOTO_COMPACT_THRESHOLD:
+        return scenes
+    while pictures:
+        png, placements = pictures.popitem()
+        # Small flat illustrations benefit from lossless PNG. A crop or rounded mask can add alpha.
+        if len(png) < 64 * 1024:
+            continue
+        with Image.open(io.BytesIO(png)) as image:
+            if image.getchannel("A").getextrema() != (255, 255):
+                continue
+            jpeg = encode_photo(image)
+        if len(jpeg) < len(png):
+            for el in placements:
+                del el["_png"]
+                el["_jpeg"] = jpeg
+    return scenes
+
+
+def picture_bytes(el):
+    return el.get("_jpeg") or el["_png"]
+
+
 def scene_svg(scene):
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720"><rect width="1280" height="720" fill="{scene["background"]}"/>']
-    for el in scene["elements"]:
+    for index, el in enumerate(scene["elements"]):
         x, y, w, h = el["x"], el["y"], el["width"], el["height"]
         opacity = el.get("opacity", 1)
         if el["type"] == "text":
@@ -210,7 +329,30 @@ def scene_svg(scene):
             for n, line in enumerate(el["_lines"]):
                 out.append(f'<text x="{tx:g}" y="{y + ascent + n * el["_lineHeight"]:g}" font-family="{family}" font-size="{size:g}" font-weight="{700 if el["bold"] else 400}" text-anchor="{anchor}" fill="{el["color"]}" opacity="{opacity}">{escape(line)}</text>')
         elif el["type"] == "shape":
-            style = f'fill="{el.get("fill", "none")}" stroke="{el.get("stroke", "none")}" stroke-width="{el.get("strokeWidth", 1)}" opacity="{opacity}"'
+            fill = el.get("fill", "none")
+            filter_attr = ""
+            if el.get("gradient"):
+                angle = math.radians(el.get("gradientAngle", 90))
+                dx, dy = math.cos(angle), math.sin(angle)
+                gradient_id = f"dinqorGradient{index}"
+                out.append(
+                    f'<defs><linearGradient id="{gradient_id}" x1="{0.5 - dx / 2:.4f}" y1="{0.5 - dy / 2:.4f}" '
+                    f'x2="{0.5 + dx / 2:.4f}" y2="{0.5 + dy / 2:.4f}">'
+                    f'<stop offset="0" stop-color="{el["gradient"][0]}"/>'
+                    f'<stop offset="1" stop-color="{el["gradient"][1]}"/></linearGradient></defs>'
+                )
+                fill = f"url(#{gradient_id})"
+            if el.get("shadow"):
+                shadow_id = f"dinqorShadow{index}"
+                out.append(
+                    f'<defs><filter id="{shadow_id}" x="-20%" y="-20%" width="140%" height="140%">'
+                    '<feGaussianBlur in="SourceAlpha" stdDeviation="6" result="blur"/>'
+                    '<feOffset in="blur" dx="0" dy="4" result="offset"/>'
+                    '<feComponentTransfer in="offset" result="shadow"><feFuncA type="linear" slope="0.22"/></feComponentTransfer>'
+                    '<feMerge><feMergeNode in="shadow"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>'
+                )
+                filter_attr = f' filter="url(#{shadow_id})"'
+            style = f'fill="{fill}" stroke="{el.get("stroke", "none")}" stroke-width="{el.get("strokeWidth", 1)}" opacity="{opacity}"{filter_attr}'
             kind = el.get("shape", "rect")
             if kind == "ellipse":
                 out.append(f'<ellipse cx="{x + w / 2:g}" cy="{y + h / 2:g}" rx="{w / 2:g}" ry="{h / 2:g}" {style}/>')
@@ -219,8 +361,9 @@ def scene_svg(scene):
             else:
                 out.append(f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" rx="{el.get("radius", 0)}" {style}/>')
         else:
-            data = base64.b64encode(el["_png"]).decode()
-            out.append(f'<image x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" href="data:image/png;base64,{data}"/>')
+            data = base64.b64encode(picture_bytes(el)).decode()
+            mime = "image/jpeg" if "_jpeg" in el else "image/png"
+            out.append(f'<image x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" href="data:{mime};base64,{data}"/>')
     out.append('</svg>')
     return ''.join(out)
 

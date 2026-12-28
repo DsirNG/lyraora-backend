@@ -7,7 +7,7 @@ export const routes = {
   email: /邮件|邮箱|提醒|发信|\b(?:e?mail|remind\w*)\b/i,
   image:
     /贴图|小绿书|叠放|叠加卡片|叠图|图库|图集|画廊|轮播|相册|宫格|gallery|carousel|配图|封面|图片|图文|画一|出图|图像|照片|素材|形象照|原图|海报|插画|生成一个|\b(?:images?|photos?|pictures?|draw|cover|poster)\b/i,
-  presentation: /pptx?|powerpoint|演示文稿|幻灯片|presentation|汇报材料/i,
+  presentation: /pptx?|powerpoint|演示文稿|幻灯片|presentation|汇报材料|课件|教学幻灯|\b(?:courseware|lesson slides?|lecture slides?|teaching slides?)\b/i,
   storybook: /绘本|纸剧场|故事书|story[ -]?books?\b|picture[ -]?books?\b/i,
   modeling: /3d|三维|建模|lyraform|sculta|stl|glb/i,
   document: /3d|三维|建模|lyraform|sculta|stl|glb|python|代码沙箱|文件|文档|下载|导出|网页|网站|表格|附件|\b(?:docx?|word|pdf|xlsx?|html|site|files?|documents?)\b/i,

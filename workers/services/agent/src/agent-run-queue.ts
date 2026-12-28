@@ -1,3 +1,4 @@
+import { isEffort, type ReasoningMode } from "./reasoning.js";
 import { resolveRuntimeSettings } from "@dinqor/worker-runtime/settings";
 import { createAgentRunGraph } from "./agent-run-graph.js";
 import type { AgentEnvironment } from "./interfaces/agent-environment.js";
@@ -31,7 +32,7 @@ export interface AgentRunExecutor {
     conversationId: number,
     runVersion: number,
     onEvent: AgentEventSink,
-    deepThinking?: boolean,
+    deepThinking?: ReasoningMode,
     abortController?: AbortController,
     language?: AgentLanguagePreferences,
     scheduleBackground?: (task: Promise<unknown>) => void,
@@ -66,7 +67,7 @@ function readAgentRunMessage(body: unknown): AgentRunMessage | null {
     };
   }
   if (value.kind !== undefined && value.kind !== "turn") return null;
-  if (!positiveInteger(value.runVersion) || typeof value.deepThinking !== "boolean") return null;
+  if (!positiveInteger(value.runVersion) || (typeof value.deepThinking !== "boolean" && !isEffort(value.deepThinking))) return null;
   const language = value.language && typeof value.language === "object" && !Array.isArray(value.language)
     ? value.language as AgentLanguagePreferences : {};
   const turn: AgentTurnMessage = {

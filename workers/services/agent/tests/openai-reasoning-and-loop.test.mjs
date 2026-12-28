@@ -57,8 +57,8 @@ function createHarness() {
   };
 }
 
-for (const apiStyle of ["RESPONSES", "CHAT_COMPLETIONS"]) {
-  test(`OpenAI ${apiStyle} streams reasoning thoughts and pairs multi-step tool outputs via native call_id`, async () => {
+for (const mode of [true, "none", "minimal", "low", "medium", "high", "xhigh", "max"]) for (const apiStyle of ["RESPONSES", "CHAT_COMPLETIONS"]) {
+  test(`OpenAI ${apiStyle} ${mode} streams reasoning thoughts and pairs multi-step tool outputs via native call_id`, async () => {
     const { repository, state } = createHarness();
     const service = new AgentRunService(
       repository,
@@ -73,9 +73,9 @@ for (const apiStyle of ["RESPONSES", "CHAT_COMPLETIONS"]) {
       const body = JSON.parse(init.body);
       step++;
       if (apiStyle === "RESPONSES") {
-        assert.deepEqual(body.reasoning, { effort: "medium", summary: "auto" });
+        assert.deepEqual(body.reasoning, mode === "none" ? { effort: "none" } : { effort: mode === true ? "medium" : mode, summary: "detailed" });
       } else {
-        assert.equal(body.reasoning_effort, "medium");
+        assert.equal(body.reasoning_effort, mode === true ? "medium" : mode);
       }
       if (step === 2) {
         if (apiStyle === "RESPONSES") {
@@ -123,7 +123,7 @@ for (const apiStyle of ["RESPONSES", "CHAT_COMPLETIONS"]) {
 
     const version = await service.claimTurn(42, 7, "帮我看看有哪些草稿", []);
     const liveEvents = [];
-    const res = await service.executeTurn(42, 7, version, (_id, event, data) => liveEvents.push({ event, data }), true);
+    const res = await service.executeTurn(42, 7, version, (_id, event, data) => liveEvents.push({ event, data }), mode);
     assert.deepEqual(res, { ok: true });
     assert.equal(step, 2);
     assert.equal(liveEvents.filter((e) => e.event === "thought").length, 2);
@@ -375,7 +375,7 @@ test("approved MCP calls resume through continueAfterApproval and long histories
   assert.equal(state.messages.at(-1).content, "香港节点当前错误率为 0.02%，服务运行正常。");
 });
 
-test("presentation generation with deepThinking lowers reasoning effort to 'low' to prevent upstream timeout", async () => {
+test("presentation generation preserves user-selected reasoning effort and defaults legacy deepThinking to 'medium'", async () => {
   const { repository } = createHarness();
   const presentations = {
     async create(_u, _c, _k, deck) { return { id: "b".repeat(32), version: 1, status: "queued", deck }; },
@@ -383,7 +383,7 @@ test("presentation generation with deepThinking lowers reasoning effort to 'low'
   };
   const service = new AgentRunService(
     repository,
-    { async candidates() { return { managed: true, endpoints: [{ providerId: 1, baseUrl: "https://api.openai.com/v1", apiKey: "sk-test", model: "gpt-6.1-sol", apiStyle: "RESPONSES" }] }; } },
+    { async candidates() { return { managed: true, endpoints: [{ providerId: 1, baseUrl: "https://api.openai.com/v1", apiKey: "sk-test", model: "gpt-6-luna", apiStyle: "RESPONSES" }] }; } },
     { async ensureAvailable() { return true; }, async chargeTokens() {} },
     ...Array(13).fill(undefined),
     presentations,
@@ -396,8 +396,50 @@ test("presentation generation with deepThinking lowers reasoning effort to 'low'
       headers: { "content-type": "text/event-stream" },
     });
   });
-  const v = await service.claimTurn(42, 7, "帮我制作一份 6 页深蓝主题 PPT", []);
-  const res = await service.executeTurn(42, 7, v, () => {}, true);
-  assert.deepEqual(res, { ok: true });
-  assert.deepEqual(efforts, [{ effort: "low", summary: "auto" }]);
+  const v1 = await service.claimTurn(42, 7, "帮我制作一份 6 页深蓝主题 PPT", []);
+  assert.deepEqual(await service.executeTurn(42, 7, v1, () => {}, true), { ok: true });
+  const v2 = await service.claimTurn(42, 7, "帮我制作一份 6 页深蓝主题 PPT", []);
+  assert.deepEqual(await service.executeTurn(42, 7, v2, () => {}, "high"), { ok: true });
+  assert.deepEqual(efforts, [
+    { effort: "medium", summary: "detailed" },
+    { effort: "high", summary: "detailed" },
+  ]);
+});
+
+test("Responses falls back from detailed to auto reasoning summary when upstream rejects detailed with 400, and collects multi-part reasoning", async () => {
+  const { repository, state } = createHarness();
+  const service = new AgentRunService(
+    repository,
+    { async candidates() { return { managed: true, endpoints: [{ providerId: 1, baseUrl: "https://api.openai.com/v1", apiKey: "sk-test", model: "o4-mini", apiStyle: "RESPONSES" }] }; } },
+    { async ensureAvailable() { return true; }, async chargeTokens() {} },
+  );
+
+  const seenReasonings = [];
+  mock.method(globalThis, "fetch", async (_url, init) => {
+    const body = JSON.parse(init.body);
+    seenReasonings.push(body.reasoning);
+    if (body.reasoning?.summary === "detailed") {
+      return new Response(JSON.stringify({ error: { message: "detailed unsupported" } }), { status: 400 });
+    }
+    const events = [
+      { type: "response.reasoning_summary_part.added", summary_index: 0 },
+      { type: "response.reasoning_summary_text.delta", delta: "**分析需求**" },
+      { type: "response.reasoning_summary_part.added", summary_index: 1 },
+      { type: "response.reasoning_summary_text.done", text: "确定采用简洁无边框大纲先搭建结构。" },
+      { type: "response.output_text.delta", delta: "已完成分析。" },
+      { type: "response.completed", response: { usage: { input_tokens: 10, output_tokens: 5 } } },
+    ];
+    return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+
+  const v1 = await service.claimTurn(42, 7, "分析一下任务", []);
+  assert.deepEqual(await service.executeTurn(42, 7, v1, () => {}, "medium"), { ok: true });
+  assert.deepEqual(seenReasonings, [
+    { effort: "medium", summary: "detailed" },
+    { effort: "medium", summary: "auto" },
+  ]);
+  const thoughtMsg = state.messages.find((m) => m.kind === "thought");
+  assert.equal(thoughtMsg.content, "**分析需求**\n\n确定采用简洁无边框大纲先搭建结构。");
 });

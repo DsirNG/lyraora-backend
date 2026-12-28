@@ -78,13 +78,17 @@ export class AgentToolRouter {
         (nativeSearch && group === "research") ||
         allowed.some((tool) => this.catalog.category(tool.name) === group && !base.has(tool.name)),
     );
+    const slides = routes.presentation.test(text);
+    const offlineSlides = slides && /不联网|无需联网|禁止联网|不要联网|no web (?:search|access)|offline only/i.test(text);
     for (const group of groups) {
       if (group === "project" && !this.available.includes(group)) continue;
-      if (routes[group].test(text)) this.active.add(group);
+      // A slide cover alone does not imply an article. Keep mixed requests discoverable.
+      if (group === "research" && offlineSlides) continue;
+      if (routes[group].test(slides && group === "article" ? text.replace(/封面/g,"") : text)) this.active.add(group);
     }
     if (this.active.has("publish") || this.active.has("schedule")) this.active.add("article");
     if (this.active.size > 1) this.active.add("workflow");
-    if (this.active.has("presentation")) this.active.add("research");
+    if (this.active.has("presentation") && !offlineSlides) this.active.add("research");
     this.searcher = {
       definition: () => ({
         name: "search_tools", readOnly: true, description: "Search authorized tool summaries. Does not execute or grant access.",
@@ -233,7 +237,8 @@ export class AgentToolRouter {
     const shown = new Set<string>();
     // Mixed workflows need room for several small native capability sets.
     const target = this.active.size > 1 ? Math.min(36, 12 + this.active.size * 5) : 16;
-    for (const tool of candidates.slice().sort((a, b) => priority(a.name) - priority(b.name))) {
+    for (const tool of candidates.slice().sort((a, b) => priority(a.name) - priority(b.name)
+      || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       if (shown.size >= target - meta.length) break;
       const cost = this.costs.get(tool.name) ?? estimateText(JSON.stringify(tool)) + 24;
       this.costs.set(tool.name, cost);
