@@ -287,6 +287,13 @@ export class D1AgentConversationMapper implements AgentConversationRepository {
     return visible;
   }
 
+  async conversationExists(conversationId: number): Promise<boolean> {
+    const row = await this.db.prepare(`
+      SELECT 1 AS present FROM agent_conversation WHERE id = ?
+    `).bind(conversationId).first<{ present: number }>();
+    return row !== null;
+  }
+
   findSharedConversation(shareToken: string): Promise<AgentConversationRecord | null> {
     return this.db.prepare(`
       SELECT ${CONVERSATION_COLUMNS} FROM agent_conversation WHERE share_token = ?

@@ -1,6 +1,6 @@
 import { currentInstructions } from "./agent-steering-sql.js";
 import { toolEventsSql } from "./tool-event-sql.js";
-import { boundedToolResults, journalResult, projectToolEvent, visibleToolEvents } from "../services/agent-tool-projection.js";
+import { boundedToolEntries, journalResult, projectToolEvent, visibleToolEvents } from "../services/agent-tool-projection.js";
 import type { AgentTurnCharge } from "../interfaces/agent-billing-port.js";
 import type { AgentApprovalMessage, AgentTurnMessage } from "../agent-run-dispatcher.js";
 import { recordD1Usage, type D1Binding } from "@dinqor/worker-runtime";
@@ -185,6 +185,22 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     return Boolean(row);
   }
 
+  async ownedUserMessages(userId: number, conversationId: number, maxRunVersion: number, limit = 6) {
+    const bound = Math.max(1, Math.min(10, Number.isSafeInteger(limit) ? limit : 6));
+    const rows = await this.db.prepare(`
+      SELECT COALESCE(m.run_version, 0) AS runVersion, m.content, m.created_at AS createdAt
+      FROM agent_message m JOIN agent_conversation c ON c.id = m.conversation_id
+      WHERE c.id = ? AND c.user_id = ? AND m.conversation_id = ?
+        AND m.role = 'user' AND m.kind = 'message'
+        AND (m.invocation_id IS NULL OR m.invocation_id GLOB 'steer:*')
+        AND COALESCE(m.run_version, 0) <= ?
+        AND length(trim(m.content)) > 0
+      ORDER BY m.id DESC LIMIT ?
+    `).bind(conversationId, userId, conversationId, maxRunVersion, bound)
+      .all<{ runVersion: number; content: string; createdAt: string }>();
+    return rows.results.reverse();
+  }
+
   async recallHistory(userId: number, conversationId: number, version: number, query: string, limit: number) {
     const term = query.trim().slice(0, 100);
     if (!term) return [];
@@ -311,12 +327,17 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     )
     SELECT json_extract(w.result_json,'$.id') id, json_extract(w.result_json,'$.version') version
     FROM last l JOIN agent_tool_invocation w ON w.conversation_id=l.conversation_id AND w.run_version=l.run_version
-    WHERE l.tool_name='get_presentation' AND l.status IN ('FAILED','UNKNOWN') AND json_valid(l.arguments_json)
+    WHERE l.tool_name IN ('get_presentation','report_presentation_progress') AND l.status IN ('FAILED','UNKNOWN')
       AND w.tool_name IN ('create_presentation','revise_presentation_slide') AND w.status='SUCCEEDED'
       AND json_valid(w.result_json) AND json_extract(w.result_json,'$.conversationId')=l.conversation_id
-      AND json_extract(w.result_json,'$.id')=json_extract(l.arguments_json,'$.id')
       AND NOT EXISTS (SELECT 1 FROM agent_tool_invocation x WHERE x.conversation_id=l.conversation_id
-        AND x.run_version=l.run_version AND x.id>w.id AND x.id<l.id AND x.tool_name!='get_presentation')
+        AND x.run_version=l.run_version AND x.id>w.id AND (
+          (x.id<l.id AND x.status!='SUCCEEDED') OR
+          x.tool_name NOT IN ('get_presentation','report_presentation_progress','plan_tasks') OR
+          (x.tool_name='get_presentation' AND CASE WHEN json_valid(x.arguments_json) THEN
+            json_extract(x.arguments_json,'$.id') IS NOT json_extract(w.result_json,'$.id') OR
+            COALESCE(json_extract(x.arguments_json,'$.version'),json_extract(w.result_json,'$.version')) IS NOT json_extract(w.result_json,'$.version')
+            ELSE 1 END)))
     ORDER BY w.id DESC LIMIT 1`).bind(userId,conversationId,runVersion).first<{id:string;version:number}>();
     if (row && /^[a-f0-9]{32}$/.test(row.id) && Number.isSafeInteger(row.version) && row.version > 0) return {id:row.id,version:row.version};
   }
@@ -349,8 +370,10 @@ export class D1AgentRunMapper implements AgentTurnRepository {
       WHERE conversation_id = ? AND event_type IN (${toolEventsSql})
         AND json_valid(data_content) ORDER BY id DESC LIMIT 40`)
       .bind(conversationId).all<{runVersion: number; eventType: string; dataContent: string}>();
-    const results = boundedToolResults(visibleToolEvents(rows.results).map(row => projectToolEvent(row.eventType, JSON.parse(row.dataContent))));
-    return { results, latestRun: rows.results[0]?.runVersion };
+    const visible = visibleToolEvents(rows.results);
+    const entries = boundedToolEntries(visible.map(row => projectToolEvent(row.eventType, JSON.parse(row.dataContent))));
+    return { results: entries.map(entry => entry.result), resultRuns: entries.map(entry => visible[entry.index]!.runVersion),
+      latestRun: rows.results[0]?.runVersion };
   }
 
   async appendEvent(
@@ -370,6 +393,34 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     return row.id;
   }
 
+  // The replay cursor and history must see the same progress, even if this
+  // consumer loses its lease before it can forward the event.
+  async appendCommentary(userId: number, conversationId: number, runVersion: number, data: unknown) {
+    const content = JSON.stringify(data);
+    const args = [content, conversationId, runVersion, userId, this.owner];
+    const active = `FROM agent_conversation WHERE id = ? AND run_version = ? AND user_id = ?
+      AND run_lease_owner IS ? AND status = 'running' AND cancel_requested = 0`;
+    const [event] = await this.db.batch([
+      this.db.prepare(`INSERT INTO agent_event (conversation_id, run_version, event_type, data_content)
+        SELECT id, run_version, 'commentary', ? ${active} RETURNING id`).bind(...args),
+      this.db.prepare(`INSERT INTO agent_message (conversation_id, run_version, role, kind, content)
+        SELECT id, run_version, 'assistant', 'commentary', ? ${active}`).bind(...args),
+    ]);
+    const id = (event.results?.[0] as { id: number } | undefined)?.id;
+    if (!id) throw new DOMException("The operation was aborted", "AbortError");
+    return id;
+  }
+
+  async recentCommentary(userId: number, conversationId: number, runVersion: number) {
+    const rows = await this.db.prepare(`SELECT m.content, m.created_at AS createdAt
+      FROM agent_message m JOIN agent_conversation c ON c.id = m.conversation_id AND c.run_version = m.run_version
+      WHERE m.conversation_id = ? AND m.run_version = ? AND c.user_id = ? AND c.run_lease_owner IS ?
+        AND m.kind = 'commentary' AND c.status = 'running' AND c.cancel_requested = 0
+      ORDER BY m.id DESC LIMIT 14`).bind(conversationId, runVersion, userId, this.owner)
+      .all<{content: string; createdAt: string}>();
+    return rows.results.reverse();
+  }
+
   // A committed intent makes any later upload ambiguous. Never reclaim it, even after lease expiry.
   async claimSandboxUpload(userId:number,conversationId:number,runVersion:number,invocationId:string) {
     const row = await this.db.prepare(`UPDATE agent_tool_invocation SET result_json='{"uploadStarted":true}'
@@ -382,6 +433,18 @@ export class D1AgentRunMapper implements AgentTurnRepository {
   }
 
   async startToolInvocation(input: AgentToolInvocationStartInput): Promise<boolean> {
+    // A replacement lease may reuse only the identical pending read or UI notification.
+    if (input.resumePresentation) {
+      if (!this.owner || this.imageTask) return false;
+      const row = await this.db.prepare(`SELECT 1 FROM agent_tool_invocation i
+        JOIN agent_conversation c ON c.id=i.conversation_id AND c.run_version=i.run_version
+        WHERE i.conversation_id=? AND i.run_version=? AND i.invocation_id=? AND i.tool_name=?
+          AND i.tool_name IN ('get_presentation','report_presentation_progress') AND i.arguments_json=?
+          AND i.status='RUNNING' AND i.parent_invocation_id IS NULL AND i.result_json IS NULL
+          AND c.status='running' AND c.cancel_requested=0 AND c.run_lease_owner=? AND ${currentInstructions("c")}`)
+        .bind(input.conversationId,input.runVersion,input.invocationId,input.toolName,input.argumentsJson,this.owner).first();
+      return !!row;
+    }
     const outcome = await this.db.prepare(`
       INSERT INTO agent_tool_invocation (
         conversation_id, run_version, invocation_id, tool_name, arguments_json, status, parent_invocation_id, started_at
@@ -460,7 +523,14 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     if (!row) throw new Error("本轮对话已结束或被替代");
   }
 
-  async finishTurn(userId: number, conversationId: number, runVersion: number, answer: string, steeringVersion?: number): Promise<{ completeEventId: number }> {
+  async finishTurn(
+    userId: number,
+    conversationId: number,
+    runVersion: number,
+    answer: string,
+    steeringVersion?: number,
+    meta?: Record<string, unknown>,
+  ): Promise<{ completeEventId: number }> {
     // The answer, terminal event and ready state become visible atomically, so a
     // reconnect never observes a finished conversation with an incomplete snapshot.
     // The same fence covers the answer, terminal event and status in one D1 transaction.
@@ -469,6 +539,7 @@ export class D1AgentRunMapper implements AgentTurnRepository {
       AND m.run_version=agent_conversation.run_version AND m.kind='message'
       AND m.invocation_id GLOB 'steer:*' AND m.id > ?)`;
     const expected = steeringVersion === undefined ? [] : [steeringVersion];
+    const completePayload = JSON.stringify(meta ? { ...meta, status: "ready" } : { status: "ready" });
     const results = await this.db.batch([
       this.db.prepare(`
         INSERT INTO agent_message (conversation_id, run_version, role, kind, content)
@@ -482,7 +553,7 @@ export class D1AgentRunMapper implements AgentTurnRepository {
         WHERE EXISTS (SELECT 1 FROM agent_conversation
           WHERE id = ? AND user_id = ? AND run_version = ? AND status = 'running' AND cancel_requested = 0 AND (? = 1 OR run_lease_owner IS ?) ${fence})
         RETURNING id
-      `).bind(conversationId, runVersion, JSON.stringify({ status: "ready" }), conversationId, userId, runVersion, this.imageTask ? 1 : 0, this.owner, ...expected),
+      `).bind(conversationId, runVersion, completePayload, conversationId, userId, runVersion, this.imageTask ? 1 : 0, this.owner, ...expected),
       this.db.prepare(`
       UPDATE agent_conversation
       SET status = 'ready', error_message = NULL, cancel_requested = 0,
@@ -626,21 +697,43 @@ export class D1AgentRunMapper implements AgentTurnRepository {
   }
 
   async recoveryState(conversationId: number, runVersion: number) {
-    const row = await this.db.prepare(`SELECT t.batch_json, c.run_lease_generation,
+    const row = await this.db.prepare(`SELECT t.batch_json, t.created_at AS turnCreatedAt, t.dispatched_at AS dispatchedAt,
+        c.run_lease_generation,
         EXISTS(SELECT 1 FROM agent_event e WHERE e.conversation_id = c.id AND e.run_version = c.run_version
           AND e.event_type = 'started') AS started
       FROM agent_conversation c LEFT JOIN agent_turn t ON t.conversation_id = c.id AND t.run_version = c.run_version
       WHERE c.id = ? AND c.run_version = ? AND c.run_lease_owner = ? AND c.cancel_requested = 0 AND c.status = 'running'`)
-      .bind(conversationId, runVersion, this.owner).first<{batch_json: string | null; run_lease_generation: number; started: number}>();
+      .bind(conversationId, runVersion, this.owner)
+      .first<{batch_json: string | null; turnCreatedAt: string | null; dispatchedAt: string | null; run_lease_generation: number; started: number}>();
     if (!row) throw new DOMException("Lease lost", "AbortError");
-    if (row.run_lease_generation === 1 && !row.batch_json && !row.started) return null;
+    if (row.run_lease_generation === 1 && !row.batch_json && !row.started) {
+      return {
+        batch: null,
+        started: false,
+        generation: 1,
+        receipts: [],
+        turnCreatedAt: row.turnCreatedAt,
+        dispatchedAt: row.dispatchedAt,
+      };
+    }
     const receipts = await this.db.prepare(`SELECT i.invocation_id AS invocationId, last.invocation_id AS attemptId, i.tool_name AS tool,
+        CASE WHEN i.tool_name='report_presentation_progress' AND i.status='RUNNING' THEN EXISTS (
+          SELECT 1 FROM agent_event e WHERE e.conversation_id=i.conversation_id AND e.run_version=i.run_version
+          AND e.event_type='presentation_progress' AND json_valid(e.data_content)
+          AND json_extract(e.data_content,'$.invocationId')=i.invocation_id) END AS progressShown,
         COALESCE(last.status, i.status) AS status, COALESCE(last.result_json, i.result_json) AS resultJson
       FROM agent_tool_invocation i LEFT JOIN agent_tool_invocation last ON last.id = (
         SELECT MAX(id) FROM agent_tool_invocation WHERE parent_invocation_id = i.invocation_id)
       WHERE i.conversation_id = ? AND i.run_version = ? AND i.parent_invocation_id IS NULL ORDER BY i.id`)
       .bind(conversationId, runVersion).all<AgentActionReceipt>();
-    return { batch: row.batch_json, started: Boolean(row.started), generation: row.run_lease_generation, receipts: receipts.results };
+    return {
+      batch: row.batch_json,
+      started: Boolean(row.started),
+      generation: row.run_lease_generation,
+      receipts: receipts.results,
+      turnCreatedAt: row.turnCreatedAt,
+      dispatchedAt: row.dispatchedAt,
+    };
   }
 
   async cancelTurn(userId: number, conversationId: number, expectedRunVersion?: number): Promise<AgentConversationRecord | null> {

@@ -40,6 +40,31 @@ test('expiry fences previous writer, approval creation, terminal events, release
   assert.deepEqual((await repo.listEventsAfter(7, 1, 0)).map(e => e.eventType), ['complete']);
 });
 
+test('commentary belongs to one active owner and survives a lease handoff without becoming an answer', async t => {
+  const { db, repo } = turnFixture(t);
+  await repo.claimTurn(42, 7, 'Make slides', []);
+  assert.ok(await repo.claimRunLease(42, 7, 1, 'first'));
+  const first = repo.withLease('first');
+  const update = { message: 'I checked the two source tables.' };
+  const id = await first.appendCommentary(42, 7, 1, update);
+  const rows = await first.recentCommentary(42, 7, 1);
+  assert.deepEqual(rows.map(r => JSON.parse(r.content)), [update]);
+  assert.equal((await repo.listEventsAfter(7, 1, 0))[0].id, id);
+  assert.deepEqual(await first.recentCommentary(43, 7, 1), []);
+  await assert.rejects(first.appendCommentary(43, 7, 1, update));
+  await assert.rejects(first.appendCommentary(42, 7, 2, update));
+  assert.equal((await repo.recentMessages(7)).length, 1);
+  db.raw.exec(old);
+  assert.ok(await repo.claimRunLease(42, 7, 1, 'second'));
+  await assert.rejects(first.appendCommentary(42, 7, 1, update));
+  const second = repo.withLease('second');
+  assert.deepEqual(await second.recentCommentary(42, 7, 1), rows);
+  await repo.cancelTurn(42, 7, 1);
+  await assert.rejects(second.appendCommentary(42, 7, 1, update));
+  assert.equal(db.raw.prepare("SELECT count(*) n FROM agent_message WHERE kind='commentary'").get()?.n, 1);
+  assert.equal(db.raw.prepare("SELECT count(*) n FROM agent_event WHERE event_type='commentary'").get()?.n, 1);
+});
+
 test('known failures preserve completed receipts without replaying dependent actions', async () => {
   const { recoverQueuedTurn } = await import('../src/services/agent-turn-recovery.js');
   const receipts = [

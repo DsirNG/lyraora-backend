@@ -642,3 +642,153 @@ test("follow-up turn inherits persisted unfinished planJson, triggers self-check
   assert.equal(planEvents.length, 1);
   assert.equal(planEvents[0].data[0].status, "PAUSED");
 });
+
+test("delegate_subtask streams tool_start, subagent progress snapshots, coalesced tool_delta, and compacts coordinator context", async () => {
+  const state = {
+    conversation: { id: 401, userId: 42, status: "ready", runVersion: 0 },
+    messages: [],
+    events: [],
+    nextId: 1,
+  };
+  const repo = {
+    async findOwnedConversation() { return { ...state.conversation }; },
+    async claimTurn(_u, _c, content) {
+      state.conversation.status = "running";
+      state.conversation.runVersion += 1;
+      state.messages.push({ id: 1, role: "user", content });
+      return state.conversation.runVersion;
+    },
+    async recentMessages() { return state.messages; },
+    async appendEvent(conversationId, runVersion, eventType, data) {
+      const id = state.nextId++;
+      state.events.push({ id, conversationId, runVersion, eventType, data });
+      return id;
+    },
+    async startToolInvocation() { return true; },
+    async finishToolInvocation() {},
+    async saveSpecialMessage() {},
+    async finishTurn(_u, conversationId, runVersion, answer) {
+      state.conversation.status = "ready";
+      state.messages.push({ id: 2, role: "assistant", content: answer });
+      const id = state.nextId++;
+      state.events.push({ id, conversationId, runVersion, eventType: "complete", data: { status: "ready" } });
+      return { completeEventId: id };
+    },
+    async failTurn() { return 1; },
+    async cancelTurn() { return null; },
+    async isCancellationRequested() { return false; },
+    async listEventsAfter() { return []; },
+  };
+
+  const contentTools = {
+    async execute(_userId, _name, args) {
+      return {
+        data: { posts: [{ id: 11, title: `Matched ${args.search}` }] },
+        answer: `找到 1 篇匹配「${args.search}」的文章`,
+      };
+    },
+  };
+
+  const service = new AgentRunService(
+    repo,
+    { async candidates() { return { managed: true, endpoints: [{ providerId: 1, baseUrl: "https://api.openai.com/v1", apiKey: "sk-test", model: "gpt-4.1", apiStyle: "RESPONSES" }] }; } },
+    { async ensureAvailable() { return true; }, async chargeTokens() {} },
+    ...Array(9).fill(undefined),
+    contentTools,
+  );
+
+  let coordinatorFollowupInput = "";
+  mock.method(globalThis, "fetch", async (_url, init) => {
+    const body = JSON.parse(init.body);
+    const inputText = JSON.stringify(body.input);
+    let events;
+    if (body.instructions.includes("只读取证子智能体")) {
+      if (!inputText.includes("找到 1 篇匹配")) {
+        events = [
+          { type: "response.output_text.delta", delta: "我会先按规范检索前端相关文章。" },
+          { type: "response.output_item.added", output_index: 0, item: { type: "function_call", call_id: "sub_posts", name: "query_posts", arguments: "" } },
+          { type: "response.function_call_arguments.done", output_index: 0, call_id: "sub_posts", name: "query_posts", arguments: JSON.stringify({ search: "交互测试" }) },
+          { type: "response.completed", response: { usage: { input_tokens: 15, output_tokens: 6 } } },
+        ];
+      } else {
+        events = [
+          { type: "response.output_text.delta", delta: "已完成前端规范核查，共找到 1 篇匹配文章。" },
+          { type: "response.completed", response: { usage: { input_tokens: 18, output_tokens: 7 } } },
+        ];
+      }
+    } else if (!inputText.includes("Tool output for call_id=")) {
+      events = [
+        { type: "response.output_item.added", output_index: 0, item: { type: "function_call", call_id: "del_ui", name: "delegate_subtask", arguments: "" } },
+        {
+          type: "response.function_call_arguments.done",
+          output_index: 0,
+          call_id: "del_ui",
+          name: "delegate_subtask",
+          arguments: JSON.stringify({
+            name: "Frontend integration",
+            objective: "核查前端页面交互",
+            brief: "检查历史文章与测试约定，确认是否缺少前端交互测试。",
+            tools: ["query_posts"],
+          }),
+        },
+        { type: "response.completed", response: { usage: { input_tokens: 20, output_tokens: 9 } } },
+      ];
+    } else {
+      coordinatorFollowupInput = inputText;
+      events = [
+        { type: "response.output_text.delta", delta: "主智能体已核对子智能体结果。" },
+        { type: "response.completed", response: { usage: { input_tokens: 25, output_tokens: 8 } } },
+      ];
+    }
+    return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+
+  const liveEvents = [];
+  const v = await service.claimTurn(42, 401, "喊个子智能体帮我查前端交互测试", []);
+  const res = await service.executeTurn(42, 401, v, (id, eventType, data) => liveEvents.push({ id, eventType, data }), true);
+  assert.deepEqual(res, { ok: true });
+
+  const startEvt = liveEvents.find((e) => e.eventType === "tool_start" && e.data.tool === "delegate_subtask");
+  assert.ok(startEvt, "Expected tool_start event for delegate_subtask");
+  assert.equal(startEvt.data.args.name, "Frontend integration");
+  assert.equal(startEvt.data.model, "gpt-4.1");
+  assert.equal(startEvt.data.reasoning, "medium");
+
+  const deltaEvts = liveEvents.filter((e) => e.eventType === "tool_delta" && e.data.tool === "delegate_subtask");
+  assert.ok(deltaEvts.length >= 2, "Expected coalesced live tool_delta events for subagent steps");
+  assert.ok(deltaEvts.every((e) => e.id === 0), "tool_delta must remain ephemeral (id === 0)");
+  assert.ok(!state.events.some((e) => e.eventType === "tool_delta"), "tool_delta must not be written to D1 events");
+
+  const progressSnapshots = state.events
+    .filter((e) => e.eventType === "tool_progress" && e.data.tool === "delegate_subtask" && e.data.subagent)
+    .map((e) => e.data.subagent);
+  assert.ok(progressSnapshots.length >= 3);
+  const doneToolSnap = progressSnapshots.find((snap) =>
+    Array.isArray(snap.entries) && snap.entries.some((entry) => entry.kind === "tool" && entry.tool === "query_posts" && entry.status === "done"),
+  );
+  assert.ok(doneToolSnap, "Expected tool_progress snapshot containing completed inner tool entry");
+  assert.equal(doneToolSnap.name, "Frontend integration");
+  assert.equal(doneToolSnap.model, "gpt-4.1");
+
+  const resultEvt = state.events.find((e) => e.eventType === "tool_result" && e.data.tool === "delegate_subtask");
+  assert.ok(resultEvt);
+  assert.equal(resultEvt.data.result.name, "Frontend integration");
+  assert.equal(resultEvt.data.result.model, "gpt-4.1");
+  assert.equal(resultEvt.data.result.reasoning, "medium");
+  assert.equal(typeof resultEvt.data.result.durationMs, "number");
+  assert.ok(Array.isArray(resultEvt.data.result.entries));
+  assert.ok(resultEvt.data.result.entries.some((e) => e.kind === "text" && e.text.includes("我会先按规范检索前端相关文章")));
+  assert.ok(resultEvt.data.result.entries.some((e) => e.kind === "tool" && e.tool === "query_posts" && e.args?.search === "交互测试"));
+
+  assert.ok(!coordinatorFollowupInput.includes("\"entries\""), "Coordinator follow-up prompt must not receive raw UI transcript entries");
+  assert.ok(!coordinatorFollowupInput.includes("\"briefPreview\""), "Coordinator follow-up prompt must not receive duplicate briefPreview");
+
+  const compacted = receipt(resultEvt.data);
+  assert.equal(compacted.result.name, "Frontend integration");
+  assert.equal(compacted.result.model, "gpt-4.1");
+  assert.equal(compacted.result.reasoning, "medium");
+  assert.equal(compacted.result.entries, undefined);
+  assert.equal(compacted.result.briefPreview, undefined);
+});

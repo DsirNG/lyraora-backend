@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { afterEach, mock } from "node:test";
+import { AgentConfigService } from "../.test-build/services/agent-config-service.js";
 import { AgentRunService } from "../.test-build/services/agent-run-service.js";
 import { AgentPlanService } from "../.test-build/services/agent-plan-service.js";
 import { AgentToolApprovalService } from "../.test-build/services/agent-tool-approval-service.js";
@@ -443,3 +444,51 @@ test("Responses falls back from detailed to auto reasoning summary when upstream
   const thoughtMsg = state.messages.find((m) => m.kind === "thought");
   assert.equal(thoughtMsg.content, "**分析需求**\n\n确定采用简洁无边框大纲先搭建结构。");
 });
+
+test("Ultra is advertised only for supported Agent models with Max enabled", async () => {
+  const gateway = { async candidates() {
+    return { availableModels: [
+      { model: "gpt-6.3-astra", reasoningEfforts: ["medium", "max"] },
+      { model: "openai/gpt-6.2-sol-2026-10-01", reasoningEfforts: ["max"] },
+      { model: "gpt-6-luna", reasoningEfforts: ["max"] },
+      { model: "gpt-6-sol", reasoningEfforts: ["max"] },
+      { model: "gpt-6.3-astra", reasoningEfforts: ["high", "xhigh"] },
+      { model: "some-alias", reasoningEfforts: ["max"] },
+    ] };
+  }};
+  const config = await new AgentConfigService({}, {}, gateway).getConfig(null);
+  assert.deepEqual(config.availableModels.map(row => !!row.supportsUltra), [true, true, false, false, false, false]);
+  assert.ok(config.availableModels.every(row => !row.reasoningEfforts.includes("ultra")));
+});
+
+for (const apiStyle of ["RESPONSES", "CHAT_COMPLETIONS"]) {
+  test("Ultra exposes proactive delegation and sends Max to " + apiStyle, async () => {
+    const { repository } = createHarness();
+    const endpoint = { providerId: 1, model: "gpt-6.2-sol", apiStyle, baseUrl: "https://example.test/v1",
+      apiKey: "test", reasoningEfforts: ["medium", "max"] };
+    const service = new AgentRunService(repository, { async candidates() { return { managed: true, endpoints: [endpoint] }; } },
+      { async ensureAvailable() { return true; }, async chargeTokens() {} });
+    const requests = [];
+    mock.method(globalThis, "fetch", async (_url, init) => {
+      requests.push(JSON.parse(init.body));
+      const event = apiStyle === "RESPONSES" ? { type: "response.output_text.delta", delta: "Done" }
+        : { choices: [{ delta: { content: "Done" } }] };
+      return new Response("data: " + JSON.stringify(event) + "\n\ndata: [DONE]\n\n", {
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+    for (const mode of ["ultra", "max"]) {
+      const version = await service.claimTurn(42, 7, "Compare the two alternatives.", []);
+      assert.deepEqual(await service.executeTurn(42, 7, version, () => {}, mode), { ok: true });
+      const body = requests.at(-1);
+      assert.equal(body.reasoning?.effort ?? body.reasoning_effort, "max");
+      const policy = body.instructions ?? body.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
+      assert.equal(policy.includes("proactively use delegate_subtask"), mode === "ultra");
+      if (mode === "ultra") assert.ok(body.tools.some(tool => (tool.name ?? tool.function?.name) === "delegate_subtask"));
+    }
+    endpoint.model = "gpt-6-luna";
+    const version = await service.claimTurn(42, 7, "Hello", []);
+    await service.executeTurn(42, 7, version, () => {}, "ultra");
+    assert.equal(requests.length, 2);
+  });
+}

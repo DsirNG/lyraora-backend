@@ -670,6 +670,7 @@ test("operations, quota and mail routes require admin and route to the owning se
     ["GET", "/users/2/overview", "core"],
     ["POST", "/users/2/points-grants", "core"],
     ["GET", "/operations/agent", "agent"],
+    ["GET", "/agent-conversations?userId=2&status=failed&keyword=Support&page=2&size=25", "agent"],
     ["GET", "/agent-conversations/275", "agent"],
     ["GET", "/operations/payment", "payment"],
     ["GET", "/operations/content", "content"],
@@ -725,6 +726,7 @@ test("operations, quota and mail routes require admin and route to the owning se
           environment(),
         );
         assert.equal(res.status, 200);
+        assert.equal(new URL(forwarded.at(-1).url).search, new URL(url).search);
         assert.equal(
           new URL(forwarded.at(-1).url).origin,
           `https://${owner}.example`,

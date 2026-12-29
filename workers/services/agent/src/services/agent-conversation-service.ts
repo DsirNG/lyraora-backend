@@ -12,6 +12,14 @@ function excerpt(value: string, length: number): string {
   return value.length <= length ? value : value.slice(0, length - 1) + "…";
 }
 
+export class AgentConversationAccessError extends Error {
+  readonly status = 403;
+  constructor() {
+    super("无权访问此会话，请切换账号或使用对方提供的分享链接");
+    this.name = "AgentConversationAccessError";
+  }
+}
+
 export class AgentConversationService {
   constructor(
     private readonly repository: AgentConversationRepository,
@@ -80,7 +88,7 @@ export class AgentConversationService {
     messages: unknown[];
   } | null> {
     const row = await this.repository.findOwnedConversation(userId, conversationId);
-    if (!row) return null;
+    if (!row) return this.inaccessibleConversation(conversationId);
     const [messages, workspaceResults] = await Promise.all([
       this.messages(conversationId, row.userId),
       this.repository.listWorkspaceResults(conversationId, row.userId),
@@ -97,7 +105,9 @@ export class AgentConversationService {
   }
 
   async listMessages(userId: number, conversationId: number): Promise<unknown[] | null> {
-    if (!await this.repository.findOwnedConversation(userId, conversationId)) return null;
+    if (!await this.repository.findOwnedConversation(userId, conversationId)) {
+      return this.inaccessibleConversation(conversationId);
+    }
     return this.messages(conversationId, userId);
   }
 
@@ -120,12 +130,20 @@ export class AgentConversationService {
     return row ? this.withUnread(row) : null;
   }
 
-  enableShare(userId: number, conversationId: number): Promise<string | null | undefined> {
-    return this.repository.enableShare(userId, conversationId, crypto.randomUUID().replaceAll("-", ""));
+  async enableShare(userId: number, conversationId: number): Promise<string | null | undefined> {
+    const token = await this.repository.enableShare(userId, conversationId, crypto.randomUUID().replaceAll("-", ""));
+    if (token === undefined) await this.inaccessibleConversation(conversationId);
+    return token;
   }
 
   disableShare(userId: number, conversationId: number): Promise<boolean> {
     return this.repository.disableShare(userId, conversationId);
+  }
+
+  private async inaccessibleConversation(conversationId: number): Promise<null> {
+    // Only check existence after the owner query fails; never read another user's content.
+    if (await this.repository.conversationExists(conversationId)) throw new AgentConversationAccessError();
+    return null;
   }
 
   private async messages(conversationId: number, userId: number, shared = false): Promise<unknown[]> {

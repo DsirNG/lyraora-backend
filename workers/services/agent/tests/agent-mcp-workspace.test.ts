@@ -100,7 +100,7 @@ test("internal MCP workspace controller supports conversations, episode binding,
     userId: 1,
     conversationId: c2.conversation.id,
   });
-  assert.equal(forbiddenConv.status, 404);
+  assert.equal(forbiddenConv.status, 403);
 
   // Save > 8,000 char episode script into project knowledge base
   const longEpisode = `# 第01集：雨夜青铜\n\n${"镜头与台词设定段落。".repeat(1200)}`;

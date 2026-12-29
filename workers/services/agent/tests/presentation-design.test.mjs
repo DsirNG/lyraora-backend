@@ -216,3 +216,34 @@ test('art image transfer preserves binary chunks and five safe palette slots',()
  assert.notEqual(muddy.background,'#E8D9C2');
  assert.equal(paletteFromModel('{"background":"bad"}'),undefined);
 });
+
+test('strategy review spots text grids despite minor shifts, hairlines and tiny badges', () => {
+  const slides = Array.from({length:5},(_,i)=>({
+    ...canvas(label('战略主题',{y:20,height:85}),...[64,474+i*15,884+i*30].map(x=>label('客户需求',{x,width:230,y:225,fontSize:24})),
+      {type:'shape',shape:'line',x:64,y:400,width:1150,height:1},
+      {type:'svg',x:10,y:10,width:36,height:36},
+      {type:'image',x:1279,y:20,width:720,height:600},
+      {type:'svg',x:64,y:350,width:900,height:300,opacity:0}),
+    title:i===3?'三阶段推进':'主题'
+  }));
+  const deck={title:'战略规划',slides};
+  assert.match(designReview(deck).join(), /全稿有5页.*第4页.*SVG.*文字分栏重复/);
+  for (const topic of ['保持原模板','只用文字','不加配图','text only','no images']) assert.deepEqual(designReview(deck,topic),[]);
+  for(const [i,slide] of slides.entries()) slide.elements.push({type:i%2?'svg':'image',x:30+i*70,y:300,width:600,height:280});
+  assert.deepEqual(designReview(deck),[]);
+});
+
+test('ordinary presentations include actionable SVG guidance even with no paid tools', () => {
+  const tools=createPresentationTools({},async()=>{},undefined,undefined,'战略规划PPT',{},true);
+  assert.equal(tools.has('prepare_presentation_image'),false);
+  assert.match(tools.get('create_presentation').definition().description,/type=svg.*可编辑text/);
+});
+
+test('a custom footer above the bottom margin does not receive another page number', () => {
+  const footer=label('02 / 03',{x:1080,y:661,width:130,height:28,fontSize:17});
+  const deck=parsePresentationDeck({ title:'战略规划', slides:[
+    {layout:'cover',title:'封面'},canvas(label('客户价值'),footer),canvas(label('关键能力')),
+  ]});
+  assert.deepEqual(deck.slides[1].elements.map(e=>e.text),['客户价值','02 / 03']);
+  assert.equal(deck.slides[2].elements.at(-1).text,'03 / 03');
+});

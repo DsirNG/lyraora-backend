@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import { runAgentRunBatch } from "../src/agent-run-queue.js";
 import { presentationCheckpoint, readToolBatch } from "../src/services/agent-tool-batch.js";
 import { call, turnFixture } from "./support/turn-fixture.js";
-import { inspectPreviews, unfinishedPresentationArt } from "../src/services/agent-presentation-art.js";
+import { inspectPreviews, paletteReview, unfinishedPresentationArt } from "../src/services/agent-presentation-art.js";
+import { parsePresentationDeck } from "../src/services/agent-presentation-validation.js";
 import { normalizePresentationDraft } from "../src/services/agent-presentation-preparation.js";
 import { validateAgainstJsonSchema } from "../src/services/agent-json-schema.js";
 import { PRESENTATION_TOOLS } from "../src/services/agent-presentation-tool-adapters.js";
+import { designReview } from "../src/services/agent-presentation-design.js";
+import { compactPresentationResult, projectPresentationObservation } from "../src/services/agent-tool-projection.js";
 
 const id = "a".repeat(32);
 const style = "Warm oak, indirect daylight";
@@ -423,4 +426,266 @@ test("JSON-only presentation completion delivers cleanly without PNG previews or
   const lastMessages = modelCalls.at(-1).arguments[1] as Array<{ role: string; content: string }>;
   assert.equal(lastMessages.some(m => m.content.includes("has not been visually reviewed")), false);
   assert.ok(lastMessages.some(m => m.role === "tool" && m.content.includes("核心结论")));
+});
+
+test("a ten-page draft with off-canvas decorations reaches creation once, then verifies delivery", async t => {
+  const { repo, runs } = turnFixture(t);
+  const turn = (await repo.claimTurn(42, 7, "制作 10 页中文 PPT", []))!;
+  const title = { type: "text", x: 80, y: 300, width: 900, height: 110, text: "AI 应用趋势", fontSize: 66, color: "#FFFFFF" };
+  const draft = { title: "AI 应用趋势", slides: Array.from({ length: 10 }, (_, index) => ({
+    title: "趋势 " + (index + 1), layout: "canvas", background: "#12122B",
+    elements: index === 0 ? [
+      { type: "ellipse", x: 990, y: -100, width: 460, height: 460, fill: "#8B5CF6", opacity: 0.2 },
+      { type: "text", x: -24, y: 0, width: 1200, height: 250, text: "2026", opacity: 0.1, fontSize: 230 },
+      title,
+    ] : [
+      { type: "shape", shape: "rect", x: 70, y: 255, width: 1220, height: 280, radius: 10, stroke: "#8B5CF6" },
+      { type: "line", x: 80, y: 450, width: 920, height: 0 },
+      { ...title, text: "趋势 " + (index + 1) },
+    ],
+  })) };
+  const original = structuredClone(draft);
+  const normalized = normalizePresentationDraft(draft);
+  assert.deepEqual(normalizePresentationDraft(normalized), normalized);
+  assert.deepEqual(draft, original);
+  assert.throws(() => parsePresentationDeck(original));
+  const service = runs([[call("create_presentation", draft)], [call("get_presentation", { id })], "已交付。"]);
+  const created: any[] = [];
+  let reads = 0;
+  Object.assign(service, { presentations: {
+    async create(_u: number, _c: number, _key: string, deck: any) {
+      created.push(deck);
+      return { id, version: 1, status: "queued" };
+    },
+    async action() { reads++; return delivered; },
+  } });
+  await service.executeTurn(42, 7, turn, () => {}, "low");
+  assert.equal(created.length, 1);
+  assert.equal(reads, 1);
+  const slides = created[0].slides;
+  assert.equal(slides.length, 10);
+  const [ellipse, year, heading] = slides[0].elements;
+  assert.equal(ellipse.width, ellipse.height);
+  assert.equal(ellipse.shape, "ellipse");
+  assert.equal(year.text, "2026");
+  assert.equal(year.fontSize, 160);
+  assert.deepEqual(heading, title);
+  for (const [page,slide] of draft.slides.entries()) for (const [index,originalBox] of slide.elements.entries()) {
+    const box = slides[page].elements[index];
+    assert.deepEqual([box.x,box.y,box.width,box.height],
+      [originalBox.x,originalBox.y,originalBox.width,originalBox.height || 1]);
+  }
+});
+
+test("invalid or invisible content is not silently moved or removed, and bounds errors identify the offending page", () => {
+  const shape = { type: "shape", shape: "rect", x: -10, y: 40, width: 50, height: 10 };
+  const badText = { type: "text", text: "原文", x: 1200, y: 10, width: 200, height: 80 };
+  const draft = { title: "Deck", slides: [
+    { layout: "canvas", title: "Data", chart: { points: [] }, elements: [shape] },
+    { layout: "canvas", title: "Content", elements: [badText, { ...shape, x: 1400 }, { ...shape, width: -1 }] },
+  ] };
+  assert.deepEqual(normalizePresentationDraft(draft), draft);
+  assert.throws(() => parsePresentationDeck({ title: "Deck", slides: [
+    { title: "Cover", layout: "cover" }, draft.slides[1],
+  ] }), /第 2 页.*元素 2.*1280.*720/);
+  assert.throws(() => parsePresentationDeck({title:"D",slides:[{title:"A",layout:"canvas",elements:[{...shape,width:-1}]}]}));
+});
+
+test("a 20px text bleed on slide seven is advisory and keeps all authored positions", () => {
+  const elements = [
+    {type:"image",assetId:1,x:-30,y:0,width:1330,height:720},
+    {type:"svg",svg:"<svg/>",x:1100,y:630,width:200,height:200},
+    {type:"text",text:"2027",x:1100,y:0,width:200,height:80},
+  ];
+  const draft={title:"D",slides:Array.from({length:10},(_,i)=>({layout:"canvas",title:String(i),elements:i===6?elements:elements.slice(0,2)}))};
+  const schema=PRESENTATION_TOOLS.find(t=>t.name==="create_presentation")!.parameters;
+  assert.ok(!validateAgainstJsonSchema(schema,normalizePresentationDraft(draft)));
+  const deck=parsePresentationDeck(draft);
+  assert.deepEqual(deck.slides[6].elements,elements);
+  assert.match(designReview(deck).join(" "),/第7页.*裁切/);
+});
+
+test("subtle hairlines do not require a new revision, while bright strokes remain visible to review",()=>{
+  const line={type:"shape",shape:"line",x:40,y:150,width:1152,height:1,strokeWidth:1,stroke:"#45615E"};
+  const review=(stroke:string)=>paletteReview(parsePresentationDeck({title:"D",palette,slides:[{title:"A",layout:"canvas",elements:[{...line,stroke}]}]}));
+  assert.deepEqual(review("#45615E"),[]);
+  assert.match(review("#FF3344").join(" "),/#FF3344/);
+});
+
+test("persisting a projected PPT receipt retains file readiness without URLs",()=>{
+  for(const includeDeck of [true,false]){
+    const projected=projectPresentationObservation("get_presentation",delivered,{includeDeck});
+    const saved=compactPresentationResult(projected) as any;
+    assert.deepEqual(saved.files,{pptxReady:true,previewCount:1});
+    assert.doesNotMatch(JSON.stringify(saved),/https:/);
+  }
+});
+
+for(const phase of ["get_presentation","before_progress","after_progress"]){
+  test("a replacement lease finishes only the interrupted PPT step: "+phase,async t=>{
+    const {db,repo,runs}=turnFixture(t);
+    const version=(await repo.claimTurn(42,7,"制作战略 PPT",[]))!;
+    const key={conversationId:7,runVersion:version};
+    await repo.claimRunLease(42,7,version,"old");
+    const old=repo.withLease("old");
+    await old.startToolInvocation({...key,invocationId:"saved",toolName:"create_presentation",argumentsJson:"{}"});
+    await old.finishToolInvocation({...key,invocationId:"saved",status:"SUCCEEDED",resultJson:JSON.stringify({id,version:1,conversationId:7})});
+    const read=phase==="get_presentation";
+    const toolName=read?phase:"report_presentation_progress";
+    const args=read?{id,version:1}:{message:"核对中"};
+    const action={invocationId:"pending",call:call(toolName,args),readOnly:read};
+    await old.saveToolBatch(42,7,version,JSON.stringify({schema:1,actions:[action],signatures:[],callsExecuted:2,mutationRevision:1,
+      deepThinking:false,language:{locale:"zh"},presentation:{drafts:[[id,1,read]],inspected:[]}}));
+    const intent={...key,invocationId:"pending",toolName,argumentsJson:JSON.stringify(args)};
+    await old.startToolInvocation(intent);
+    if(phase==="after_progress")await old.appendEvent(7,version,"presentation_progress",{invocationId:"pending",...args});
+    db.raw.exec("UPDATE agent_conversation SET run_lease_at='2020-01-01T00:00:00.000Z', updated_at='2020-01-01T00:00:00.000Z'");
+    assert.ok(await repo.claimRunLease(42,7,version,"new"));
+    assert.equal(await old.startToolInvocation({...intent,resumePresentation:true}),false);
+    assert.equal(await repo.withLease("new").startToolInvocation({...intent,argumentsJson:"{}",resumePresentation:true}),false);
+    const service=runs(["已保存。"]);
+    const calls:string[]=[];
+    Object.assign(service,{presentations:{async create(){assert.fail("duplicate create");},
+      async action(_owner:number,_id:string,op:string){calls.push(op);return delivered;}}});
+    const result=await service.executeTurn(42,7,version,()=>{},false,undefined,{},undefined,undefined,"new");
+    assert.equal(result.ok,true);
+    assert.deepEqual(calls,read?["get"]:[]);
+    assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM agent_event WHERE event_type='presentation_progress'").get()?.n,read?0:1);
+    assert.deepEqual(db.raw.prepare("SELECT status FROM agent_tool_invocation ORDER BY id").all().map(r=>r.status),["SUCCEEDED","SUCCEEDED"]);
+  });
+}
+
+test("continue after an interrupted progress notification uses only the latest matching confirmed revision",async t=>{
+  for(const wrongDeck of [false,true]){
+    const {repo}=turnFixture(t);
+    const version=(await repo.claimTurn(42,7,"PPT",[]))!;
+    for(const name of ["revise_presentation_slide","get_presentation","report_presentation_progress"]){
+      const key={conversationId:7,runVersion:version,invocationId:crypto.randomUUID()};
+      const args=name==="get_presentation"?{id:wrongDeck?"b".repeat(32):id,version:7}:{message:"checking"};
+      await repo.startToolInvocation({...key,toolName:name,argumentsJson:JSON.stringify(args)});
+      await repo.finishToolInvocation({...key,status:name==="report_presentation_progress"?"UNKNOWN":"SUCCEEDED",
+        resultJson:JSON.stringify({id,conversationId:7,version:7})});
+    }
+    await repo.failTurn(42,7,version,"interrupted");
+    const next=(await repo.claimTurn(42,7,"继续",[]))!;
+    assert.deepEqual(await repo.interruptedPresentationRead(42,7,next),wrongDeck?undefined:{id,version:7});
+  }
+});
+
+test("multi-step PPT planning does not leak a pause summary or abort on repeated progress/plan calls", async t => {
+  const { repo, runs } = turnFixture(t);
+  const turn = (await repo.claimTurn(42, 7, "帮我先列计划再做一份 12 页的「2026 客户成功部年度复盘」PPT，芥末黄 #F6D55C 底", []))!;
+  const planArgs = {
+    items: [
+      { title: "确定12页叙事", status: "DONE" },
+      { title: "制作可编辑年度复盘PPT", status: "IN_PROGRESS" },
+      { title: "检查渲染结果与页面预览", status: "PENDING" },
+    ],
+  };
+  const progressArgs = { message: "正在制作12页可编辑稿。" };
+  const draft = {
+    title: "2026 客户成功部年度复盘",
+    language: "zh-CN",
+    theme: "paper",
+    palette: { background: "#F6D55C", foreground: "#000000", muted: "#222222", accent: "#000000", surface: "#F2CD45" },
+    slides: Array.from({ length: 12 }, (_, idx) => ({
+      title: `年度结论 ${idx + 1}`,
+      layout: "canvas",
+      background: "#F6D55C",
+      elements: [
+        { type: "shape", shape: "rect", x: 72, y: 180, width: 1136, height: 8, fill: "#000000" },
+        { type: "text", x: 72, y: 80, width: 1136, height: 88, text: `年度结论 ${idx + 1}`, fontSize: 64, bold: true, color: "#000000" },
+      ],
+    })),
+  };
+
+  const seenCalls: Array<{ messages: unknown }> = [];
+  const service = runs([]);
+  const script: Array<string | ReturnType<typeof call>[]> = [
+    "{}",
+    [call("plan_tasks", planArgs), call("report_presentation_progress", progressArgs)],
+    [call("report_presentation_progress", progressArgs), call("plan_tasks", planArgs)],
+    [call("create_presentation", draft)],
+    [call("get_presentation", { id })],
+    [call("plan_tasks", {
+      items: planArgs.items.map(item => ({ ...item, status: "DONE" })),
+    })],
+    "12 页年度复盘 PPT 已完成交付。",
+  ];
+  let stepIdx = 0;
+  t.mock.method(service as any, "callModel", async (_endpoints: unknown, messages: unknown, delta: (s: string) => Promise<void>) => {
+    seenCalls.push({ messages: structuredClone(messages) });
+    const item = script[stepIdx++];
+    if (!item) throw new Error(`Unexpected model call #${stepIdx}`);
+    if (typeof item === "string") await delta(item);
+    return { model: "local", thought: "", toolCalls: Array.isArray(item) ? item : [],
+      usage: { inputTokens: stepIdx * 100, outputTokens: 10, cachedTokens: 0 } };
+  });
+
+  const created: any[] = [];
+  let reads = 0;
+  Object.assign(service, {
+    plans: {
+      async replace(_u: number, _c: number, _v: number, args: any) {
+        const unfinished = args.items.filter((item: any) => item.status !== "DONE").length;
+        return {
+          eventId: 10,
+          result: { items: args.items, unfinished },
+        };
+      },
+    },
+    presentations: {
+      async create(_u: number, _c: number, _key: string, deck: any) {
+        created.push(deck);
+        return { id, version: 1, status: "queued" };
+      },
+      async action() {
+        reads++;
+        return delivered;
+      },
+    },
+  });
+
+  const events: Array<{ eventType: string; data: unknown }> = [];
+  const res = await service.executeTurn(42, 7, turn, (_id: number, eventType: string, data: unknown) => {
+    events.push({ eventType, data });
+  }, "medium");
+  assert.deepEqual(res, { ok: true });
+  assert.equal(created.length, 1, "Repeated progress/plan calls must not abort PPT creation");
+  assert.equal(reads, 1);
+  const continuationText = JSON.stringify(seenCalls[2]?.messages ?? "");
+  assert.ok(!continuationText.includes("你可以继续让我执行下一步"), "Deferred plan_tasks must not inject pause prompt into continuation context");
+  assert.ok(!continuationText.includes("You can ask me to continue with the next step"));
+  assert.ok(!events.some(e => typeof e.data === "string" && e.data.includes("其余步骤尚未确认完成")));
+});
+
+test("a strategy deck can edit a saved photo and embed hand-authored SVG after queue handoff", async t => {
+  const {repo,runs}=turnFixture(t);
+  const work={userId:42,conversationId:7,runVersion:1,deepThinking:false,language:{}};
+  await repo.claimTurn(42,7,"制作战略规划 PPT。确认PPT生图3张，预计15积分",[],{dispatch:work});
+  const svg="<svg viewBox='0 0 400 300'><path d='M10 270L220 130L370 130' stroke='#7FD6C2' fill='none'/></svg>";
+  const draft={title:"战略规划",slides:[{title:"决策路径",layout:"canvas",elements:[
+    {type:"image",assetId:92,x:640,y:0,width:640,height:720},
+    {type:"svg",svg,x:80,y:220,width:400,height:300},
+    {type:"text",text:"先试点再推广",x:80,y:60,width:490,height:90,fontSize:48},
+  ]}]};
+  const service=runs([JSON.stringify({style,frames:[{visual:"SVG"}]}),
+    [81,82,83].map(sourceAssetId=>call("prepare_presentation_image",{sourceAssetId,prompt:"extend the sky"})),JSON.stringify(palette),
+    [call("create_presentation",draft)],[call("get_presentation",{id})],JSON.stringify({issues:[]}),"完成。"]);
+  let edits=0,creates=0;
+  Object.assign(service,{images:{
+    async edit(u:number,c:number,v:number,input:any){assert.deepEqual([u,c,v],[42,7,1]);edits++;return {ok:true,assetId:input.imageAssetId + 11,url:"https://example.test/edit.png"};},
+    async readPresentationArt(){return {contentType:"image/png",bytes:new Uint8Array([137,80,78,71])};},
+  },attachments,presentations:{
+    async create(_u:number,_c:number,_k:string,deck:any){assert.deepEqual(deck.slides[0].elements,draft.slides[0].elements); creates++;return {id,version:1,status:"queued"};},
+    async action(){return delivered;},
+  }});
+  const deliver=()=>runAgentRunBatch({queue:"test",messages:[{body:work,ack(){},retry(){assert.fail("unexpected retry");}}]},
+    {runs:service,approvals:{} as any,async enqueue(){return true;}},{waitUntil(){}});
+  await deliver();
+  assert.deepEqual([edits,creates],[3,0]);
+  assert.equal(readToolBatch((await repo.loadToolBatch(42,7,1))!).presentation?.attempts,3);
+  await deliver();
+  assert.deepEqual([edits,creates],[3,1]);
+  assert.equal((await repo.findOwnedConversation(42,7))?.status,"ready");
 });

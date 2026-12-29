@@ -17,10 +17,10 @@ class Palette(BaseModel):
 class Element(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     type: Literal["text", "shape", "image", "svg"]
-    x: float = Field(ge=0, le=1280)
-    y: float = Field(ge=0, le=720)
-    width: float = Field(ge=1, le=1280)
-    height: float = Field(ge=1, le=720)
+    x: float = Field(ge=-2560, le=2560)
+    y: float = Field(ge=-1440, le=1440)
+    width: float = Field(ge=1, le=2560)
+    height: float = Field(ge=1, le=1440)
     text: str = Field(default="", max_length=4000)
     fontSize: float = Field(default=28, ge=8, le=160)
     fontFamily: Literal["Noto Sans CJK SC", "Noto Serif CJK SC", "Noto Sans Mono CJK SC"] = "Noto Sans CJK SC"
@@ -44,7 +44,7 @@ class Element(BaseModel):
 
     @model_validator(mode="after")
     def technical_contract(self):
-        if self.x + self.width > 1280.01 or self.y + self.height > 720.01:
+        if self.x >= 1280 or self.y >= 720 or self.x + self.width <= 0 or self.y + self.height <= 0:
             raise ValueError("Element outside canvas")
         if self.type == "text" and not self.text.strip():
             raise ValueError("Text element is empty")

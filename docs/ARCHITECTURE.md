@@ -1,8 +1,17 @@
 # Backend Architecture
 
+Private conversation detail and message reads distinguish HTTP 403 (an existing conversation owned by another user) from 404 (missing conversation). Ownership is checked before reading messages, workspace outputs, or refreshing attachment URLs; an owner miss uses a separate existence-only query. Sharing creation enforces the same distinction. Public token reads remain independent of account ownership and do not expose private workspace results.
+
 ## Administrator conversation diagnostics
 
-Agent owns the read-only `GET /api/admin/agent-conversations/:id` support view.
+Agent owns the read-only `GET /api/admin/agent-conversations` list and
+`GET /api/admin/agent-conversations/:id` support view. The list filters by optional
+`userId`, literal title `keyword` (up to 100 characters), and `status`
+(`ready`, `running`, `awaiting_approval`, `failed`). `page` (1–10000, default 1)
+and `size` (1–50, default 25) bound reads, ordered by descending conversation ID.
+Only metadata, bounded error summaries and message counts are returned; list
+reads never mark conversations as read or change run state. List queries use
+parameter binding and share the diagnostic redaction, audit and no-store policy.
 Gateway authenticates ADMIN sessions and replaces projected identity headers;
 Agent checks that role again behind service authentication. This explicit support
 endpoint can inspect another user's conversation; ordinary conversation APIs keep

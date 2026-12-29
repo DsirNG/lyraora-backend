@@ -45,6 +45,7 @@ export interface AgentConversationRepository {
     projectId?: number,
   ): Promise<AgentConversationRecord[]>;
   findOwnedConversation(userId: number, conversationId: number): Promise<AgentConversationRecord | null>;
+  conversationExists(conversationId: number): Promise<boolean>;
   listWorkspaceResults(conversationId: number, userId?: number): Promise<AgentWorkspaceResult[]>;
   listMessages(conversationId: number, userId?: number): Promise<AgentMessageRecord[]>;
   findSharedConversation(shareToken: string): Promise<AgentConversationRecord | null>;

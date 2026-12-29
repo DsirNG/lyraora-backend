@@ -1,8 +1,10 @@
+import { needsBackgroundTurn } from "../services/agent-turn-transport.js";
 import { isEffort, type ReasoningMode } from "../reasoning.js";
 import { replayDelay, replayPage } from "../services/agent-replay.js";
-import { apiError, jsonResponse } from "@dinqor/worker-runtime";
+import { MAX_MESSAGE_BYTES, MAX_MESSAGE_LENGTH, MAX_MESSAGE_ATTACHMENTS } from "../interfaces/agent-message-limits.js";
+import { adminObject, apiError, jsonResponse } from "@dinqor/worker-runtime";
 import { AgentRunService, ResponseError } from "../services/agent-run-service.js";
-import type { AgentRunDispatcher } from "../agent-run-dispatcher.js";
+import type { AgentRunDispatcher, AgentTurnMessage } from "../agent-run-dispatcher.js";
 import type { WorkerExecutionContextLike } from "@dinqor/worker-runtime";
 import type { AgentLanguagePreferences } from "../services/response-language.js";
 
@@ -18,8 +20,6 @@ interface TurnRequest extends AgentLanguagePreferences {
   deepThinking: ReasoningMode;
 }
 
-const MAX_REQUEST_BYTES = 32 * 1024;
-const MAX_MESSAGE_LENGTH = 4000;
 
 function success(data: unknown): Response {
   return jsonResponse({ code: 200, message: "success", data });
@@ -35,16 +35,8 @@ function conversationResponse(row: Record<string, unknown>) {
 }
 
 async function readTurnRequest(request: Request): Promise<TurnRequest | Response> {
-  const contentLength = request.headers.get("content-length");
-  if (contentLength && Number(contentLength) > MAX_REQUEST_BYTES) return apiError(413, "请求内容过大");
-  let value: unknown;
-  try {
-    value = await request.json();
-  } catch {
-    return apiError(400, "请求内容格式不正确");
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return apiError(400, "请求内容格式不正确");
-  const body = value as Record<string, unknown>;
+  const body = await adminObject(request, MAX_MESSAGE_BYTES);
+  if (body instanceof Response) return body;
   if (body.clientTurnId !== undefined && !validTurnId(body.clientTurnId)) return apiError(400, "轮次标识无效");
   if (body.content !== undefined && body.content !== null && typeof body.content !== "string") {
     return apiError(400, "请求内容格式不正确");
@@ -65,7 +57,7 @@ async function readTurnRequest(request: Request): Promise<TurnRequest | Response
     }
     edit = { messageId: Number(input.messageId), version: Number(input.version) };
   }
-  if (content.length > MAX_MESSAGE_LENGTH) return apiError(400, "消息内容不能超过 4000 个字符");
+  if (content.length > MAX_MESSAGE_LENGTH) return apiError(400, "消息内容不能超过 " + MAX_MESSAGE_LENGTH + " 个字符");
   if ((body.reasoningEffort !== undefined && !isEffort(body.reasoningEffort)) || (body.deepThinking !== undefined && typeof body.deepThinking !== "boolean")) {
     return apiError(400, "请求内容格式不正确");
   }
@@ -87,7 +79,7 @@ async function readTurnRequest(request: Request): Promise<TurnRequest | Response
     catch { return apiError(400, "Invalid time zone"); }
   }
   if (body.attachments !== undefined && body.attachments !== null
-    && (!Array.isArray(body.attachments) || body.attachments.length > 5)) {
+    && (!Array.isArray(body.attachments) || body.attachments.length > MAX_MESSAGE_ATTACHMENTS)) {
     return apiError(400, "附件信息无效");
   }
   const attachments = Array.isArray(body.attachments) ? body.attachments : [];
@@ -151,7 +143,7 @@ function eventsResponse(
       let lastHeartbeat = Date.now();
       let nextId = Number.isSafeInteger(cursor) && cursor > 0 ? cursor : 0;
       try {
-        if (acknowledge) controller.enqueue(encoder.encode(sseFrame(null, "accepted", { runVersion })));
+        if (acknowledge) controller.enqueue(encoder.encode(sseFrame(null, "accepted", { runVersion, background: true })));
         let draining = false, emptyPages = 0;
         while (open) {
           const {events, running} = await replayPage(service, userId, conversationId, runVersion, nextId);
@@ -280,6 +272,69 @@ function positiveId(value: string): number | null {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Enqueues a claimed turn with one short synchronous retry and an optional background
+ * follow-up before falling back to the minute-cron outbox. Every attempt reuses the
+ * exact same `(conversationId, runVersion)` message so `claimRunLease` fences duplicates.
+ */
+export async function enqueueTurnWithRetry(
+  dispatcher: AgentRunDispatcher,
+  message: AgentTurnMessage,
+  service: Pick<AgentRunService, "hasDispatchOutbox" | "markDispatched">,
+  scheduleBackground?: (task: Promise<unknown>) => void,
+  options: { syncRetryDelayMs?: number; backgroundRetryDelayMs?: number } = {},
+): Promise<{ queued: boolean; outboxFallback: boolean; threw: boolean; attempts: number }> {
+  const syncDelay = options.syncRetryDelayMs ?? 150;
+  const bgDelay = options.backgroundRetryDelayMs ?? 1_500;
+  let attempts = 0;
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    attempts = attempt;
+    try {
+      const queued = await dispatcher.enqueue(message);
+      if (queued) {
+        await service.markDispatched?.(message.conversationId, message.runVersion).catch(() => {});
+      }
+      return { queued, outboxFallback: false, threw: false, attempts };
+    } catch (error) {
+      lastError = error;
+      if (attempt === 1) {
+        console.warn("agent.run.enqueue-retry", {
+          conversationId: message.conversationId,
+          runVersion: message.runVersion,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        });
+        if (syncDelay > 0) await delay(syncDelay);
+      }
+    }
+  }
+  console.error("agent.run.enqueue-failed", {
+    conversationId: message.conversationId,
+    runVersion: message.runVersion,
+    attempts,
+    errorName: lastError instanceof Error ? lastError.name : "UnknownError",
+    errorMessage: lastError instanceof Error ? lastError.message : String(lastError),
+  });
+  if (dispatcher.mode === "queue" && service.hasDispatchOutbox?.()) {
+    if (scheduleBackground) {
+      scheduleBackground((async () => {
+        if (bgDelay > 0) await delay(bgDelay);
+        try {
+          if (await dispatcher.enqueue(message)) {
+            await service.markDispatched?.(message.conversationId, message.runVersion).catch(() => {});
+          }
+        } catch {
+          // Durable outbox sweep remains the authoritative fallback.
+        }
+      })());
+    }
+    return { queued: false, outboxFallback: true, threw: true, attempts };
+  }
+  return { queued: false, outboxFallback: false, threw: true, attempts };
+}
+
 export async function handleAgentRunRequest(
   request: Request,
   service: AgentRunService,
@@ -359,37 +414,28 @@ export async function handleAgentRunRequest(
       ...(turnRequest.model ? { model: turnRequest.model } : {}),
     };
     const content = turnRequest.content || "请分析我上传的附件。";
+    const background = action === "messages/stream" && dispatcher?.mode === "queue" && needsBackgroundTurn(turnRequest);
     const runVersion = await service.claimTurn(userId, conversationId, content, turnRequest.attachments, {
       clientTurnId: turnRequest.clientTurnId,
       ...(turnRequest.edit && { editMessageId: turnRequest.edit.messageId, expectedVersion: turnRequest.edit.version }),
-      dispatch: action === "messages/stream" && dispatcher?.mode === "queue" ? { deepThinking: turnRequest.deepThinking, language } : undefined,
+      dispatch: background ? { deepThinking: turnRequest.deepThinking, language } : undefined,
     });
     const scheduleBackground = context ? (task: Promise<unknown>) => context.waitUntil(task) : undefined;
     if (action === "messages/stream") {
-      if (dispatcher) {
-        let queued = false;
-        try {
-          queued = await dispatcher.enqueue({
-            userId, conversationId, runVersion, deepThinking: turnRequest.deepThinking, language,
-          });
-        } catch (error) {
-          console.error("agent.run.enqueue-failed", {
-            conversationId, runVersion,
-            errorName: error instanceof Error ? error.name : "UnknownError",
-            errorMessage: error instanceof Error ? error.message : String(error),
-          });
-          // D1 is the source of truth. A lost enqueue acknowledgement may mean the
-          // consumer is already active. The durable outbox retries with the same version.
-          if (dispatcher.mode === "queue" && service.hasDispatchOutbox?.()) {
-            return eventsResponse(service, userId, conversationId, runVersion, 0, true);
-          }
-          // Compatibility fallback for pre-outbox executors.
+      if (background && dispatcher) {
+        const dispatchOutcome = await enqueueTurnWithRetry(
+          dispatcher,
+          { userId, conversationId, runVersion, deepThinking: turnRequest.deepThinking, language },
+          service,
+          scheduleBackground,
+        );
+        if (dispatchOutcome.queued || dispatchOutcome.outboxFallback) {
+          return eventsResponse(service, userId, conversationId, runVersion, 0, true);
+        }
+        if (dispatchOutcome.threw) {
+          // Compatibility fallback for pre-outbox executors when enqueue threw without outbox support.
           await service.failTurn(userId, conversationId, runVersion, "任务被中断（连接断开或服务异常），请重试。").catch(() => {});
           return apiError(503, "智能体服务暂不可用");
-        }
-        if (queued) {
-          await service.markDispatched?.(conversationId, runVersion).catch(() => {});
-          return eventsResponse(service, userId, conversationId, runVersion, 0, true);
         }
       }
       return streamResponse(async (sink) => service.executeTurn(

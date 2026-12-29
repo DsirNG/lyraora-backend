@@ -8,6 +8,10 @@ function stableResponsesTools(endpoint: AgentModelEndpoint) {
   return astraResponses(endpoint) || (endpoint.apiStyle === "RESPONSES" && endpoint.context?.cacheLayout === true);
 }
 
+export function cacheRelay(endpoint: AgentModelEndpoint) {
+  return endpoint.apiStyle === "RESPONSES" && endpoint.baseUrl?.startsWith("https://ai.apizn.com/");
+}
+
 /** Only the main assembler marks these boundaries. Never parse delimiters from user text.
  * Project before budgeting so the extra message is counted and provider fallbacks start clean. */
 export function projectPrompt(endpoint: AgentModelEndpoint, original: AgentInputMessage[]) {
@@ -98,22 +102,37 @@ function appendOnlyTurn(endpoint: AgentModelEndpoint, original: AgentInputMessag
   initial: string, updates: StateUpdate[], started: number) {
   const first = original[0], marker = original[boundary];
   const current = marker.receiptRun || marker.historyReceipt ? original[boundary + 1] : marker;
-  const suffix = (first.turnClock ?? "") + (first.cacheState ?? "");
-  if (endpoint.apiStyle !== "RESPONSES" || !endpoint.baseUrl?.startsWith("https://ai.apizn.com/") ||
+  const suffix = (first.cacheTurn ?? "") + (first.turnClock ?? "") + (first.cacheState ?? "");
+  if (!cacheRelay(endpoint) ||
       !first.turnClock || !first.timeZone || !first.content.endsWith(suffix) ||
       !current?.sentAt || current.role !== "user") return;
   const age = started - Date.parse(current.sentAt);
   if (!Number.isFinite(age) || age < -5000 || age > 3600000) return;
   const recovered = original.find((item, i) => i > boundary && item.recoveredSteps);
-  // In a resumed batch the latest tool snapshot can include the current run.
-  // It has no later user to anchor to. Keep it untrusted, after the file it
-  // describes, without disturbing the anchor for a previous turn's deck.
-  const replay = recovered && marker.historyReceipt && current.attachments?.length &&
+  // A recovery snapshot can mix previous turns and the unfinished run. Only the
+  // event row owns its run number. Do not trust embedded IDs, tool names or text.
+  const before = new Map<number, AgentInputMessage[]>();
+  const afterCurrent: AgentInputMessage[] = [];
+  const groups = marker.historyReceipt && current.messageRun && marker.receiptGroups?.length
+    ? marker.receiptGroups : undefined;
+  const replay = !groups && recovered && marker.historyReceipt &&
     (!marker.receiptRun || marker.receiptRun === current.messageRun) ? marker : undefined;
-  const receipt = !replay && marker.receiptRun ? marker : undefined;
-  const anchor = receipt ? original.findIndex(item => item.role === "user" &&
-    item.messageRun !== undefined && item.messageRun > receipt.receiptRun!) : -1;
+  const receipt = !groups && !replay && marker.receiptRun ? marker : undefined;
+  const afterRun = (run: number) => original.findIndex(item => item.role === "user" &&
+    item.messageRun !== undefined && item.messageRun > run);
+  const anchor = receipt ? afterRun(receipt.receiptRun!) : -1;
   if (receipt && (anchor < 1 || anchor > boundary + 1)) return;
+  for (const {run, content, compactContent} of groups ?? []) {
+    const row = {role:"user", content, compactContent};
+    if (run === current.messageRun) afterCurrent.push(row);
+    else {
+      const index = afterRun(run);
+      if (index < 1 || index > boundary + 1) return;
+      const rows = before.get(index) ?? [];
+      rows.push(row);
+      before.set(index, rows);
+    }
+  }
   const policy = first.content.slice(0, -suffix.length)
     + "\nServer timestamps precede user messages. Use only the latest server timestamp as the request time. "
     + "Resolve relative dates and schedules in this user time zone unless explicitly specified: " + first.timeZone;
@@ -127,10 +146,13 @@ function appendOnlyTurn(endpoint: AgentModelEndpoint, original: AgentInputMessag
   // A new segment refreshes the plan more often than the files or the early
   // recovered steps. Keep those stable inputs ahead of the current snapshot.
   // Only trust the assembler marker, never a phrase in user or tool text.
-  const stateAnchor = recovered ?? (current.attachments?.length ? current : undefined);
+  const separateTurn = first.cacheTurn !== undefined;
+  const stateAnchor = recovered ?? (separateTurn || first.presentationTurn || current.attachments?.length ? current : undefined);
   for (let i = 1; i < original.length; i++) {
     const item = original[i];
-    if (item === receipt || item === replay) continue;
+    if (item === receipt || item === replay || (groups && item === marker)) continue;
+    const prior = before.get(i);
+    if (prior) input.push(...prior);
     // Ordinary receipts and active plans belong to this turn. Keep the same
     // timestamped transcript before them, including on a cold Worker.
     if (!receipt && !stateAnchor && i === boundary && initial) {
@@ -144,9 +166,15 @@ function appendOnlyTurn(endpoint: AgentModelEndpoint, original: AgentInputMessag
       input.push({role:"developer", content:"Request time (UTC): " + new Date(item.sentAt).toISOString()});
     }
     input.push(item);
-    if (item === current && replay) input.push(replay);
+    if (item === current) {
+      // Recompute memory, project information and PPT spending limits each turn.
+      // They must never be replayed as historical authority on the next question.
+      if (first.cacheTurn) input.push({role:"developer", content:first.cacheTurn});
+      if (replay) input.push(replay);
+      input.push(...afterCurrent);
+    }
     if (!receipt && item === stateAnchor && initial) {
-      input.push({role:"developer", content:recovered ? initial : first.turnClock + initial});
+      input.push({role:"developer", content:recovered || separateTurn ? initial : first.turnClock + initial});
     }
     for (const update of updates) {
       if (update.index === i) input.push({role:"developer", content:update.content});
@@ -157,6 +185,8 @@ function appendOnlyTurn(endpoint: AgentModelEndpoint, original: AgentInputMessag
 
 export class PromptTrace {
   private previous?: Snapshot;
+  // Per execution only. Dropping a review from the wire also drops its eligibility.
+  private sentEvidence = new WeakSet<object>();
   private toolOrder = new Map<string, number>();
   private readonly started = Date.now();
   private journal?: { boundary: AgentInputMessage; fixed: string; initial: string; latest: string;
@@ -195,7 +225,28 @@ export class PromptTrace {
     }
     return projected;
   }
-  constructor(private readonly scope?: string, private readonly version = 0, private readonly owner?: number) {}
+  constructor(private readonly scope?: string, private readonly version = 0, private readonly owner?: number,
+    private readonly recovering = false) {}
+
+  // Superseded images have no value on a fresh route or compatibility fallback.
+  // Keep at most the bytes in the original single-review budget, newest first.
+  reviewHistory(endpoint: AgentModelEndpoint, messages: AgentInputMessage[], keyed: boolean) {
+    if (!messages.some(m => m.reviewEvidence === "superseded" && m.attachments?.length)) return messages;
+    const previous = this.previous;
+    const retain = keyed && cacheRelay(endpoint) && previous?.provider === endpoint.providerId &&
+      previous.model === endpoint.model && previous.style === endpoint.apiStyle;
+    let budget = retain ? 4 * 1024 * 1024 : 0;
+    const projected = messages.slice();
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (!m.reviewEvidence || !m.attachments?.length) continue;
+      const bytes = m.attachments.reduce((n, file) => n + file.size, 0);
+      if (m.reviewEvidence === "superseded" && (!retain || bytes > budget || !m.attachments.every(f => this.sentEvidence.has(f)))) {
+        projected[i] = { ...m, attachments: undefined };
+      } else budget -= bytes;
+    }
+    return projected;
+  }
 
   // Only retain a successful failover inside this turn, for the requested model
   // and protocol. Never resurrect credentials or endpoints from a prior list.
@@ -219,8 +270,7 @@ export class PromptTrace {
   async routingKey(endpoint: AgentModelEndpoint, presentation = false) {
     if (!this.scope || !endpoint.context?.promptCacheKey || endpoint.context.cacheLayout === false) return;
     // Share only upstream cache affinity. Trace history and tool state remain conversation-local.
-    const shared = presentation && this.owner && endpoint.apiStyle === "RESPONSES" &&
-      endpoint.baseUrl?.startsWith("https://ai.apizn.com/");
+    const shared = presentation && this.owner && cacheRelay(endpoint);
     const input = JSON.stringify([shared ? "agent-ppt-v1" : "agent-v1", shared ? this.owner : this.scope,
       endpoint.providerId, endpoint.model, endpoint.apiStyle]);
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
@@ -228,8 +278,14 @@ export class PromptTrace {
   }
 
   compare(endpoint: AgentModelEndpoint, payload: {
-    messages?: unknown[]; input?: unknown[]; tools?: PromptTool[]; instructions?: string;
-  }) {
+    messages?: unknown[]; input?: unknown[]; tools?: PromptTool[]; instructions?: string; prompt_cache_key?: string;
+  }, sent?: AgentInputMessage[]) {
+    this.sentEvidence = new WeakSet();
+    if (payload.prompt_cache_key && sent && cacheRelay(endpoint)) {
+      for (const message of sent) {
+        if (message.reviewEvidence) for (const file of message.attachments ?? []) this.sentEvidence.add(file);
+      }
+    }
     let before = this.previous;
     const withinTurn = !!before;
     const current = { model: endpoint.model, provider: endpoint.providerId, style: endpoint.apiStyle,
@@ -242,8 +298,10 @@ export class PromptTrace {
     if (!before && this.scope) {
       const now = Date.now();
       const saved = initialTurns.get(this.scope);
-      if (saved && saved.expires > now && saved.version + 1 === this.version) before = saved.snapshot;
-      if (!saved || saved.expires <= now || saved.version < this.version) {
+      // A resumed segment compares against the first request of this same run.
+      // A cold recovery must never replace that baseline with a later checkpoint.
+      if (saved && saved.expires > now && saved.version === this.version - (this.recovering ? 0 : 1)) before = saved.snapshot;
+      if (!this.recovering && (!saved || saved.expires <= now || saved.version < this.version)) {
         initialTurns.delete(this.scope);
         if (initialTurns.size >= 128) initialTurns.delete(initialTurns.keys().next().value!);
         initialTurns.set(this.scope, { version: this.version, expires: now + 600_000,
@@ -254,7 +312,8 @@ export class PromptTrace {
     if (!before) return { comparison: "first" };
     let sameItems = 0;
     while (sameItems < before.items.length && before.items[sameItems] === current.items[sameItems]) sameItems++;
-    return { comparison: withinTurn ? "previous" : "previous-turn", previousItems: before.items.length, sameItems,
+    return { comparison: withinTurn ? "previous" : this.recovering ? "run-start" : "previous-turn",
+      previousItems: before.items.length, sameItems,
       routeChanged: before.model !== current.model || before.provider !== current.provider || before.style !== current.style,
       toolsChanged: before.tools !== current.tools, instructionsChanged: before.instructions !== current.instructions };
   }
@@ -271,7 +330,7 @@ function fingerprint(value: unknown): number {
 /** Only a classified schema rejection can trigger the role-layout fallback. Never log provider bodies. */
 /** Only the assembler's policy boundary is eligible. Never infer it from user text. */
 export function presentationBreakpoint(endpoint: AgentModelEndpoint, messages: AgentInputMessage[]) {
-  if (endpoint.apiStyle !== "RESPONSES" || !endpoint.baseUrl?.startsWith("https://ai.apizn.com/")
+  if (!cacheRelay(endpoint)
       || !/^(gpt-6\.3-astra|gpt-6-luna)$/.test(endpoint.model)) return;
   const index = messages.findIndex(m => m.presentationPolicyEnd);
   if (index < 0 || messages.some((m,i)=>m.role==="system" && i!==index)) return;

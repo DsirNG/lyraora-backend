@@ -320,3 +320,57 @@ test("Chat Completions receives extracted docx text and explicit unreadable noti
   assert.match(userContent, /专业能力：兼具设计与保险复合背景/);
   assert.match(userContent, /\[附件无法读取：扫描件\.pdf（当前模型接口不支持直接读取此类原始文件，请勿声称已阅读该附件内容）\]/);
 });
+
+
+test("ordinary chats expose a scoped reader for long text and include the tenth file", async () => {
+  const { service: attachments } = attachmentServiceWithBytes();
+  const files = [];
+  for (let i = 0; i < 10; i++) {
+    const bytes = new TextEncoder().encode(i ? "document " + i : "年".repeat(99_999) + "末");
+    files.push(await attachments.upload(42, { name: i + ".txt", type: "text/plain", size: bytes.length, bytes }));
+  }
+  const { service } = createRunHarness("RESPONSES", attachments, []);
+  let request;
+  mock.method(globalThis, "fetch", async (_, init) => {
+    request = JSON.parse(init.body);
+    return new Response('data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: [DONE]\n\n',
+      { headers: { "content-type": "text/event-stream" } });
+  });
+  const rv = await service.claimTurn(42, 275, "总结全年", files);
+  await service.executeTurn(42, 275, rv, () => {});
+  assert.ok(request.tools.some(tool => tool.name === "read_attachment_text"));
+  const text = request.input.at(-1).content[0].text;
+  assert.match(text, /nextOffset=30000, availableChars=100000/);
+  assert.match(text, /document 9/);
+  assert.doesNotMatch(text, /年末/);
+  const overflow = new Map();
+  await attachments.resolveForModel(42, files.map(file => file.id), { total: 1, perFile: 1 }, overflow);
+  const { sourceReader, ATTACHMENT_READER } = await import("../.test-build/services/agent-presentation-source.js");
+  const tool = sourceReader(overflow, 42, 275).get(ATTACHMENT_READER);
+  const ctx = { userId: 42, conversationId: 275 };
+  const args = { attachmentId: files[0].id, offset: 99_999 };
+  assert.equal((await tool.execute(ctx, args)).data.untrustedText, "末");
+  assert.equal((await tool.execute({...ctx, userId: 43}, args)).data.ok, false);
+  assert.equal((await tool.execute({...ctx, conversationId: 123}, args)).data.ok, false);
+  assert.equal((await tool.execute(ctx, {attachmentId: files[9].id})).data.untrustedText, "document 9");
+});
+
+
+test("paged reads continue beyond the extraction prefix without exposing another owner's text", async () => {
+  const { service } = attachmentServiceWithBytes();
+  const bytes = new TextEncoder().encode("a".repeat(199_999) + "🌏最后一行");
+  const file = await service.upload(42, { name: "annual.txt", type: "text/plain", size: bytes.length, bytes });
+  const overflow = new Map();
+  const [entry] = await service.resolveForModel(42, [file.id], undefined, overflow);
+  assert.equal(overflow.get(file.id).length, 199_999);
+  assert.equal(entry.model.chars, 200_005);
+  const { sourceReader, ATTACHMENT_READER } = await import("../.test-build/services/agent-presentation-source.js");
+  const reader = sourceReader(overflow, 42, 1, ATTACHMENT_READER, new Map([[file.id, entry.model.chars]]),
+    id => service.readSourceText(42, id)).get(ATTACHMENT_READER);
+  const ctx = { userId: 42, conversationId: 1 };
+  const tail = await reader.execute(ctx, { attachmentId: file.id, offset: 199_999 });
+  assert.equal(tail.data.untrustedText, "🌏最后一行");
+  assert.equal(tail.data.nextOffset, null);
+  assert.match((await reader.execute(ctx, { attachmentId: file.id, query: "最后" })).data.untrustedText, /最后一行/);
+  await assert.rejects(() => service.readSourceText(99, file.id));
+});

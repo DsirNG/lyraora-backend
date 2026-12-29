@@ -30,3 +30,34 @@ test("free sourcing remains available and parallel or resumed shots share the ap
   await run(tools({...saved,budget:1}).get(name));
   assert.equal(calls,1);
 });
+
+test("PPT edits use an owned media ID and consume the same approval as new shots", async () => {
+  const calls: unknown[] = [];
+  const art = {budget:2,uploadedAsset:47};
+  const tool = createPresentationTools({} as any,async()=>{},{
+    async edit(u:number,c:number,v:number,input:any) {calls.push([u,c,v,input]); return {assetId:99};},
+    async generate() {assert.fail("editing must not fall through to a paid generation");},
+  } as any,undefined,"PPT",art).get("prepare_presentation_image")!;
+  const run = (args:Record<string,unknown>) => tool.execute({userId:42,conversationId:7,runVersion:2,signal:new AbortController().signal} as any,{prompt:"extend the sky",...args});
+  for (const sourceAssetId of [0,-1,3.4,"42",null]) await assert.rejects(run({sourceAssetId}));
+  await assert.rejects(run({editLatestUpload:true,sourceAssetId:11}));
+  const [first] = await Promise.all([run({sourceAssetId:11}),run({editLatestUpload:true}),run({})]);
+  assert.equal((first.data as any).assetId,99);
+  assert.deepEqual(calls,[11,47].map(imageAssetId=>[42,7,2,{imageAssetId,prompt:"extend the sky"}]));
+  const checkpoint = presentationCheckpoint({...art,drafts:[],inspected:[]});
+  assert.equal(checkpoint?.attempts,2);
+  assert.equal(checkpoint?.firstAsset,99);
+  assert.ok(!Object.hasOwn(checkpoint!,"uploadedAsset"));
+});
+
+test("missing uploads and denied media edits never trigger generation", async () => {
+  let edits=0;
+  const tool=createPresentationTools({} as any,async()=>{},{
+    async edit(){ edits++;throw new Error("no owned media"); },
+  } as any,undefined,"PPT",{budget:1}).get("prepare_presentation_image")!;
+  const run=(args:Record<string,unknown>)=>tool.execute({signal:new AbortController().signal} as any,{prompt:"crop",...args});
+  await assert.rejects(run({editLatestUpload:true}));
+  await assert.rejects(run({sourceAssetId:22}));
+  assert.deepEqual((await run({sourceAssetId:22})).data,{generated:false,remaining:0});
+  assert.equal(edits,1);
+});

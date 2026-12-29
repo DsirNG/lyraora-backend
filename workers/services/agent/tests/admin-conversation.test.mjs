@@ -5,6 +5,72 @@ import { D1AdminConversationMapper } from "../.test-build/mappers/d1-admin-conve
 import { AdminConversationService, redactDiagnostic } from "../.test-build/services/admin-conversation-service.js";
 import { handleAdminConversationRequest } from "../.test-build/controllers/admin-conversation-controller.js";
 
+test("admin conversation list filters owners, literal titles and statuses without exposing credentials or changing conversations", async () => {
+  const db = testD1(new URL("../migrations/", import.meta.url));
+  try {
+    db.sqlite.exec(`INSERT INTO agent_conversation(id,user_id,title,status,error_message,share_token) VALUES
+      (1,3,'Article review','ready',NULL,'NEVER_SHARE'),
+      (2,4,'Other owner','running',NULL,NULL),
+      (3,3,'Article 100%_review','failed','Bearer NEVER_ERROR',NULL),
+      (4,5,'Bearer NEVERTITLE','awaiting_approval',NULL,NULL);
+      INSERT INTO agent_message(conversation_id,role,kind,content) VALUES
+      (1,'user','message','NEVER_MESSAGE'),(1,'assistant','answer','NEVER_REPLY');`);
+    const before = db.sqlite.prepare("SELECT * FROM agent_conversation ORDER BY id").all();
+    const service = new AdminConversationService(new D1AdminConversationMapper(db.binding));
+    const read = suffix => handleAdminConversationRequest(new Request(`https://test/api/admin/agent-conversations${suffix}`, {
+      headers: { "x-user-id": "8", "x-user-role": "ADMIN" },
+    }), service);
+    const response = await read("?userId=3&size=1");
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const { data } = await response.json();
+    assert.deepEqual([data.total, data.page, data.size], [2,1,1]);
+    assert.deepEqual(data.records.map(row => row.id), [3]);
+    assert.equal(data.records[0].errorMessage, "Bearer [REDACTED]");
+    const second = (await (await read("?userId=3&size=1&page=2")).json()).data;
+    assert.deepEqual(second.records.map(row => row.id), [1]);
+    assert.equal(second.records[0].messageCount, 2);
+    const filtered = (await (await read("?userId=3&keyword=ARTICLE&status=ready")).json()).data;
+    assert.deepEqual(filtered.records.map(row => row.id), [1]);
+    for (const keyword of ["%", "_"]) {
+      const literal = (await (await read(`?keyword=${encodeURIComponent(keyword)}`)).json()).data;
+      assert.deepEqual(literal.records.map(row => row.id), [3]);
+    }
+    for (const suffix of ["?userId=999", "?page=2&size=50", `?keyword=${encodeURIComponent("' OR 1=1 --")}`]) {
+      const empty = (await (await read(suffix)).json()).data;
+      assert.deepEqual(empty.records, []);
+      if (!suffix.includes("page=")) assert.equal(empty.total, 0);
+    }
+    const all = (await (await read("")).json()).data;
+    assert.equal(all.total, 4);
+    assert.deepEqual(all.records.map(row => row.id), [4,3,2,1]);
+    for (const secret of ["NEVER_SHARE", "NEVER_ERROR", "NEVERTITLE", "NEVER_MESSAGE", "NEVER_REPLY", "shareToken", "planJson"]) {
+      assert.equal(JSON.stringify(all).includes(secret), false);
+    }
+    assert.deepEqual(db.sqlite.prepare("SELECT * FROM agent_conversation ORDER BY id").all(), before);
+  } finally { db.close(); }
+});
+
+test("admin conversation list rejects non-admins, writes and invalid filters before reading data", async () => {
+  let called = false;
+  const service = { list: async () => { called = true; throw new Error("unavailable"); } };
+  const request = (suffix="", role="ADMIN", method="GET") => new Request(`https://test/api/admin/agent-conversations${suffix}`, {
+    method, headers: role ? { "x-user-id": "8", "x-user-role": role } : {},
+  });
+  assert.equal((await handleAdminConversationRequest(request("", ""), service)).status, 401);
+  assert.equal((await handleAdminConversationRequest(request("", "USER"), service)).status, 403);
+  assert.equal((await handleAdminConversationRequest(request("", "ADMIN", "POST"), service)).status, 405);
+  for (const suffix of [
+    "?userId=0", "?userId=-1", "?userId=", "?userId=abc", "?userId=9007199254740992",
+    "?page=0", "?page=10001", "?page=1e3", "?size=0", "?size=51", "?status=unknown",
+    `?keyword=${"x".repeat(101)}`,
+  ]) assert.equal((await handleAdminConversationRequest(request(suffix), service)).status, 400, suffix);
+  assert.equal(called, false);
+  const response = await handleAdminConversationRequest(request(), service);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, 503);
+});
+
 test("admin diagnostics read another owner's messages with stable cursors, tool pairing and redaction", async () => {
   const db = testD1(new URL("../migrations/", import.meta.url));
   try {

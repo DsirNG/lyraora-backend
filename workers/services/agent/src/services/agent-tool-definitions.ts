@@ -143,10 +143,12 @@ export const QUIZ_TOOLS: AgentFunctionTool[] = [{
 
 export const DOCUMENT_TOOLS: AgentFunctionTool[] = [
   { name: "generate_document", description: "用户要求生成 Word 或 PDF 文件时调用。正文用完整 Markdown，服务器文档服务统一排版并生成真实文件，返回对话下载卡。",
+    manifest: { produces: ["docx", "pdf"] },
     parameters: { type: "object", properties: { name: { type: "string", minLength: 1, maxLength: 100 },
       format: { type: "string", enum: ["docx", "pdf"] }, content: { type: "string", minLength: 1, maxLength: 200000 } },
       required: ["name", "format", "content"], additionalProperties: false } },
   { name: "convert_document", description: "把当前用户已上传的 DOC/DOCX 附件转为 PDF 并返回新文件下载卡。只能使用真实附件 ID，不能用 URL 或猜测 ID。原文件保留。",
+    manifest: { produces: ["pdf"], accepts: ["doc", "docx"] },
     parameters: { type: "object", properties: { attachmentId: { type: "integer", minimum: 1 },
       format: { type: "string", enum: ["pdf"] }, name: { type: "string", maxLength: 100 } },
       required: ["attachmentId", "format"], additionalProperties: false } },
@@ -154,6 +156,7 @@ export const DOCUMENT_TOOLS: AgentFunctionTool[] = [
 
 export const ARTIFACT_TOOLS: AgentFunctionTool[] = [{
   name: "emit_artifact",
+    manifest: { produces: ["docx", "pdf", "csv", "tsv", "html", "svg", "md", "json", "txt", "abc", "musicxml"] },
     description: "把用户明确要求的文件作为对话内交付卡发给用户，文件可预览、复制或下载。支持 Markdown、HTML、SVG、ABC 五线谱（.abc，对话内直接渲染可视化五线谱）、MusicXML（.musicxml）、TXT、CSV、JSON、DOCX、PDF；用户明确要求 Word/PDF 时使用对应 format，并把完整文章正文放在 content 中，由服务端将 Markdown 渲染为有结构的真实 Word/PDF 文件并上传后交付；支持多个文档，每个文档最多 200000 字符，普通代码文件最多 20000 字符。普通解释、单个短示例和小修复直接写在回复中。每个文件必须提供完整内容，最多 12 个文件。",
   parameters: {
     type: "object",
@@ -199,7 +202,7 @@ export const BLOG_GENERATION_TOOLS: AgentFunctionTool[] = [{
 
 export const PLAN_TASKS_TOOLS: AgentFunctionTool[] = [{
   name: "plan_tasks",
-  description: "为需要多个步骤的任务保存或替换完整计划。每次传入全部步骤；状态为 PENDING、IN_PROGRESS、PAUSED、DONE、DROPPED。最多一个步骤处于 IN_PROGRESS；DROPPED 必须附上 note；若本轮因阻塞、报错或需用户确认而暂停执行，停止前必须把原 IN_PROGRESS 步骤更新为 PAUSED 并附上 note 说明原因，不得保留 IN_PROGRESS 直接结束回复。单步任务不要调用。",
+  description: "为后续步骤依赖前一步工具结果的多阶段任务保存或替换完整计划。每次传入全部步骤；状态为 PENDING、IN_PROGRESS、PAUSED、DONE、DROPPED。最多一个步骤处于 IN_PROGRESS；DROPPED 必须附上 note；若本轮因阻塞、报错或需用户确认而暂停执行，停止前必须把原 IN_PROGRESS 步骤更新为 PAUSED 并附上 note 说明原因，不得保留 IN_PROGRESS 直接结束回复。输入已齐备、单次生成或沙箱脚本调用即可交付并校验的任务不要调用；需要规划且首步输入齐备时与首个执行工具同批调用。",
   parameters: {
     type: "object",
     properties: {

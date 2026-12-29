@@ -22,6 +22,7 @@ import { AgentSelfLearningService } from "./services/agent-self-learning-service
 import { AgentSkillService } from "./services/agent-skill-service.js";
 import { AgentToolApprovalService } from "./services/agent-tool-approval-service.js";
 import { AgentAudioService } from "./services/agent-audio-service.js";
+import { resolveTencentAsrPort } from "./mappers/tencent-asr-mapper.js";
 import { AgentWeatherService } from "./services/agent-weather-service.js";
 import { AgentWebResearchService } from "./services/agent-web-research-service.js";
 import { AgentWebSettingsService } from "./services/agent-web-settings-service.js";
@@ -116,6 +117,7 @@ export function createAgentRunGraph(env: AgentEnvironment) {
     attachmentService,
     new OpenAiAgentAudioMapper(),
     env.DOCUMENT_CONVERTER_URL && env.DOCUMENT_CONVERTER_TOKEN ? documentConverter : undefined,
+    { speechAsr: resolveTencentAsrPort(env) },
   );
   const codeSandboxService = new AgentCodeSandboxService(attachmentService, codeSandboxMapper, contentMedia,
     env.SANDBOX_TRANSFER_ENABLED === "true" && env.STORAGE_SERVICE_ENABLED === "true" && !!env.STORAGE_SERVICE_URL);

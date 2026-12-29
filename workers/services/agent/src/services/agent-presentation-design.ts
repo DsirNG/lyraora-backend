@@ -44,6 +44,8 @@ export function artDirection(topic: string, topicOnly = false): string {
 export const generalDirection = [
   "先明确受众要记住的一个判断。用两种不同的叙事或构图在内部比较，看哪种能让关键证据更易读、更贴近品牌，再选定一种。贯穿整套的视觉母题应来自具体题材，删去换任何主题都成立的装饰。",
   "在1280×720画布上先定边距、标题基线和列宽。可从封面64–84px、内页标题40–48px、正文20–26px起排，按内容密度与观看距离调整。中文换行保留词组，数字紧跟单位，注释贴近所指对象。缩小时还能辨认主旨，放大后能查到依据。",
+  "新稿先逐页规划视觉主体。除非明确要求纯文字、禁图或固定模板，主动在关键页落实配图或图解。实物和场景优先用可用照片，流程、机制、空间关系直接在layout=canvas的elements中写type=svg、x、y、width、height、alt和svg源码，不调用生图工具。标题、说明和图中标签用独立可编辑text。战略汇报可用汇聚图表示资源取舍、路径与分支表示里程碑和停止条件，不编造数据。",
+  "提交前检查图是否已实际嵌入，若整稿只有细线、文字分栏或小图标，重排最需要解释的页面，让主图与文字互补。",
   "比较页统一尺度与位置，叙事转折可通过留白、取景远近、版式疏密或明暗变化体现。需要图解时用canvas和安全SVG同时表达结构与标注，照片保留主体和视线空间。不要用矩形卡片代替所有关系。仅根据实际提供的图像与数据做判断。"
 ].join("");
 
@@ -155,16 +157,62 @@ export function presentationCollisions(deck: PresentationDeck): Collision[] {
 }
 
 // Advisory only: repeated grids can be intentional, particularly in financial reports.
+function preserveTextLayout(topic: string) {
+  return /纯文字|纯文本|只用文字|仅用文字|禁图|无图版|(?:不要|不用|不加|不放|不使用|禁止)(?:任何)?(?:配图|图片|插图|图形|图解|图示|图像|图表|SVG)|(?:保持|保留|沿用|遵循|固定|严格按)(?:原有?|现有|指定)?(?:模板|版式|布局)|text[- ]only|no (?:images|visuals|illustrations|graphics)|(?:preserve|keep|follow) (?:the )?(?:original )?(?:template|layout)/i.test(topic);
+}
+
+// Advisory only. A slide with a tiny logo or a mostly cropped image may still be a text column.
+function visualCoverage(deck: PresentationDeck): string[] {
+  if (deck.slides.length < 4) return [];
+  const sparse: number[] = [];
+  const columns = new Map<string, number[]>();
+  const visibleArea = (e: PresentationElement) => Math.max(0, Math.min(1280, e.x + e.width) - Math.max(0, e.x))
+    * Math.max(0, Math.min(720, e.y + e.height) - Math.max(0, e.y));
+  deck.slides.forEach((slide, i) => {
+    if (slide.chart || slide.layout === "chart" || slide.layout === "process") return;
+    const visible = (slide.elements ?? []).filter(e => (e.opacity ?? 1) >= .35);
+    if (visible.some(e => (e.type === "image" || e.type === "svg") && visibleArea(e) >= 1280 * 720 * .05)) return;
+    // Preserve native diagrams with substantial connected objects, excluding rules and page backgrounds.
+    const objects = visible.filter(e => e.type === "shape" && e.shape !== "line" && Math.min(e.width, e.height) >= 36
+      && visibleArea(e) >= 4800 && visibleArea(e) < 450000);
+    if (objects.length >= 3 && (objects.some(e => e.shape === "ellipse") || visible.some(e => e.shape === "line" && e.width > 8 && e.height > 8))) return;
+    const body = visible.filter(e => e.type === "text" && e.text?.trim() && e.y >= 130 && e.y < 610 && e.width >= 120);
+    if (body.length < 3 && !slide.blocks?.length && !slide.bullets?.length) return;
+    sparse.push(i + 1);
+    const anchors = [...new Set(body.map(e => Math.round(e.x / 80)))].sort((a,b) => a - b);
+    if (anchors.length < 2 || anchors.length > 4) return;
+    // Ignore small horizontal shifts between otherwise identical text grids.
+    const key = [...columns.keys()].find(existing => {
+      const grid = existing.split(",").map(Number);
+      return grid.length === anchors.length && grid.every((x, index) => Math.abs(x - anchors[index]!) <= 2);
+    }) ?? anchors.join(",");
+    columns.set(key, [...(columns.get(key) ?? []), i + 1]);
+  });
+  const notes: string[] = [];
+  if (sparse.length >= Math.max(3, Math.ceil(deck.slides.length * .6))) {
+    const target = sparse.find(page => /阶段|路线|流程|路径|roadmap|process/i.test(deck.slides[page - 1]!.title));
+    const suggestion = target ? "第" + target + "页可直接画SVG路径，标明节点和推进条件" : "选取关键关系用自包含SVG图解，场景页复用相关图片";
+    notes.push("全稿有" + sparse.length + "页以文字为主，" + suggestion + "，标签保留可编辑文字。仅在有助理解时调整，勿重复生图。");
+  }
+  const repeated = [...columns.values()].find(pages => pages.length >= 3);
+  if (repeated) notes.push("第" + repeated.join("、") + "页文字分栏重复，除连续对照外，选择一页改用图文主次构图或关系图。");
+  return notes;
+}
+
 export function designReview(deck: PresentationDeck, topic = ""): string[] {
   const isLesson = teaching.test(topic) || teaching.test(deck.title);
   const findings = presentationCollisions(deck).map(({ page, element, other, kind }) => kind === "overlap"
     ? `第${page}页元素${element}与元素${other}文字重叠，请错开两段文字的位置，保留完整内容并复查换行`
     : `第${page}页元素${element}的文字被元素${other}遮挡，请将衬底移到文字下层或移开遮挡图形`);
+  const preserveLayout = preserveTextLayout(topic);
+  if (!preserveLayout) findings.push(...visualCoverage(deck));
   let previous = "", run = 0;
   deck.slides.forEach((slide, i) => {
     const bg = slide.background ?? deck.palette?.background;
     const elements = slide.elements ?? [];
     const texts = elements.filter(e => e.type === "text" && e.text?.trim() && (e.opacity ?? 1) >= .35);
+    if (texts.some(e => e.x < 0 || e.y < 0 || e.x + e.width > 1280 || e.y + e.height > 720))
+      findings.push("第" + (i + 1) + "页文本框部分超出画布，核对可见文字是否被裁切。留白或有意出血无需修改。");
     if (isLesson && (i > 0 || deck.slides.length === 1) && slide.layout === "canvas") {
       // Count visible content only. A large diagram can be the entire learning activity.
       const copy = texts.map(e => e.text).join("").replace(/\s/g, "");
@@ -184,7 +232,7 @@ export function designReview(deck: PresentationDeck, topic = ""): string[] {
       const hasMediaOrVector = elements.some(e => e.type === "image" || e.type === "svg");
       const largeBoxes = elements.filter(e => e.type === "shape" && e.width >= 180 && e.height >= 120).length;
       const hairlines = elements.filter(e => e.type === "shape" && (e.width <= 3 || e.height <= 3)).length;
-      if (!hasMediaOrVector && largeBoxes >= 2 && hairlines <= 1 && i > 0) {
+      if (!preserveLayout && !hasMediaOrVector && largeBoxes >= 2 && hairlines <= 1 && i > 0) {
         findings.push("第" + (i + 1) + "页缺少SVG图解/配图且存在大片纯矩形框，建议改用briefing/scorecard/rail/flow或补充SVG示意图");
       }
     }
@@ -196,7 +244,7 @@ export function designReview(deck: PresentationDeck, topic = ""): string[] {
       .map(e => [e.type, ...[e.x, e.y, e.width, e.height].map(v => Math.round(v / 48))].join(","))
       .sort().join("|");
     run = signature && signature === previous ? run + 1 : 1;
-    if (run === 3) findings.push("第" + (i - 1) + "至" + (i + 1) + "页构图相似，若无连续对照需求，可改变图文比例或信息密度来突出重点");
+    if (run === 3 && !preserveLayout) findings.push("第" + (i - 1) + "至" + (i + 1) + "页构图相似，若无连续对照需求，可改变图文比例或信息密度来突出重点");
     previous = signature;
   });
   return findings.slice(0, 6);

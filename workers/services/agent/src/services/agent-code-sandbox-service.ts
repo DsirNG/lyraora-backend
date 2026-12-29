@@ -6,6 +6,12 @@ import { AgentAttachmentError, type AgentAttachmentService } from "./agent-attac
 const MAX_CODE_CHARS = 60_000;
 const MAX_INPUT_ATTACHMENTS = 5;
 
+export type SandboxUserMessageInputMode = "latest" | "recent";
+export type SandboxUserMessageReader = (
+  mode: SandboxUserMessageInputMode,
+  signal?: AbortSignal,
+) => Promise<Array<{ runVersion: number; content: string; createdAt?: string }>>;
+
 export interface SandboxArtifactFileEntry {
   path: string;
   content: string;
@@ -94,6 +100,7 @@ export class AgentCodeSandboxService {
     signal?: AbortSignal,
     stage?: (name: string, metrics?: Record<string, number | boolean>) => Promise<void>,
     claim?:()=>Promise<boolean>,
+    readUserMessages?: SandboxUserMessageReader,
   ): Promise<SandboxExecutionOutcome> {
     signal?.throwIfAborted();
     if (!this.sandbox.configured) {
@@ -121,10 +128,41 @@ export class AgentCodeSandboxService {
     if (!Array.isArray(assets) || assets.some(id => !Number.isSafeInteger(id) || id < 1)) {
       throw new AgentCodeSandboxError("INVALID_ASSET_ID", "请使用有效的图片素材 ID", 400, false);
     }
-    if (assets.length + rawIds.length > 10) {
-      throw new AgentCodeSandboxError("TOO_MANY_INPUTS", "附件与素材合计最多 10 个，请分批处理", 400, false);
+    const messageMode = args.userMessageInputs;
+    if (messageMode !== undefined && messageMode !== "latest" && messageMode !== "recent") {
+      throw new AgentCodeSandboxError("INVALID_MESSAGE_INPUT", "userMessageInputs 仅支持 latest 或 recent", 400, false);
     }
-    await stage?.("read_inputs", { attachments: attachmentIds.length, assets: assets.length });
+    if (messageMode !== undefined && !readUserMessages) {
+      throw new AgentCodeSandboxError("MESSAGE_INPUT_UNAVAILABLE", "当前上下文不支持挂载对话消息原文", 400, false);
+    }
+    const messageInputs: Array<{ name: string; bytes: Uint8Array }> = [];
+    if (messageMode && readUserMessages) {
+      const ownedMessages = (await readUserMessages(messageMode, signal))
+        .filter((item) => typeof item.content === "string" && item.content.trim().length > 0);
+      if (ownedMessages.length === 0) {
+        throw new AgentCodeSandboxError("MESSAGE_INPUT_EMPTY", "当前会话没有可挂载的用户消息原文", 400, false);
+      }
+      const encoder = new TextEncoder();
+      const latest = ownedMessages[ownedMessages.length - 1]!;
+      messageInputs.push({ name: "user_message_latest.txt", bytes: encoder.encode(latest.content) });
+      if (messageMode === "recent" || (ownedMessages.length > 1 && latest.content.trim().length < 200)) {
+        const serialized = JSON.stringify(
+          ownedMessages.map((item, idx) => ({
+            index: idx + 1,
+            turn: item.runVersion,
+            ...(item.createdAt ? { createdAt: item.createdAt } : {}),
+            content: item.content,
+          })),
+          null,
+          2,
+        );
+        messageInputs.push({ name: "user_messages.json", bytes: encoder.encode(serialized) });
+      }
+    }
+    if (assets.length + rawIds.length + messageInputs.length > 10) {
+      throw new AgentCodeSandboxError("TOO_MANY_INPUTS", "附件、消息原文与素材合计最多 10 个，请分批处理", 400, false);
+    }
+    await stage?.("read_inputs", { attachments: attachmentIds.length, assets: assets.length, messages: messageInputs.length });
     const inputs:import('../interfaces/agent-code-sandbox.js').CodeSandboxInputFile[] = [];
     const resultKey = claim ? await this.resultKey(userId,conversationId,runVersion,invocationId) : undefined;
     const directKey = this.direct ? resultKey : undefined;
@@ -158,6 +196,13 @@ export class AgentCodeSandboxService {
     }
 
     let total = inputs.reduce((sum, file) => sum + (file.transfer?.size ?? file.bytes!.byteLength), 0);
+    for (const msgFile of messageInputs) {
+      total += msgFile.bytes.byteLength;
+      if (msgFile.bytes.byteLength > 20 * 1024 * 1024 || total > 25 * 1024 * 1024) {
+        throw new AgentCodeSandboxError("INPUT_TOO_LARGE", "单文件最多 20 MiB，合计最多 25 MiB，请分批处理", 413, false);
+      }
+      inputs.push(msgFile);
+    }
     const uniqueAssets = [...new Set<number>(assets)];
     const readAsset = async (id: number, index: number) => {
       signal?.throwIfAborted();
@@ -245,14 +290,17 @@ export class AgentCodeSandboxService {
       size: img.size,
     }));
 
+    const ok = executed.exitCode === 0 && !executed.timedOut;
+    const deliverableOutputs = ok ? executed.outputFiles : [];
+    const withheldOutputs = !ok && executed.outputFiles.length > 0;
     const deliveredFiles: SandboxExecutionOutcome["deliveredFiles"] = [];
     const artifactFiles: SandboxArtifactFileEntry[] = [];
     let interruptedUpload: SandboxExecutionOutcome["interruptedUpload"];
-    if (executed.outputFiles.length && claim && !await claim().catch(() => false)) {
+    if (deliverableOutputs.length && claim && !await claim().catch(() => false)) {
       throw new AgentCodeSandboxError("DELIVERY_UNCONFIRMED", "工具执行结果暂时无法确认，请先核对操作记录，避免重复操作。", 502, false);
     }
-    if (executed.outputFiles.length) await stage?.("upload_outputs", { files: executed.outputFiles.length });
-    for (const [index,outFile] of executed.outputFiles.entries()) {
+    if (deliverableOutputs.length) await stage?.("upload_outputs", { files: deliverableOutputs.length });
+    for (const [index,outFile] of deliverableOutputs.entries()) {
       signal?.throwIfAborted();
       if (outFile.transfer && (!this.direct || !claim)) throw new AgentCodeSandboxError("SANDBOX_INVALID_RESPONSE", "代码沙箱返回结果无效", 502, false);
       const uploaded = await (outFile.transfer ? this.attachments.importSandboxZip({owner:userId,index,
@@ -268,14 +316,14 @@ export class AgentCodeSandboxService {
         "sandbox",
       )).catch(async error => {
         signal?.throwIfAborted();
-        const status = error instanceof AgentAttachmentError ? error.status : 502;
-        await stage?.("output_upload_failed", { status, uploaded: deliveredFiles.length, total: executed.outputFiles.length });
+          const status = error instanceof AgentAttachmentError ? error.status : 502;
+        await stage?.("output_upload_failed", { status, uploaded: deliveredFiles.length, total: deliverableOutputs.length });
         if (deliveredFiles.length) return null;
         if (status === 415) throw new AgentCodeSandboxError("OUTPUT_FORMAT_REJECTED", "暂不支持该附件格式", status, false);
         throw new AgentCodeSandboxError("OUTPUT_UPLOAD_FAILED", "处理结果上传失败，请核对附件记录后再重试", status, false);
       });
       if (!uploaded) {
-        interruptedUpload = {expected:executed.outputFiles.length, failedPosition:deliveredFiles.length + 1};
+        interruptedUpload = {expected:deliverableOutputs.length, failedPosition:deliveredFiles.length + 1};
         break;
       }
       const mediaAssetId = typeof uploaded.mediaAssetId === "number" && uploaded.mediaAssetId > 0
@@ -299,8 +347,8 @@ export class AgentCodeSandboxService {
         attachmentId: uploaded.id,
         ...(mediaAssetId ? { assetId: mediaAssetId } : {}),
       });
-      if (deliveredFiles.length < executed.outputFiles.length) {
-        await stage?.("output_progress", { completed: deliveredFiles.length, total: executed.outputFiles.length });
+      if (deliveredFiles.length < deliverableOutputs.length) {
+        await stage?.("output_progress", { completed: deliveredFiles.length, total: deliverableOutputs.length });
       }
     }
 
@@ -323,12 +371,15 @@ export class AgentCodeSandboxService {
       }
       : undefined;
 
-    const ok = executed.exitCode === 0 && !executed.timedOut;
     let hint: string;
     if (executed.timedOut) {
-      hint = "脚本执行超时，请优化处理范围或分页处理后重试。";
+      hint = withheldOutputs
+        ? "脚本执行超时，SANDBOX_OUTPUT_DIR 中未完成校验的文件未发布；请优化处理范围或分页处理后重试。"
+        : "脚本执行超时，请优化处理范围或分页处理后重试。";
     } else if (!ok) {
-      hint = "脚本退出码非 0，请根据 stderr 报错修正 Python 代码后重新调用 run_python。";
+      hint = withheldOutputs
+        ? "脚本退出码非 0（可能未通过回读断言或发生异常），SANDBOX_OUTPUT_DIR 中的未校验文件已拦截未发给用户；请根据 stderr/stdout 修正后重新调用 run_python。"
+        : "脚本退出码非 0，请根据 stderr 报错修正 Python 代码后重新调用 run_python。";
     } else if (inspectAttachments.length > 0 && artifactFiles.length === 0) {
       hint = "已向你的视觉上下文注入 SANDBOX_INSPECT_DIR 中的预览图，请仔细观察坐标、字号、底色与排版，继续下一步处理并输出最终文件到 SANDBOX_OUTPUT_DIR。";
     } else if (inspectAttachments.length > 0 && artifactFiles.length > 0) {

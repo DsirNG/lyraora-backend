@@ -57,10 +57,12 @@ test('canvas keeps custom composition, palette and owned image references', () =
   const result=preparePresentationDeck(value);
   assert.deepEqual(result.deck, {...value,language:'zh-CN',theme:'navy'});
   assert.equal(result.adjustedSlides,0);
+  const partial = {...value.slides[0].elements[1],x:1200};
+  assert.deepEqual(parsePresentationDeck({...value,slides:[{...value.slides[0],elements:[partial]}]}).slides[0].elements,[partial]);
   for (const element of [
     {...value.slides[0].elements[0],assetId:undefined},
     {...value.slides[0].elements[0],attachmentId:9},
-    {...value.slides[0].elements[1],x:1200},
+    {...partial,x:1280}, {...partial,x:-600}, {...partial,y:720}, {...partial,y:-160},
     {...value.slides[0].elements[1],fontSize:NaN},
     {...value.slides[0].elements[1],color:'url(https://evil.test)'},
   ]) assert.throws(()=>parsePresentationDeck({...value,slides:[{...value.slides[0],elements:[element]}]}));

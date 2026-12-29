@@ -7,6 +7,7 @@ test("history and workspace image URLs use custom domain without modifying persi
   const row = { content: `![dog](${old})`, attachmentsJson: null };
   const repository = {
     async findOwnedConversation(user, id) { return user === 3 && id === 230 ? { id, userId: user } : null; },
+    async conversationExists(id) { return id === 230; },
     async listMessages() { return [row, { content: "https://other.example/api/public/blog/media/a.png", attachmentsJson: null }]; },
     async listWorkspaceResults() { return [{ dataContent: JSON.stringify({ url: old }) }]; },
   };
@@ -16,7 +17,7 @@ test("history and workspace image URLs use custom domain without modifying persi
   assert.equal(JSON.parse(result.workspaceResults[0].dataContent).url.startsWith(base), true);
   assert.equal(result.messages[1].content, "https://other.example/api/public/blog/media/a.png");
   assert.equal(row.content, `![dog](${old})`);
-  assert.equal(await service.get(4, 230), null);
+  await assert.rejects(service.get(4, 230), { name: "AgentConversationAccessError", status: 403 });
 });
 
 

@@ -73,6 +73,9 @@ function createEnvironment(rows = [conversation()], workspaceResults = []) {
             return rows.find((row) => row.id === call.values[0]
               && row.userId === call.values[1]) ?? null;
           }
+          if (query.includes("SELECT 1 AS present")) {
+            return rows.some((row) => row.id === call.values[0]) ? { present: 1 } : null;
+          }
           throw new Error("Unexpected Agent D1 first query");
         },
         async all() {
@@ -197,15 +200,39 @@ test("conversation listing rejects a Gateway identity that does not match the si
   assert.equal(calls.length, 0);
 });
 
-test("another user's conversation is indistinguishable from a missing one", async () => {
+test("another user's conversation returns permission denied without reading its content", async () => {
+  mockCoreResolution();
+  const { env, calls } = createEnvironment([conversation({ userId: 99 })]);
+  for (const path of ["/api/agent/conversations/7", "/api/agent/conversations/7/messages"]) {
+    const response = await agentWorker.fetch(makeRequest(path), env);
+    assert.equal(response.status, 403);
+    assert.deepEqual(await readJson(response), {
+      code: 403, message: "无权访问此会话，请切换账号或使用对方提供的分享链接", data: null,
+    });
+  }
+  assert.ok(!calls.some(call => /FROM agent_message|FROM agent_event/.test(call.query)));
+});
+
+test("missing conversations still return 404", async () => {
+  mockCoreResolution();
+  const { env } = createEnvironment([]);
+  const response = await agentWorker.fetch(makeRequest("/api/agent/conversations/7"), env);
+  assert.equal(response.status, 404);
+  assert.deepEqual(await readJson(response), { code: 404, message: "会话不存在", data: null });
+});
+
+test("sharing cannot grant access to another user's conversation", async () => {
   mockCoreResolution();
   const { env } = createEnvironment([conversation({ userId: 99 })]);
-  const response = await agentWorker.fetch(
-    makeRequest("/api/agent/conversations/7"), env,
-  );
-
-  assert.equal(response.status, 404);
-  assert.equal((await readJson(response)).message, "会话不存在");
+  // UPDATE ... RETURNING must obey the same ownership predicate as the real D1 mapper.
+  const prepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = query => {
+    if (!query.includes("SET share_token = COALESCE")) return prepare(query);
+    return { bind() { return this; }, async first() { return null; } };
+  };
+  const response = await agentWorker.fetch(makeRequest("/api/agent/conversations/7/share", { method: "POST" }), env);
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).data, null);
 });
 
 test("conversation creation rejects empty input", async () => {

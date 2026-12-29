@@ -23,7 +23,7 @@
     "AGENT_OSS_OBJECT_PREFIX": "agent-attachments",
     "AGENT_MODEL_CONTEXT": "{\"gpt-*\":{\"cacheLayout\":true,\"promptCacheKey\":true},\"gpt-6*\":{\"window\":1050000,\"output\":128000,\"semantic\":true}}",
     "AGENT_MCP_CLIENT_ENABLED": "false",
-    // Turns run in the queue consumer so a closed browser stream cannot end them.
+    // Background tasks use the queue consumer. Ordinary chats stream inline.
     "AGENT_RUN_TRANSPORT": "queue",
     "PPT_RENDERER_URL": "https://api-ppt.dsircity.top",
     // Cross-account Worker hosted on dinqor-web (profile: aural-target).
@@ -38,6 +38,7 @@
       "queue": "dinqor-agent-runs",
       "max_batch_timeout": 0,
       "max_batch_size": 1,
+      "max_concurrency": 10,
       "max_retries": 3,
       "dead_letter_queue": "dinqor-agent-runs-dlq"
     }]

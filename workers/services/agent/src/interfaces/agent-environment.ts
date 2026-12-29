@@ -73,5 +73,11 @@ export interface AgentEnvironment extends ServiceEnvironment, AgentModelEnvironm
   WEATHER_USER_AGENT?: string;
   WEATHER_GEOCODING_URL?: string;
   WEATHER_FORECAST_URL?: string;
+  TENCENT_ASR_ENABLED?: string;
+  TENCENT_ASR_SECRET_ID?: string;
+  TENCENT_ASR_SECRET_KEY?: string;
+  TENCENT_ASR_REGION?: string;
+  TENCENT_ASR_ENDPOINT?: string;
+  TENCENT_ASR_ENGINE?: string;
   CONTENT_AUTOMATION_SERVICE?: { fetch(request: Request): Promise<Response> };
 }

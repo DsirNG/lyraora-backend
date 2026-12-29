@@ -42,7 +42,7 @@ export function canExtractAttachmentText(name: string, contentType: string): boo
   return PLAIN_TEXT_EXTENSIONS.has(extension) || ZIP_EXTENSIONS.has(extension);
 }
 
-export async function extractAttachmentText(name: string, contentType: string, bytes: Uint8Array): Promise<AttachmentTextResult> {
+export async function extractAttachmentText(name: string, contentType: string, bytes: Uint8Array, maxChars = MAX_EXTRACTED_CHARS): Promise<AttachmentTextResult> {
   if (!canExtractAttachmentText(name, contentType)) throw new AttachmentTextError("unsupported_format");
   const extension = attachmentExtension(name);
   let text: string;
@@ -64,9 +64,10 @@ export async function extractAttachmentText(name: string, contentType: string, b
     else if (extension === "xlsx") text = xlsxText(entries, xml);
     else text = odtText(xml("content.xml"));
   }
-  const normalized = normalizeText(text).slice(0, MAX_EXTRACTED_CHARS);
+  const normalized = normalizeText(text);
   if (!normalized) throw new AttachmentTextError("no_text");
-  return { text: normalized, chars: normalized.length };
+  const end = /[\uD800-\uDBFF]/.test(normalized.charAt(maxChars - 1)) ? maxChars - 1 : maxChars;
+  return { text: normalized.slice(0, end), chars: normalized.length };
 }
 
 function wantedEntry(extension: string, entry: string): boolean {

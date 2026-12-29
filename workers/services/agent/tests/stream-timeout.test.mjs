@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createStreamTimeout } from "../.test-build/services/agent-run-service.js";
+import { consumeChatStream, createStreamTimeout } from "../.test-build/services/agent-run-service.js";
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -75,4 +75,52 @@ test("createStreamTimeout distinguishes parent cancellation from timeout", () =>
   } finally {
     watchdog.dispose();
   }
+});
+
+test("createStreamTimeout fires onSlowWait once if no data arrives and exposes abort reason", async () => {
+  const parent = new AbortController();
+  let slowCalls = 0;
+  const watchdog = createStreamTimeout(parent.signal, {
+    firstChunkMs: 120,
+    idleMs: 120,
+    slowWaitMs: 30,
+    onSlowWait: () => { slowCalls += 1; },
+  });
+  try {
+    await wait(60);
+    assert.equal(slowCalls, 1);
+    assert.equal(watchdog.timedOut(), false);
+    await wait(90);
+    assert.equal(watchdog.timedOut(), true);
+    assert.equal(watchdog.reason(), "first_chunk_timeout");
+  } finally {
+    watchdog.dispose();
+  }
+});
+
+test("consumeChatStream ignores SSE keepalive comments when resetting the stream watchdog", async () => {
+  let activityCalls = 0;
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(": keepalive\n\n"));
+      controller.enqueue(encoder.encode("   \n\n"));
+      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'));
+      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+  const response = new Response(stream, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+  let text = "";
+  await consumeChatStream(
+    response,
+    { providerId: 1, baseUrl: "https://example.test", apiKey: "k", model: "m", apiStyle: "CHAT_COMPLETIONS", reasoningEfforts: [] },
+    async (delta) => { text += delta; },
+    () => { activityCalls += 1; },
+  );
+  assert.equal(text, "ok");
+  assert.equal(activityCalls, 1);
 });

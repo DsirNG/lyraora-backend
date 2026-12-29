@@ -79,7 +79,9 @@ export async function handleAgentSpeechRequest(
   const language = typeof rawLang === "string" ? rawLang.trim() : undefined;
 
   try {
-    const { endpoints } = await modelGateway.candidates();
+    const endpoints = audioService.hasPrimarySpeechProvider()
+      ? []
+      : (await modelGateway.candidates()).endpoints;
     const audioBytes = new Uint8Array(await file.arrayBuffer());
     const result = await audioService.transcribeUploadedAudio(
       {

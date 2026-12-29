@@ -77,6 +77,18 @@ export interface AgentAudioProcessorPort {
   ): Promise<MusicTranscriptionResult>;
 }
 
+/** Standalone speech-to-text provider boundary (for example Tencent Cloud SentenceRecognition). */
+export interface AgentSpeechAsrPort {
+  transcribe(
+    input: {
+      bytes: Uint8Array;
+      format: string;
+      language?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<SpeechTranscriptionResult>;
+}
+
 /** OpenAI-compatible speech transcription and audio understanding adapter boundary. */
 export interface AgentOpenAiAudioPort {
   transcribeSpeech(

@@ -33,6 +33,24 @@ def deck_input():
 
 
 class SceneTests(unittest.TestCase):
+    def test_bleed_keeps_original_geometry_in_the_scene_and_native_export(self):
+        data = deck_input()
+        elements = data['slides'][0]['elements']
+        elements[0].update(x=740)
+        elements[1].update(x=-60, width=1400)
+        elements[2].update(x=720, width=580)
+        elements[3].update(y=600)
+        result = compile_deck(Deck.model_validate(data))
+        shapes = Presentation(io.BytesIO(base64.b64decode(result['pptx']))).slides[0].shapes
+        self.assertLess(shapes[1].left, 0)
+        self.assertEqual(len(result['previews']), 1)
+        for raw, saved in zip(elements, result['source']['scenes'][0]['elements'], strict=True):
+            for key in ('x', 'y', 'width', 'height'):
+                self.assertEqual(saved[key], raw[key])
+        for invalid in ({'x': 1280}, {'x': -560}, {'y': 720}, {'y': -720}, {'width': 2561}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                Deck.model_validate({**data, 'slides': [{'title': 'invalid', 'elements': [{**elements[0], **invalid}]}]})
+
     def test_shared_scene_preserves_image_crop_coordinates_editable_text_svg_and_notes(self):
         deck = Deck.model_validate(deck_input())
         scene = prepare_scene(deck, deck.slides[0], 0, decode_assets(deck.assets))

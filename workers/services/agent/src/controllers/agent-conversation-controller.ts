@@ -1,16 +1,15 @@
-import { apiError, jsonResponse } from "@dinqor/worker-runtime";
-import { AgentConversationService } from "../services/agent-conversation-service.js";
+import { MAX_MESSAGE_BYTES, MAX_MESSAGE_LENGTH, MAX_MESSAGE_ATTACHMENTS } from "../interfaces/agent-message-limits.js";
+import { adminObject, apiError, jsonResponse } from "@dinqor/worker-runtime";
+import { AgentConversationAccessError, AgentConversationService } from "../services/agent-conversation-service.js";
 
 type UserResolver = () => Promise<number | Response>;
-type JsonObject = Record<string, unknown>;
-const MAX_REQUEST_BYTES = 32 * 1024;
-const MAX_MESSAGE_LENGTH = 4000;
 const DEFAULT_CONVERSATION_PAGE_SIZE = 30;
 const MAX_CONVERSATION_PAGE_SIZE = 50;
 const MAX_CONVERSATION_PAGE = 1_000_000;
 const MAX_CONVERSATION_SEARCH_LENGTH = 100;
 
 function conversationFailure(error: unknown, action: string, conversationId?: number | null): Response {
+  if (error instanceof AgentConversationAccessError) return apiError(error.status, error.message);
   const reason = error instanceof Error && /D1_ERROR|SQLITE_/.test(error.message) ? "database"
     : error instanceof SyntaxError ? "invalid-json"
     : error instanceof Error && error.name === "TimeoutError" ? "timeout" : "unexpected";
@@ -20,20 +19,6 @@ function conversationFailure(error: unknown, action: string, conversationId?: nu
 
 function success(data: unknown): Response {
   return jsonResponse({ code: 200, message: "success", data });
-}
-
-async function readJsonBody(request: Request): Promise<JsonObject | Response> {
-  const contentLength = request.headers.get("content-length");
-  if (contentLength && Number(contentLength) > MAX_REQUEST_BYTES) return apiError(413, "请求内容过大");
-  if (!request.body) return apiError(400, "请求内容格式不正确");
-  let value: unknown;
-  try {
-    value = await request.json();
-  } catch {
-    return apiError(400, "请求内容格式不正确");
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return apiError(400, "请求内容格式不正确");
-  return value as JsonObject;
 }
 
 function positiveId(value: string): number | null {
@@ -83,7 +68,7 @@ export async function handleAgentConversationRequest(
       return success(await service.projects(userId,page));
     }
     if (projects && request.method === "POST") {
-      const body = await readJsonBody(request);
+      const body = await adminObject(request, 32 * 1024);
       if (body instanceof Response) return body;
       const name = typeof body.name === "string" ? body.name.trim() : "";
       if (!name || name.length > 80 || /[\x00-\x1f]/.test(name)) return apiError(400,"项目名称无效");
@@ -104,15 +89,15 @@ export async function handleAgentConversationRequest(
       return success(await service.list(userId, page, size, searchText || null, projectId));
     }
     if (request.method === "POST" && collectionRoute) {
-      const body = await readJsonBody(request);
+      const body = await adminObject(request, MAX_MESSAGE_BYTES);
       if (body instanceof Response) return body;
       if (body.content !== undefined && body.content !== null && typeof body.content !== "string") {
         return apiError(400, "请求内容格式不正确");
       }
       const content = typeof body.content === "string" ? body.content.trim() : "";
-      if (content.length > MAX_MESSAGE_LENGTH) return apiError(400, "消息内容不能超过 4000 个字符");
+      if (content.length > MAX_MESSAGE_LENGTH) return apiError(400, "消息内容不能超过 " + MAX_MESSAGE_LENGTH + " 个字符");
       if (body.attachments !== undefined && body.attachments !== null
-        && (!Array.isArray(body.attachments) || body.attachments.length > 5)) {
+        && (!Array.isArray(body.attachments) || body.attachments.length > MAX_MESSAGE_ATTACHMENTS)) {
         return apiError(400, "附件信息无效");
       }
       if (!content && (!Array.isArray(body.attachments) || body.attachments.length === 0)) {
@@ -133,7 +118,7 @@ export async function handleAgentConversationRequest(
     if (!conversationId) return apiError(400, "会话 ID 无效");
     const action = itemMatch[2];
     if (request.method === "PUT" && action === "project") {
-      const body = await readJsonBody(request);
+      const body = await adminObject(request, 32 * 1024);
       if (body instanceof Response) return body;
       const valid = (v:unknown): v is number | null => v === null || (typeof v === "number" && Number.isSafeInteger(v) && v > 0);
       if (!valid(body.from) || !valid(body.to) || body.from === body.to) return apiError(400,"移动参数无效");
@@ -141,7 +126,7 @@ export async function handleAgentConversationRequest(
         ? success({id:conversationId,projectId:body.to}) : apiError(409,"会话正在运行、归属已变化或项目不可用");
     }
     if (request.method === "POST" && (action === "fork" || action === "title" || action === "rewind")) {
-      const body = await readJsonBody(request);
+      const body = await adminObject(request, action === "fork" ? MAX_MESSAGE_BYTES : 32 * 1024);
       if (body instanceof Response) return body;
       if (action === "rewind") {
         if (typeof body.messageId !== "number" || !Number.isSafeInteger(body.messageId) || body.messageId <= 0) {

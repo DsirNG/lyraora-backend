@@ -1,6 +1,6 @@
 import { toolEventsSql } from "./tool-event-sql.js";
 import type { D1Binding } from "@dinqor/worker-runtime";
-import type { AdminConversationRepository, DiagnosticQuery } from "../interfaces/admin-conversation-repository.js";
+import type { AdminConversationRepository, AdminConversationListQuery, AdminConversationListPage, DiagnosticQuery } from "../interfaces/admin-conversation-repository.js";
 
 // Fixed SQL fragments only; the caller cannot choose tables or columns.
 const sections = {
@@ -100,6 +100,26 @@ WITH raw_keys AS (
 export class D1AdminConversationMapper implements AdminConversationRepository {
   constructor(private readonly db: D1Binding) {}
 
+  async list(query: AdminConversationListQuery): Promise<AdminConversationListPage> {
+    const filters: string[] = [];
+    const args: (number | string)[] = [];
+    if (query.userId !== null) { filters.push("c.user_id=?"); args.push(query.userId); }
+    if (query.status !== null) { filters.push("c.status=?"); args.push(query.status); }
+    // A title search treats percent and underscore as literal user input.
+    if (query.keyword) { filters.push("instr(lower(c.title),lower(?))>0"); args.push(query.keyword); }
+    const where = filters.length ? ` WHERE ${filters.join(" AND ")}` : "";
+    const results = await this.db.batch([
+      this.db.prepare(`SELECT COUNT(*) AS total FROM agent_conversation c${where}`).bind(...args),
+      this.db.prepare(`SELECT c.id,c.user_id AS userId,substr(c.title,1,500) AS title,c.status,
+        substr(c.error_message,1,1024) AS errorMessage,COALESCE(length(c.error_message),0)>1024 AS errorTruncated,
+        c.run_version AS runVersion,c.created_at AS createdAt,c.updated_at AS updatedAt,
+        (SELECT COUNT(*) FROM agent_message m WHERE m.conversation_id=c.id) AS messageCount
+        FROM agent_conversation c${where} ORDER BY c.id DESC LIMIT ? OFFSET ?`)
+        .bind(...args, query.size, (query.page - 1) * query.size),
+    ]);
+    return { records: results[1].results ?? [], total: Number(results[0].results?.[0]?.total ?? 0), page: query.page, size: query.size };
+  }
+
   async inspect(id: number, query: DiagnosticQuery): Promise<Record<string, unknown> | null> {
     const conversation = await this.db.prepare(`SELECT id,user_id AS userId,title,status,
       error_message AS errorMessage,run_version AS runVersion,
@@ -113,12 +133,14 @@ export class D1AdminConversationMapper implements AdminConversationRepository {
       this.db.prepare(`SELECT COUNT(*) AS total,COALESCE(MAX(id),0) AS upperId FROM agent_message WHERE conversation_id=?`).bind(id),
       this.db.prepare(invocationCount).bind(id, id),
       this.db.prepare(`SELECT COUNT(*) AS total,COALESCE(MAX(id),0) AS upperId FROM agent_event WHERE conversation_id=?`).bind(id),
+      this.db.prepare(`SELECT run_version AS runVersion,dispatched_at AS dispatchedAt,created_at AS createdAt
+        FROM agent_turn WHERE conversation_id=? ORDER BY run_version DESC LIMIT 20`).bind(id),
     ]);
     const keys = Object.keys(sections);
     const counts = Object.fromEntries(keys.map((key, index) => [key, Number(totals[index].results?.[0]?.total ?? 0)]));
     const upperIds = Object.fromEntries(keys.map((key, index) => [key, key === "invocations" ? counts.invocations : Number(totals[index].results?.[0]?.upperId ?? 0)]));
     const untilId = Math.min(query.untilId ?? upperIds[query.section], upperIds[query.section]);
-    return { conversation, counts, upperIds, ...await this.page(id, query, untilId) };
+    return { conversation, counts, upperIds, turns: totals[3].results ?? [], ...await this.page(id, query, untilId) };
   }
 
   private async page(id: number, query: DiagnosticQuery, untilId: number) {

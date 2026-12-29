@@ -82,9 +82,11 @@ export function createPresentationTools(service: PresentationPort, emit: (event:
     { name: "search_presentation_images", description: "为PPT搜索真实产品图、公司Logo和公开主题图片。明确品牌、型号、用途，优先指定官方域名；返回候选不代表已核实身份或授权，核对来源后用import_presentation_image导入。真实产品或Logo优先真实素材，不要用生成图冒充。", parameters: { type: "object", properties: { query: {type:"string",maxLength:500}, domains:{type:"array",maxItems:5,items:{type:"string"}} }, required:["query"],additionalProperties:false } },
     { name: "import_presentation_image", description: "导入本轮图片搜索的实际candidateId。安全下载、解码并保存后返回assetId、预览图和来源；确认图片匹配主题/型号后使用，来源写入页面sources。失败可换来源，不能猜测候选标识。", parameters: { type:"object",properties:{candidateId:{type:"string",maxLength:100}},required:["candidateId"],additionalProperties:false } }
   );
-  if (images && art.budget) definitions.push({ name: "prepare_presentation_image", description: "为演示文稿生成并保存照片风格插图、产品概念图或背景。仅在已确认的付费张数内，已有素材与可授权网图无法满足时调用。等待保存完成，返回真实assetId后继续制作PPT；此工具不会结束制作流程。不要把概念图宣称为真实产品照片。同场景直接复用裁切。prompt 描述本镜头的主体、位置、动作、光影、透视、焦段、材质及负空间。framing 决定真实画幅。核对上一张图后选择是否参考，禁止重复构图。",
+  if (images && art.budget) definitions.push({ name: "prepare_presentation_image", description: "为演示文稿生成或编辑图片并另存为新素材。传 sourceAssetId 或 editLatestUpload 时修图，保留主体并在 prompt 指明修改范围；不传则生图。两种操作各计一张。仅在已确认的付费张数内，已有素材与可授权网图无法满足时调用。等待保存完成，返回真实assetId后继续制作PPT；此工具不会结束制作流程。不要把概念图宣称为真实产品照片。同场景直接复用裁切。prompt 描述本镜头的主体、位置、动作、光影、透视、焦段、材质及负空间。framing 决定真实画幅。核对上一张图后选择是否参考，禁止重复构图。",
     parameters: { type: "object", additionalProperties: false, required: ["prompt"], properties: {
       framing: { type:"string", enum:["spread","portrait","detail","panorama"], description:"spread 横版左侧留白，portrait 竖版图文，detail 特写，panorama 通幅" },
+      sourceAssetId: {type:"integer",minimum:1,description:"修图原图的已保存素材ID，来自本次任务的素材查询或图片回执。不能用附件ID。"},
+      editLatestUpload: {type:"boolean",description:"编辑会话中最近上传的图片，不能与 sourceAssetId 同时使用。"},
       matchReference: {type:"boolean", description:"同一项目的后续镜头可用首张图作视觉参考"},
       prompt: { type: "string", minLength: 1, maxLength: 2000 }, title: { type: "string", maxLength: 120 },
     } } });
@@ -112,9 +114,21 @@ export function createPresentationTools(service: PresentationPort, emit: (event:
           if ((art.attempts ?? 0) >= (art.budget ?? 0)) {
             return { ok:true, data:{ generated:false, remaining:0 }, answer:"已达本轮生图预算，请复用已有素材或使用图形排版，不再重试。" };
           }
+          const { sourceAssetId, editLatestUpload, prompt } = input;
+          if ((editLatestUpload !== undefined && typeof editLatestUpload !== "boolean") || (editLatestUpload && sourceAssetId !== undefined))
+            throw new PresentationError(400, "图片编辑参数无效");
+          const source = editLatestUpload ? art.uploadedAsset : sourceAssetId;
+          if ((editLatestUpload || sourceAssetId !== undefined) && (typeof source !== "number" || !Number.isSafeInteger(source) || source < 1))
+            throw new PresentationError(400, "找不到要修改的图片");
+          if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 2000) throw new PresentationError(400,
+            source === undefined ? "图片生成工具缺少有效参数 prompt" : "图片编辑工具缺少有效参数 prompt");
           art.attempts = (art.attempts ?? 0) + 1;
-          const data = await images!.generate(context.userId, context.conversationId, context.runVersion, shotInput(input,art),
-            undefined, async () => { context.signal.throwIfAborted(); });
+          const ensureActive = async () => { context.signal.throwIfAborted(); };
+          const data = typeof source === "number"
+            ? await images!.edit(context.userId, context.conversationId, context.runVersion,
+              { imageAssetId:source, prompt }, undefined, ensureActive)
+            : await images!.generate(context.userId, context.conversationId, context.runVersion,
+              shotInput(input,art), undefined, ensureActive);
           if ("assetId" in data && typeof data.assetId === "number") art.firstAsset ??= data.assetId;
           return { ok: true, data, answer: "图片已完整保存，请使用返回的assetId继续构图并创建PPT。" };
         }

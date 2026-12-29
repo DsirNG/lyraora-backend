@@ -100,15 +100,24 @@ for (const apiStyle of ["CHAT_COMPLETIONS", "RESPONSES"]) {
       assert.ok(names.includes("create_presentation"));
       assert.ok(names.includes("get_presentation"));
       if(apiStyle==='RESPONSES')assert.equal(body.tools.find(tool=>tool.name==='create_presentation').strict,false);
+      if (calls > 1) assert.ok((body.messages ?? body.input).some(m => m.role === "assistant" && m.content?.includes("我会把制作流程整理成一页。")));
       const events=apiStyle === "CHAT_COMPLETIONS"
         ? [{choices:[{delta:calls===1 ? {tool_calls:[{index:0,function:{name:"create_presentation",arguments:JSON.stringify(deck)}}]} : {content:"PPT 任务已保存，可在卡片查看进度。"}}]}]
         : calls===1 ? [{type:"response.output_item.added",output_index:0,item:{type:"function_call",name:"create_presentation",arguments:""}},
           {type:"response.function_call_arguments.done",output_index:0,name:"create_presentation",arguments:JSON.stringify(deck)}]
           : [{type:"response.output_text.delta",delta:"PPT 任务已保存，可在卡片查看进度。"}];
+      if (calls===1) {
+        const delta="<update>我会把制作流程整理成一页。</update>";
+        events.unshift(apiStyle === "CHAT_COMPLETIONS" ? {choices:[{delta:{content:delta}}]} : {type:"response.output_text.delta",delta});
+      }
       return new Response(events.map(event=>`data: ${JSON.stringify(event)}\n\n`).join("")+"data: [DONE]\n\n",{headers:{"content-type":"text/event-stream"}});
     });
     const version=await service.claimTurn(42,7,"制作一份讲解制作流程的PPT",[]);
-    assert.deepEqual(await service.executeTurn(42,7,version,()=>{}),{ok:true});
+    assert.deepEqual(await service.executeTurn(42,7,version,()=>{},false,undefined,{},undefined,undefined,"queue-owner",true),{ok:true});
+    const updates = state.events.filter(e => e.eventType === "commentary").map(e => e.data);
+    assert.deepEqual(updates, [{message:"我会把制作流程整理成一页。"}, {stage:"submitted", count:1, title:deck.title}]);
+    assert.deepEqual(state.messages.filter(m=>m.kind==="commentary").map(m=>JSON.parse(m.content)), updates);
+    assert.ok(!state.events.some(e=>e.eventType==="answer_delta" && String(e.data).includes("<update>")));
     assert.equal(starts,1);
     const start=state.events.find(event=>event.eventType==="tool_start"&&event.data.tool==="create_presentation");
     const result=state.events.find(event=>event.eventType==="tool_result"&&event.data.tool==="create_presentation");
@@ -366,6 +375,53 @@ test('stop between failed model requests prevents fallback and further execution
   assert.equal(calls, 1);
   assert.equal(state.messages.filter(m => m.role === 'assistant').length, 0);
   assert.equal(state.events.some(e => e.eventType === 'error'), false);
+});
+
+test("Responses 403 logs only a fixed hint and falls back to the next provider", async () => {
+  const { repository, state } = createRepository();
+  const endpoints = [1, 2].map(providerId => ({ providerId, model: "test", apiStyle: "RESPONSES",
+    baseUrl: "https://models.example/v1", apiKey: "test" }));
+  const service = new AgentRunService(repository, {
+    async candidates() { return { managed: true, endpoints }; },
+  }, { async ensureAvailable() { return true; }, async chargeTokens() {} });
+  const warnings = [];
+  mock.method(console, "warn", (name, data) => { if (name === "agent.model.forbidden") warnings.push(data); });
+  let calls = 0;
+  mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://models.example/v1/responses");
+    assert.equal(JSON.parse(init.body).stream, true);
+    if (++calls === 1) return new Response("IP not allowed: secret-value", { status: 403 });
+    return new Response('data: {"type":"response.output_text.delta","delta":"Done"}\n\n' +
+      'data: {"type":"response.completed","response":{"usage":{"input_tokens":8,"output_tokens":2}}}\n\n',
+      { headers: { "content-type": "text/event-stream" } });
+  });
+  const version = await service.claimTurn(42, 7, "Hello", []);
+  await service.executeTurn(42, 7, version, () => {});
+  assert.equal(calls, 2);
+  assert.deepEqual(warnings, [{providerId: 1, attempt: 1, apiStyle: "RESPONSES", model: "test", reasonHint: "source_ip"}]);
+  assert.equal(state.messages.find(m => m.role === "assistant")?.content, "Done");
+});
+
+test("explicit client refusal skips only the denied route on the next turn with a fallback", async () => {
+  const { repository, state } = createRepository();
+  const endpoints = [41, 42].map(providerId => ({ providerId, model: "client-policy-test", apiStyle: "RESPONSES",
+    baseUrl: "https://provider" + providerId + ".example/v1", apiKey: "test" }));
+  const service = new AgentRunService(repository, {
+    async candidates() { return { managed: true, endpoints }; },
+  }, { async ensureAvailable() { return true; }, async chargeTokens() {} });
+  const attempts = [];
+  mock.method(globalThis, "fetch", async url => {
+    attempts.push(new URL(url).hostname);
+    if (attempts.length === 1) return new Response('{"error":{"code":"client_not_allowed"}}', {status: 403});
+    return new Response('data: {"type":"response.output_text.delta","delta":"OK"}\n\ndata: [DONE]\n\n');
+  });
+  for (const text of ["Hello", "Hi"]) {
+    const version = await service.claimTurn(42, 7, text, []);
+    assert.equal((await service.executeTurn(42, 7, version, () => {})).ok, true);
+    assert.equal(state.messages.at(-1).content, "OK");
+  }
+  assert.deepEqual(attempts, ["provider41.example", "provider42.example", "provider42.example"]);
+  assert.equal(state.events.some(e => e.eventType === "commentary"), false);
 });
 
 test("Agent executes a streamed text turn and persists replayable terminal events", async () => {
@@ -1770,7 +1826,7 @@ test("Queued transport enqueues the turn and streams its durable events without 
   };
   const response = await handleAgentRunRequest(new Request(
     "https://agent/api/agent/conversations/7/messages/stream", {
-      method: "POST", body: JSON.stringify({ content: "queue this turn" }),
+      method: "POST", body: JSON.stringify({ content: "做一份战略规划 PPT" }),
     }), service, async () => 42, { waitUntil() {} }, {
     mode: "queue",
     async enqueue(message) { enqueued.push(message); return true; },
@@ -1782,15 +1838,33 @@ test("Queued transport enqueues the turn and streams its durable events without 
     userId: 42, conversationId: 7, runVersion: 6, deepThinking: false,
     language: { locale: undefined, replyLanguage: undefined, timeZone: undefined },
   }]);
-  assert.match(body, /event: accepted\ndata: \{"runVersion":6\}/);
+  assert.match(body, /event: accepted\ndata: \{"runVersion":6,"background":true\}/);
   assert.match(body, /event: started/);
+});
+
+test("ordinary chat streams previews without sending or persisting a queue job", async () => {
+  let sends = 0, dispatch;
+  const response = await handleAgentRunRequest(new Request(
+    "https://agent/api/agent/conversations/7/messages/stream", {
+      method: "POST", body: JSON.stringify({ content: "你好", reasoningEffort: "high" }),
+    }), {
+    async claimTurn(_user, _id, _text, _attachments, options) { dispatch = options.dispatch; return 3; },
+    async executeTurn(_user, _id, _version, sink) {
+      sink(0, "answer_preview", { offset: 0, text: "你好" });
+      sink(2, "complete", { status: "ready" });
+      return { ok: true };
+    },
+  }, async () => 42, { waitUntil() {} }, { mode: "queue", async enqueue() { sends++; return true; } });
+  assert.match(await response.text(), /event: accepted[\s\S]*event: answer_preview[\s\S]*你好/);
+  assert.equal(sends, 0);
+  assert.equal(dispatch, undefined);
 });
 
 test("Queued transport falls back to inline execution when no producer takes the turn", async () => {
   let executed = 0;
   const response = await handleAgentRunRequest(new Request(
     "https://agent/api/agent/conversations/7/messages/stream", {
-      method: "POST", body: JSON.stringify({ content: "run inline" }),
+      method: "POST", body: JSON.stringify({ content: "make a slide deck" }),
     }), {
     async claimTurn() { return 2; },
     async executeTurn(_user, _conversation, _version, sink) {
@@ -1808,7 +1882,7 @@ test("A failed enqueue closes the claimed turn instead of leaving it running", a
   let executed = 0;
   const response = await handleAgentRunRequest(new Request(
     "https://agent/api/agent/conversations/7/messages/stream", {
-      method: "POST", body: JSON.stringify({ content: "queue is down" }),
+      method: "POST", body: JSON.stringify({ content: "帮我画一张猫的图片" }),
     }), {
     async claimTurn() { return 9; },
     async executeTurn() { executed += 1; return { ok: true }; },

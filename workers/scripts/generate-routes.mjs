@@ -115,6 +115,7 @@ const workersOwnedRoutes = [
   { method: "POST", path: "/api/admin/users/*/points-deductions", service: "core" },
   { method: "POST", path: "/api/admin/users/*/subscription-grants", service: "core" },
   { method: "GET", path: "/api/admin/operations/agent", service: "agent" },
+  { method: "GET", path: "/api/admin/agent-conversations", service: "agent" },
   { method: "GET", path: "/api/admin/agent-conversations/*", service: "agent" },
   { method: "GET", path: "/api/admin/operations/payment", service: "payment" },
   { method: "GET", path: "/api/admin/operations/content", service: "content-automation" },

@@ -769,6 +769,11 @@ export const ROUTES =
   },
   {
     "method": "GET",
+    "path": "/api/admin/agent-conversations",
+    "service": "agent"
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/operations/overview",
     "service": "core"
   },

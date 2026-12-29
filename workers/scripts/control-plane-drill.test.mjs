@@ -112,7 +112,7 @@ for (const mode of ['bound','HTTPS split','source','isolated']) test(mode + ' co
   if (split) {
     assert.ok(hops.includes(agentHost+'/api/agent/conversations/313'));
     conversations.sqlite.exec("INSERT INTO agent_conversation(id,user_id,title) VALUES(314,1,'not owned')");
-    await call('/api/agent/conversations/314',{token,expected:404});
+    await call('/api/agent/conversations/314',{token,expected:403});
     const auth=new CoreAuthMapper(agentEnv);
     assert.equal(await auth.resolveActiveUser(token),2);
     const models=new CoreModelGatewayMapper(agentEnv);

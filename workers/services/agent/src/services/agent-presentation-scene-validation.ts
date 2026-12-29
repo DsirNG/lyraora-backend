@@ -20,14 +20,16 @@ export function parsePalette(value: unknown): PresentationPalette {
 }
 export function parseElements(value: unknown): PresentationElement[] {
   if (!Array.isArray(value) || value.length > 200) return invalid();
-  return value.map(raw => {
+  return value.map((raw, index) => {
     const item = record(raw);
     if (!["text", "shape", "image", "svg"].includes(String(item.type))) return invalid();
     const result: PresentationElement = {
-      type: item.type as PresentationElement["type"], x: number(item.x, 0, 1280), y: number(item.y, 0, 720),
-      width: number(item.width, 1, 1280), height: number(item.height, 1, 720),
+      type: item.type as PresentationElement["type"], x: number(item.x, -2560, 2560), y: number(item.y, -1440, 1440),
+      width: number(item.width, 1, 2560), height: number(item.height, 1, 1440),
     };
-    if (result.x + result.width > 1280.01 || result.y + result.height > 720.01) return invalid();
+    if (result.x >= 1280 || result.y >= 720 || result.x + result.width <= 0 || result.y + result.height <= 0) {
+      throw new PresentationError(400, '元素 ' + (index + 1) + ' 完全位于 1280×720 画布之外，请保留可见部分');
+    }
     for (const key of ["fill", "stroke", "color"] as const) if (item[key] !== undefined) result[key] = sceneColor(item[key]);
     for (const [key, min, max] of [["fontSize", 8, 160], ["strokeWidth", 0, 30], ["radius", 0, 360], ["opacity", 0, 1]] as const) {
       if (item[key] !== undefined) result[key] = number(item[key], min, max);

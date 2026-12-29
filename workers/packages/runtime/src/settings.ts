@@ -160,6 +160,12 @@ export const SETTINGS_FIELDS: Record<SettingsOwner, Field[]> = {
     field("PLUGIN_OAUTH_FRONTEND_URL", "url"),
     field("AGENT_WEB_SEARCH_ENABLED", "boolean"),
     field("TAVILY_API_KEY", "secret"),
+    { ...field("TENCENT_ASR_ENABLED", "boolean"), defaultValue: "false" },
+    field("TENCENT_ASR_SECRET_ID", "secret"),
+    field("TENCENT_ASR_SECRET_KEY", "secret"),
+    { ...field("TENCENT_ASR_REGION"), defaultValue: "ap-singapore" },
+    field("TENCENT_ASR_ENDPOINT"),
+    { ...field("TENCENT_ASR_ENGINE"), defaultValue: "16k_zh" },
     field("AGENT_MODEL_BASE_URL", "url"),
     field("AGENT_MODEL_API_KEY", "secret"),
     field("AGENT_MODEL_NAME"),
@@ -301,6 +307,8 @@ const RUNTIME_SETTING_KEYS = new Set([
   "BLOG_HTML_PREVIEW_RATE_LIMIT_WINDOW_SECONDS",
   "HERO_SMS_ENABLED", "HERO_SMS_API_KEY", "HERO_SMS_BASE_URL",
   "BEE_SMS_ENABLED", "BEE_SMS_API_KEY", "BEE_SMS_BASE_URL", "SMS_PRICE_MARKUP_PERCENT",
+  "TENCENT_ASR_ENABLED", "TENCENT_ASR_SECRET_ID", "TENCENT_ASR_SECRET_KEY",
+  "TENCENT_ASR_REGION", "TENCENT_ASR_ENDPOINT", "TENCENT_ASR_ENGINE",
 ]);
 
 export function settingsSection(key: string): SettingsSection {

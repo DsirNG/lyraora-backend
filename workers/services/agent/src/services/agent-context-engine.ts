@@ -1,7 +1,7 @@
 import type { AgentModelContext, AgentModelEndpoint } from "../interfaces/agent-model-gateway.js";
 import type { AgentAttachmentReference, AgentAttachmentModelContext } from "../interfaces/agent-attachment.js";
 import type { AgentModelToolCall } from "./agent-tool-batch.js";
-import { articleExcerpt, receipt } from "./agent-tool-projection.js";
+import { articleExcerpt, presentationSceneProjector, receipt } from "./agent-tool-projection.js";
 
 export interface AgentInputMessage {
   role: string;
@@ -18,15 +18,20 @@ export interface AgentInputMessage {
   /** Main-turn projection only; never serialized as model input. */
   nativeSearch?: boolean;
   cacheBase?: string;
+  /** Recomputed for this request only. Never reconstruct old memory or spending authority. */
+  cacheTurn?: string;
   turnClock?: string;
   sentAt?: string;
   messageRun?: number;
   receiptRun?: number;
   historyReceipt?: boolean;
+  receiptGroups?: { run: number; content: string; compactContent: string }[];
   recoveredSteps?: boolean;
   presentationTurn?: boolean;
   presentationPolicyEnd?: boolean;
   compactPreviewIds?: number[];
+  reviewEvidence?: "current" | "superseded";
+  presentationRead?: boolean;
   timeZone?: string;
   cacheState?: string;
   turnBoundary?: boolean;
@@ -204,12 +209,16 @@ export function estimatePromptTokens(endpoint: AgentModelEndpoint, messages: Age
   const factor = factors.get(key(endpoint)) ?? 1;
   const responses = endpoint.apiStyle === "RESPONSES";
   const schema = estimateText(JSON.stringify(tools ?? [])) + 24;
-  const raw = messages.reduce((sum, message) => sum + measureMessage(message, responses).total, schema);
+  // Optional review images must never trigger destructive mid-loop compaction.
+  // prepareContext still counts every image retained for the actual candidate.
+  const raw = messages.reduce((sum, message) => sum + measureMessage(
+    message.reviewEvidence === "superseded" ? { ...message, attachments: undefined } : message, responses).total, schema);
   return { estimated: Math.ceil(raw * factor), limit };
 }
 
 /** Budget each candidate separately. No mutation of persisted messages, pending arguments or fallback inputs. */
-export function prepareContext(endpoint: AgentModelEndpoint, original: AgentInputMessage[], tools: unknown, summary = false) {
+export function prepareContext(endpoint: AgentModelEndpoint, original: AgentInputMessage[], tools: unknown, summary = false,
+  cachedDeck = false) {
   const config = endpoint.context ?? DEFAULT_CONTEXT;
   const summaryCap = config.window >= 500_000 ? 4096 : 1536;
   const output = summary ? Math.min(summaryCap, config.output) : config.output;
@@ -230,6 +239,11 @@ export function prepareContext(endpoint: AgentModelEndpoint, original: AgentInpu
     messages[i] = next;
     sizes[i] = size;
   };
+  // Drop superseded visuals before spending the history or tool evidence budget.
+  for (let i = 0; i < messages.length && (!cachedDeck || estimate() > target); i++) {
+    const m = messages[i];
+    if (m.reviewEvidence === "superseded" && m.attachments?.length) replace(i, { ...m, attachments: undefined });
+  }
   // Reduce stale observations first; keep the freshest full evidence when it fits.
   for (let i = 0; i < messages.length && estimate() > target; i++) {
     const m = messages[i];
@@ -262,6 +276,14 @@ export function prepareContext(endpoint: AgentModelEndpoint, original: AgentInpu
     if (estimate() > limit && short) replace(messages.length - 1, { ...last, content: short });
   }
   if (estimate() > limit) throw new ContextOverflow();
+  if (cachedDeck) {
+    const project = presentationSceneProjector();
+    messages.forEach((message, i) => {
+      if (!message.presentationRead || message.role !== "tool" || omitted.has(i) || message.content === message.compactContent) return;
+      const content = project(message.content);
+      if (content) replace(i, { ...message, content });
+    });
+  }
   const parts = { schema, system: 0, history: 0, attachments: 0, observations: 0, current: 0 };
   messages.forEach((m, i) => {
     if (omitted.has(i)) return;

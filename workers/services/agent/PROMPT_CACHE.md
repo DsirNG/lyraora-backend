@@ -24,6 +24,23 @@
 
 恢复时，只有调用 ID、工具名和结果完全匹配，且成功回执未被截短、历史事件没有额外字段，才会省去历史中的重复副本。保留操作日志。单独统计 `receipt-summary` 的输入和费用。它沿用会话缓存键，禁用所有工具，不能按连续工具调用的命中率验收。
 
+### 连续追问、改页与队列恢复
+
+在支持追加布局的中转站 Responses 路径上，固定策略、带服务器时间戳的历史消息和已授权附件排在本轮动态信息前。本轮记忆、项目索引和生图额度重新读取，只作用于当前请求；权限撤销后不再发送附件正文。计划与交付状态在执行内追加更新，队列恢复时放在已确认步骤之后。工具历史按数据库事件行的 `run_version` 归回所属用户轮，不采用工具结果正文中的轮次字段；缺少可靠顺序时使用完整回执布局。
+
+PPT 改页时，已发送的审稿图片保留原内容，并附带文稿 ID、版本和明确的失效提示。旧图只在同一执行、同供应商、同模型和同协议的带键请求上保留，保留预算为 4 MiB，先扣除当前审稿图片，再从新到旧分配给旧图。超预算、上下文紧张、切换路由或缓存键被拒绝时先移除旧图；当前版本仍须重新检查。审稿图片不写入历史工具回执，也不跨用户轮恢复。
+
+`get_presentation` 的页面差异在当前候选完成上下文裁剪后计算。仅当同一文稿更早的完整成功版本仍在实际请求中、页数相同且差异表示更小时，才发送 `deckDelta`。每份差异直接引用一个完整版本，包含全部文稿属性及变更页的完整数据，保留备注和来源。缺少完整基准、基准已压缩、读取失败或兼容回退时发送完整页面；界面、文件和持久化执行记录保留原始文稿。
+
+离线回归使用真实请求组装、预算、序列化、流解析和计费入口，由本地模型响应替身捕获最终请求：
+
+```powershell
+# 从 workers/services/agent 执行
+node --experimental-transform-types --no-warnings --import ./tests/support/register.mjs --test tests/prompt-cache-wire.test.ts tests/prompt-cache-budget.test.ts
+```
+
+覆盖连续两次改页、普通追问、Astra/Luna 的附件与记忆刷新、混合轮次回执、带附件和不带附件的队列恢复、完成后的重复投递、图片字节与上下文预算，以及缓存键兼容回退。前缀相等和页面精确重建是离线正确性证据，不能换算成实际缓存命中率或账单节省；完成改动后仍须运行 `workers` 下的 `pnpm check`。
+
 ## 排查
 
 ### PPT 首轮与跨会话验证
@@ -42,6 +59,6 @@ PPT 任务中，已授权且提取后超过 8,000 字符的文本在 `read_prese
 
 队列测试应记录触发切段的时机、实际分段数及每次恢复的首请求。未发生切段的任务不计入恢复样本。新账号不一定意味着上游缓存为空。若首请求完全未命中，整个任务的命中率上限为 1 − 首请求输入量 / 总输入量，另报未命中 Token 数，避免用额外请求抬高比例。
 
-按 `conversationId`、`runVersion` 查看 `agent.model.cache`。主循环比较上次成功请求与本次实际发送的消息，不持久化原文或指纹。`sameItems` 统计开头相同的消息项数。`sameItems == previousItems` 只说明消息按项追加，仍需检查 `toolsChanged`、`instructionsChanged`、`routeChanged`、`omitted` 和上游用量。`comparison: first` 表示缺少比较基线，仍可能命中。相邻用户轮的首请求在同一 Worker 实例上可通过短期内存指纹比较，标为 `previous-turn`。
+按 `conversationId`、`runVersion` 查看 `agent.model.cache`。主循环比较上次成功请求与本次实际发送的消息，不持久化原文或指纹。`sameItems` 统计开头相同的消息项数。`sameItems == previousItems` 只说明消息按项追加，仍需检查 `toolsChanged`、`instructionsChanged`、`routeChanged`、`omitted` 和上游用量。`comparison: first` 表示缺少比较基线，仍可能命中。相邻用户轮的首请求在同一 Worker 实例上可通过短期内存指纹比较，标为 `previous-turn`。恢复后的第一次主请求另标 `recoveryStart: true`；有同轮首请求基线时，`comparison: run-start` 与该基线比较。冷启动没有此内存基线时仍为 `first`，恢复快照不会替换下一轮使用的首请求基线。
 
 先跑 `pnpm check`，再在授权的测试环境用同一长历史对比：只读搜索 → 读网页 → 汇总；更新工具结果后继续追问；再测试切换工具、附件、审批恢复和触发压缩。日志检查 `agent.model.cache-layout-rejected`，如果反复出现，为该模型关闭分离并核对中转站接口。无须单独的缓存服务或数据库迁移。

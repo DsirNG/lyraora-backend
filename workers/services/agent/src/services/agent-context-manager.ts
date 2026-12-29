@@ -1,4 +1,4 @@
-import { routes } from "./agent-tool-catalog.js";
+import { hasPastedTableData, routes } from "./agent-tool-catalog.js";
 import type { AgentInputMessage } from "./agent-context-engine.js";
 import type { GalleryStore } from "./agent-gallery.js";
 import { isAudioAttachment } from "./agent-attachment-service.js";
@@ -63,6 +63,7 @@ export async function routingContext(options: {
     followUp ? history.slice(-5,-1).filter(m => m.role === "user").map(m => m.content).join(" ") : "",
     portraitRequest || hasUploadedImage ? "图片" : "", blogAuthorized ? "博客" : "",
     messages.some(m => m.attachments?.length) ? "附件" : "",
+    messages.some(m => m.role === "user" && hasPastedTableData(m.content)) ? "表格" : "",
     messages.some(m => m.attachments?.some(a => isAudioAttachment(a.name, a.contentType))) ? "音频" : "",
   ].join(" ");
   const imageExcluded = excludesImageSpend(followUp ? routingText : latestUserText);

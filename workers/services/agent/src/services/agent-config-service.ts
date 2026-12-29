@@ -1,3 +1,4 @@
+import { supportsUltra } from "../reasoning.js";
 import type { AgentEnvironment } from "../interfaces/agent-environment.js";
 import type { AgentAvailableModel, AgentModelGateway } from "../interfaces/agent-model-gateway.js";
 import type { AgentUserPreferencesRepository } from "../interfaces/agent-user-preferences-repository.js";
@@ -33,7 +34,8 @@ export class AgentConfigService {
     if (!this.modelGateway) return { availableModels: [], defaultModel: null };
     try {
       const gateway = await this.modelGateway.candidates();
-      const availableModels = gateway.availableModels ?? [];
+      const availableModels = (gateway.availableModels ?? []).map(item =>
+        supportsUltra(item) ? { ...item, supportsUltra: true } : item);
       const defaultModel = gateway.defaultModel
         ?? availableModels.find((item) => item.isDefault)?.model
         ?? availableModels[0]?.model

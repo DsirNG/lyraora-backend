@@ -18,6 +18,7 @@ export interface AgentModelEndpoint {
 }
 
 export interface AgentAvailableModel {
+  supportsUltra?: boolean;
   reasoningEfforts?: import("@dinqor/worker-runtime/reasoning").Effort[];
   model: string;
   label: string;

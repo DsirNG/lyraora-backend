@@ -85,7 +85,7 @@ test('all document files in history receive fresh owned attachment URLs without 
     assert.equal(lookups.at(-1).values.length, 12);
     assert.ok(lookups.every(lookup => lookup.userId === 42));
     lookups.length = 0;
-    assert.equal(await service.get(99, 7), null);
+    await assert.rejects(service.get(99, 7), { name: 'AgentConversationAccessError', status: 403 });
     assert.equal(lookups.length, 0);
   } finally { sql.close(); }
 });

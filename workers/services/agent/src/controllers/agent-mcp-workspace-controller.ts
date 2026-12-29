@@ -1,6 +1,6 @@
 import { apiError, jsonResponse, type D1Binding } from "@dinqor/worker-runtime";
 import type { AgentImageMediaPort } from "../interfaces/agent-image-media-port.js";
-import type { AgentConversationService } from "../services/agent-conversation-service.js";
+import { AgentConversationAccessError, type AgentConversationService } from "../services/agent-conversation-service.js";
 import {
   normalizeProjectDocumentPath,
   type ProjectKnowledgeService,
@@ -545,6 +545,7 @@ export async function handleAgentMcpWorkspaceRequest(
         return apiError(400, "不支持的工作区 MCP 操作");
     }
   } catch (error) {
+    if (error instanceof AgentConversationAccessError) return apiError(error.status, error.message);
     console.error("agent.mcp-workspace.failed", {
       operation: body.operation,
       reason: error instanceof Error ? error.message.slice(0, 120) : "unknown",

@@ -192,7 +192,9 @@ function addEditorialFolio(slides: PresentationSlide[], deckTitle: string, resol
   return slides.map((slide, idx) => {
     if (idx === 0 || slide.layout !== "canvas" || !slide.elements || slide.elements.length > 195) return slide;
     const hasFullBleedImage = slide.elements.some(e => e.type === "image" && e.width >= 1200 && e.height >= 680);
-    const hasBottomChrome = slide.elements.some(e => e.y + e.height >= 696);
+    const hasBottomChrome = slide.elements.some(e => e.y + e.height >= 696
+      || (e.type === "text" && e.y >= 640 && (e.opacity ?? 1) >= .35
+        && ((e.width <= 480 && (e.fontSize ?? 28) <= 20) || /^\s*\d{1,2}(?:\s*\/\s*\d{1,2})?\s*$/.test(e.text ?? ""))));
     if (hasFullBleedImage || hasBottomChrome) return slide;
     const bg = slide.background ?? resolvedPalette.background;
     const darkBg = hexLum(bg) < 0.25;
@@ -222,7 +224,16 @@ export function parsePresentationDeck(value: unknown): PresentationDeck {
   // navy/paper 不传 palette 时沿用渲染器内置默认色，保持旧文稿行为；其余主题与显式 accent 解析成整套配色。
   if (!palette && (accent !== undefined || (theme !== "navy" && theme !== "paper"))) palette = themePalette(spec, accent);
   const deckTitle = text(input.title, 100);
-  const parsedSlides = input.slides.map(value => parsePresentationSlide(value, palette, spec));
+  const parsedSlides = input.slides.map((value, index) => {
+    try {
+      return parsePresentationSlide(value, palette, spec);
+    } catch (error) {
+      if (error instanceof PresentationError && error.status === 400) {
+        throw new PresentationError(400, "PPT 第 " + (index + 1) + " 页：" + error.message);
+      }
+      throw error;
+    }
+  });
   const slides = addEditorialFolio(parsedSlides, deckTitle, palette ?? themePalette(spec), spec.fonts.body);
   const deck: PresentationDeck = { title: deckTitle, language: language as PresentationDeck["language"],
     theme: spec.id, slides };

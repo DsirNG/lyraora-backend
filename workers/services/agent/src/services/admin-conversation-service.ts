@@ -1,4 +1,4 @@
-import type { AdminConversationRepository, DiagnosticQuery } from "../interfaces/admin-conversation-repository.js";
+import type { AdminConversationRepository, AdminConversationListQuery, DiagnosticQuery } from "../interfaces/admin-conversation-repository.js";
 
 const secretKey = /(?:authorization|cookie|password|passwd|secret|apiKey|accessToken|refreshToken|idToken|shareToken|signature|credentials?|token)$/i;
 const signedQuery = /([?&](?:[^\s?&#=]*(?:token|signature|credential|secret|api[_-]?key)|OSSAccessKeyId|X-Amz-[^=\s&]+|X-Oss-[^=\s&]+)=)[^\s&#"'<>]*/gi;
@@ -30,6 +30,9 @@ export function redactDiagnostic(value: unknown, depth = 0): unknown {
 
 export class AdminConversationService {
   constructor(private readonly repository: AdminConversationRepository) {}
+  async list(query: AdminConversationListQuery) {
+    return redactDiagnostic(await this.repository.list(query));
+  }
   async inspect(id: number, query: DiagnosticQuery) {
     const result = await this.repository.inspect(id, query);
     return result ? redactDiagnostic(result) : null;

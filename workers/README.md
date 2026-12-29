@@ -220,6 +220,17 @@ each call separately; two blog generations receive distinct Content request
 keys. Web and Mini Program restore the latest result per invocation in its
 original turn rather than appending repeated delivery snapshots.
 
+Queued multi-step turns stream public progress as `commentary` events. An update
+contains a model-written `message` or a verified presentation `stage` (`draft`,
+`submitted` or `inspecting`), page `count` and available `title`. Draft counts require
+complete page objects. The Agent writes the replay event and assistant message in
+one owner- and run-scoped D1 batch, then restores recent updates on handoff to
+suppress repeats. A short public summary heading may update `activity_title`
+while the turn is running. It has no entry in message history. Direct chat
+streams its answer independently. An explicit `client_not_allowed` refusal can
+skip the same user's denied model route when another route is available. This
+lasts for the current call sequence and up to two minutes in a warm isolate.
+
 Agent owns D1-backed conversation creation, listing, detail and message
 history reads. New message requests accept optional `locale` (`zh` / `en`) and
 `replyLanguage` (`auto` / `zh` / `en`). Explicit user language or translation
@@ -262,9 +273,13 @@ pause/resume/edit and reminder pause/resume use owner-projected Content HTTPS
 calls; plan cancellation/deletion and reminder deletion require approval.
 `delegate_subtask` uses only owner-scoped read-only tools and returns bounded
 findings to a parent synthesis call. Child and synthesis model usage are billed
-separately. Disconnecting SSE does not cancel a turn. With `AGENT_RUNS` bound,
-the Agent queue consumer owns execution and a scheduled handler re-dispatches
-missed deliveries. Recovery uses D1 checkpoints, never a blind replay of writes.
+separately. Disconnecting SSE does not cancel a turn. Ordinary chat streams directly from the request, including transient answer previews.
+With `AGENT_RUNS` bound, the Agent queue consumer owns background work (attachments,
+explicit tools, artifact requests and likely continuations). A scheduled handler
+re-dispatches missed deliveries. The initial SSE `accepted` event carries
+`background: true` for these turns. Clear the queue indicator on `started`.
+HTTP 403 diagnostics use `agent.model.forbidden` with a provider ID and a bounded
+error category hint. No upstream error body is logged. Recovery uses D1 checkpoints, never a blind replay of writes.
 An inline turn has no queue recovery. See the [Agent rollout and recovery notes](services/agent/migrations/README.md#turn-recovery-and-metering).
 The deployment needs the same
 `JWT_SECRET` as Core, a private Core URL/token, and a Content Automation

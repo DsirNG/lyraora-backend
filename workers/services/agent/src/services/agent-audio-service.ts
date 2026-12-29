@@ -1,6 +1,7 @@
 import type {
   AgentAudioProcessorPort,
   AgentOpenAiAudioPort,
+  AgentSpeechAsrPort,
   MusicTranscriptionResult,
   SpeechTranscriptionResult,
 } from "../interfaces/agent-audio.js";
@@ -67,8 +68,13 @@ export class AgentAudioService {
     private readonly attachments: AgentAttachmentService,
     private readonly openAiAudio: AgentOpenAiAudioPort,
     private readonly audioProcessor?: AgentAudioProcessorPort,
-    private readonly options: { transcribeModel?: string; understandModel?: string } = {},
+    private readonly options: { transcribeModel?: string; understandModel?: string; speechAsr?: AgentSpeechAsrPort } = {},
   ) {}
+
+  /** Indicates a standalone speech-to-text provider is active and LLM gateway discovery can be skipped. */
+  hasPrimarySpeechProvider(): boolean {
+    return Boolean(this.options.speechAsr);
+  }
 
   async transcribeUploadedAudio(
     input: {
@@ -84,6 +90,24 @@ export class AgentAudioService {
       throw new AgentAudioError("INVALID_AUDIO", "请求内容为空", 400, false);
     }
     const ext = fileExtension(input.name, input.contentType);
+    const language = typeof input.language === "string" && /^[a-z]{2,8}$/i.test(input.language.trim())
+      ? input.language.trim().toLowerCase()
+      : undefined;
+
+    if (this.options.speechAsr) {
+      const speech = await this.options.speechAsr.transcribe({
+        bytes: input.bytes,
+        format: ext,
+        language,
+      }, signal);
+      return {
+        text: speech.text.trim(),
+        ...(speech.language ? { language: speech.language } : {}),
+        ...(speech.durationSec !== undefined ? { durationSec: speech.durationSec } : {}),
+        ...(speech.model ? { model: speech.model } : {}),
+      };
+    }
+
     if (!OPENAI_NATIVE_TRANSCRIBE_EXTENSIONS.has(ext) && ext !== "aac" && ext !== "opus") {
       throw new AgentAudioError("UNSUPPORTED_AUDIO", "未能从该音频提取有效内容", 400, false);
     }
@@ -103,10 +127,6 @@ export class AgentAudioService {
       transcribeName = transcribeName.replace(/\.[^.]+$/, "") + ".mp3";
       transcribeMime = "audio/mpeg";
     }
-
-    const language = typeof input.language === "string" && /^[a-z]{2,8}$/i.test(input.language.trim())
-      ? input.language.trim().toLowerCase()
-      : undefined;
 
     let lastError: AgentAudioError | undefined;
     for (const endpoint of endpoints) {

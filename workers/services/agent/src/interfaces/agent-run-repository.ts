@@ -46,7 +46,7 @@ export interface AgentRunEvent {
   createdAt?: string;
 }
 
-export type AgentSpecialMessageKind = "quiz" | "artifact" | "thought" | "reflection" | "compaction";
+export type AgentSpecialMessageKind = "quiz" | "artifact" | "thought" | "commentary" | "reflection" | "compaction";
 
 export interface AgentToolInvocationStartInput {
   conversationId: number;
@@ -55,6 +55,7 @@ export interface AgentToolInvocationStartInput {
   toolName: string;
   argumentsJson: string;
   startedAt?: string;
+  resumePresentation?: boolean;
   parentInvocationId?: string;
 }
 
@@ -77,6 +78,7 @@ export interface AgentTurnClaim {
 }
 
 export interface AgentActionReceipt {
+  progressShown?: number;
   /** The planned identity remains the parent's; settlement always targets the actual attempt. */
   invocationId: string;
   attemptId?: string | null;
@@ -94,7 +96,20 @@ export interface AgentTurnRepository {
   pendingModelCharges?(): Promise<AgentTurnCharge[]>;
   ackModelCharge?(modelCallId: string): Promise<void>;
   withLease?(owner: string): AgentTurnRepository;
-  recoveryState?(conversationId: number, runVersion: number): Promise<{batch: string | null; receipts: AgentActionReceipt[]; started: boolean; generation: number} | null>;
+  recoveryState?(conversationId: number, runVersion: number): Promise<{
+    batch: string | null;
+    receipts: AgentActionReceipt[];
+    started: boolean;
+    generation: number;
+    turnCreatedAt?: string | null;
+    dispatchedAt?: string | null;
+  } | null>;
+  ownedUserMessages?(
+    userId: number,
+    conversationId: number,
+    maxRunVersion: number,
+    limit?: number,
+  ): Promise<Array<{ runVersion: number; content: string; createdAt?: string }>>;
   pendingApprovalDispatches?(): Promise<import("../agent-run-dispatcher.js").AgentApprovalMessage[]>;
   pendingDispatches?(): Promise<import("../agent-run-dispatcher.js").AgentTurnMessage[]>;
   markDispatched?(conversationId: number, runVersion: number): Promise<void>;
@@ -114,9 +129,12 @@ export interface AgentTurnRepository {
   previousImageReceipts?(userId:number,conversationId:number,runVersion:number):Promise<{tool:string;prompt:string;assetId:number}[]>;
   interruptedPresentationRead?(userId:number,conversationId:number,runVersion:number):Promise<{id:string;version:number} | undefined>;
   previousDelivery?(userId:number,conversationId:number,runVersion:number):Promise<import("../services/agent-delivery-review.js").DeliverySnapshot | undefined>;
-  recentToolSnapshot?(conversationId: number): Promise<{ results: unknown[]; latestRun?: number }>;
+  /** Run numbers come from the event rows, never from tool-controlled payloads. */
+  recentToolSnapshot?(conversationId: number): Promise<{ results: unknown[]; resultRuns?: number[]; latestRun?: number }>;
   recentToolResults?(conversationId: number): Promise<unknown[]>;
   appendEvent(conversationId: number, runVersion: number, eventType: string, data: unknown): Promise<number>;
+  appendCommentary?(userId: number, conversationId: number, runVersion: number, data: unknown): Promise<number>;
+  recentCommentary?(userId: number, conversationId: number, runVersion: number): Promise<{content: string; createdAt: string}[]>;
   /** False means the run is no longer active or this execution identity already exists. */
   claimSandboxUpload?(userId:number,conversationId:number,runVersion:number,invocationId:string):Promise<boolean>;
   startToolInvocation(input: AgentToolInvocationStartInput): Promise<boolean>;
@@ -128,7 +146,7 @@ export interface AgentTurnRepository {
     kind: AgentSpecialMessageKind,
     content: unknown,
   ): Promise<void>;
-  finishTurn(userId: number, conversationId: number, runVersion: number, answer: string, steeringVersion?: number): Promise<{ completeEventId: number }>;
+  finishTurn(userId: number, conversationId: number, runVersion: number, answer: string, steeringVersion?: number, meta?: Record<string, unknown>): Promise<{ completeEventId: number }>;
   failTurn(userId: number, conversationId: number, runVersion: number, message: string): Promise<number>;
   requestCancellation?(userId: number, conversationId: number, runVersion: number): Promise<boolean>;
   /** Refreshes updated_at while the turn orchestrator is actively reasoning or streaming so watchdogs do not reclaim live turns. */

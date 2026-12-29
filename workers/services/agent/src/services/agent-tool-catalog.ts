@@ -1,5 +1,33 @@
 import type { AgentToolDefinition } from "./agent-tool-registry.js";
 
+export const SPREADSHEET_FORMAT_PATTERN =
+  /工作簿|数据表|电子表格|\b(?:xlsx?|xls|excel|csv|tsv|spreadsheets?|workbooks?)\b/i;
+
+/** Detects multi-line Markdown pipe tables, Excel TSV pastes, or uniform CSV records without matching prose paragraphs. */
+export function hasPastedTableData(text: string): boolean {
+  if (!text || text.length < 36) return false;
+  let pipeLines = 0;
+  let tabLines = 0;
+  const commaBuckets = new Map<number, number>();
+  const lines = text.split(/\r?\n/, 120);
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    if ((line.match(/\|/g)?.length ?? 0) >= 2) pipeLines++;
+    if ((line.match(/\t/g)?.length ?? 0) >= 2) tabLines++;
+    if (pipeLines >= 3 || tabLines >= 3) return true;
+    if (line.length <= 240 && !/[。！？]/.test(line)) {
+      const commas = line.match(/,/g)?.length ?? 0;
+      if (commas >= 3) {
+        const count = (commaBuckets.get(commas) ?? 0) + 1;
+        if (count >= 4) return true;
+        commaBuckets.set(commas, count);
+      }
+    }
+  }
+  return false;
+}
+
 export const routes = {
   article: /博客|文章|草稿|正文|整理笔记|发文|配图|封面|公众号|掘金|csdn|\b(?:blogs?|posts?|articles?|drafts?)\b/i,
   publish: /贴图|小绿书|草稿箱|发布|同步|推送|投递|发到|公众号|掘金|csdn|\b(?:publish|sync|crosspost)\b/i,
@@ -10,14 +38,14 @@ export const routes = {
   presentation: /pptx?|powerpoint|演示文稿|幻灯片|presentation|汇报材料|课件|教学幻灯|\b(?:courseware|lesson slides?|lecture slides?|teaching slides?)\b/i,
   storybook: /绘本|纸剧场|故事书|story[ -]?books?\b|picture[ -]?books?\b/i,
   modeling: /3d|三维|建模|lyraform|sculta|stl|glb/i,
-  document: /3d|三维|建模|lyraform|sculta|stl|glb|python|代码沙箱|文件|文档|下载|导出|网页|网站|表格|附件|\b(?:docx?|word|pdf|xlsx?|html|site|files?|documents?)\b/i,
+  document: /3d|三维|建模|lyraform|sculta|stl|glb|python|代码沙箱|文件|文档|下载|导出|网页|网站|表格|工作簿|数据表|电子表格|附件|\b(?:docx?|word|pdf|xlsx?|xls|excel|csv|tsv|spreadsheets?|workbooks?|html|site|files?|documents?)\b/i,
   audio: /音频|语音|乐谱|录音|歌曲|audio|transcri|music/i,
   research:
     /搜索|查询|最新|检索|查找|核实|核对|调研|研究|热点|热搜|爆款|选题|蹭热点|天气|联网|来源|https?:|search|latest|research|weather|verify/i,
   project: /项目|知识库|分集|伏笔|续作|继续|接着|设定|原稿|第.{1,5}集|project|workspace|resume|continue/i,
   knowledge: /知识|测验|测试题|答题|考我|我答|做题|我保存的|submit_quiz|quiz|knowledge|questions/i,
   memory: /记住|偏好|记忆|忘掉|忘记|以后|remember|memor(y|ies)|prefer|forget/i,
-  workflow: /任务|计划|步骤|分工|并行|调研|研究|流程|\b(?:steps?|tasks?|multistep|research|delegate|migration)\b/i,
+  workflow: /任务|计划|步骤|分工|并行|调研|研究|流程|子智能体|子任务|多智能体|喊.*(?:智能体|agent)|派.*(?:智能体|agent)|\b(?:steps?|tasks?|multistep|research|delegate|migration|sub-?agents?)\b/i,
   integrations: /插件|日历|日程|仓库|mcp|notion|github|gmail|calendar|search/i,
 };
 export type Group = keyof typeof routes;
@@ -67,10 +95,13 @@ export function manifestOf(tool: AgentToolDefinition): ToolManifest {
 export class AgentToolCatalog {
   readonly entries: ToolManifest[];
   private readonly categories: Map<string, Group>;
+  private readonly byName: Map<string, ToolManifest>;
   category(name:string) { return this.categories.get(name) ?? groupOf(name); }
+  produces(name: string): readonly string[] | undefined { return this.byName.get(name)?.produces; }
   constructor(definitions: readonly AgentToolDefinition[]) {
     this.entries = definitions.map(manifestOf).sort((a,b) => a.name.localeCompare(b.name));
     this.categories = new Map(this.entries.map(t=>[t.name,t.category]));
+    this.byName = new Map(this.entries.map(t=>[t.name,t]));
   }
 
   search(query: string) {

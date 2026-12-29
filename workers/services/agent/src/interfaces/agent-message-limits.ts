@@ -1,0 +1,3 @@
+export const MAX_MESSAGE_BYTES = 512 * 1024;
+export const MAX_MESSAGE_LENGTH = 50_000;
+export const MAX_MESSAGE_ATTACHMENTS = 10;

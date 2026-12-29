@@ -5,6 +5,27 @@ function draftRecord(value:unknown): value is Record<string,unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
+// Preserve the full geometry. Cropping before rendering changes curves and image framing.
+function fitDraftElement(raw: unknown, chart: boolean): unknown {
+  if (!draftRecord(raw) || typeof raw.type !== "string") return raw;
+  const item: Record<string, unknown> = raw.shape === undefined && ["rect", "ellipse", "line"].includes(raw.type)
+    ? { ...raw, type: "shape", shape: raw.type } : raw;
+  if (chart) return item;
+  const { x, y, width, height } = item;
+  if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number"
+      || ![x, y, width, height].every(Number.isFinite)) return item;
+  const line = item.type === "shape" && item.shape === "line";
+  const w = line && width === 0 && height >= 1 ? 1 : width;
+  const h = line && height === 0 && width >= 1 ? 1 : height;
+  if (w < 1 || h < 1 || w > 2560 || h > 1440) return item;
+  // A translucent background year is still editable text. Keep the complete string.
+  const watermark = item.type === "text" && typeof item.opacity === "number" && item.opacity < 0.35
+    && typeof item.text === "string" && /^\d{4}$/.test(item.text.trim());
+  const fitted = watermark && typeof item.fontSize === "number" && item.fontSize > 160 && item.fontSize <= 320
+    ? { ...item, fontSize: 160 } : item;
+  return w === width && h === height ? fitted : { ...fitted, width: w, height: h };
+}
+
 // Only new model drafts pass through this adapter. The normal tool schema and
 // the renderer limits still apply to the result. Never alter saved slide edits.
 export function normalizePresentationDraft(value:unknown): unknown {
@@ -13,11 +34,7 @@ export function normalizePresentationDraft(value:unknown): unknown {
     if (!draftRecord(raw)) return raw;
     const slide = {...raw};
     if (Array.isArray(raw.elements) && raw.elements.length <= 200) {
-      slide.elements = raw.elements.map(item => {
-        if (!draftRecord(item) || item.shape !== undefined || typeof item.type !== "string"
-            || !["rect","ellipse","line"].includes(item.type)) return item;
-        return {...item, type:"shape", shape:item.type};
-      });
+      slide.elements = raw.elements.map(item => fitDraftElement(item, Boolean(raw.chart)));
       // A fully typeset cover already includes the model's title and photo.
       // Compiling a second hero template would discard the authored scene.
       if (raw.layout === "hero" && raw.elements.some(e=>draftRecord(e) && e.type==="image")

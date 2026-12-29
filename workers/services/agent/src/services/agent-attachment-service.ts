@@ -1,3 +1,4 @@
+import { MAX_MESSAGE_ATTACHMENTS } from "../interfaces/agent-message-limits.js";
 import type {
   AgentAttachmentModelContext,
   AgentAttachmentRecord,
@@ -11,7 +12,7 @@ import type { AgentDocumentConverter } from "../interfaces/agent-document-conver
 import { AttachmentTextError, canExtractAttachmentText, extractAttachmentText } from "./agent-attachment-text.js";
 
 const MAX_BYTES = 20 * 1024 * 1024;
-/** Prompt budget for extracted attachment text: one long document fits, five cannot flood the context. */
+/** Prompt budget for extracted attachment text: one long document fits, multiple files cannot flood the context. */
 export const MODEL_TEXT_BUDGET = { perFile: 30_000, total: 60_000 };
 const MAX_NAME_LENGTH = 255;
 export const AUDIO_EXTENSIONS = new Set(["mp3", "m4a", "wav", "aac", "ogg", "opus", "flac", "webm"]);
@@ -217,7 +218,7 @@ export class AgentAttachmentService {
   }
 
   async resolveOwned(userId: number, references: unknown[]): Promise<AgentAttachmentReference[]> {
-    if (references.length > 5) throw new AgentAttachmentError("每条消息最多支持5个附件");
+    if (references.length > MAX_MESSAGE_ATTACHMENTS) throw new AgentAttachmentError("每条消息最多支持" + MAX_MESSAGE_ATTACHMENTS + "个附件");
     const ids: number[] = [];
     for (const reference of references) {
       const value = reference && typeof reference === "object" && !Array.isArray(reference)
@@ -240,26 +241,39 @@ export class AgentAttachmentService {
    * that order, so the document the user just uploaded is never starved by an older one.
    * Extraction failures never fail the turn; they are reported so the prompt can say so.
    */
-  async resolveForModel(userId: number, ids: number[], budget = MODEL_TEXT_BUDGET): Promise<AgentModelAttachment[]> {
+  async resolveForModel(userId: number, ids: number[], budget = MODEL_TEXT_BUDGET, overflow?: Map<number, string>): Promise<AgentModelAttachment[]> {
     if (ids.length === 0) return [];
     const rows = await this.repository.findOwnedMany(userId, ids);
     const byId = new Map(rows.map((row) => [row.id, row]));
     if (ids.some((id) => !byId.has(id))) throw new AgentAttachmentError("附件不存在或不属于当前用户", 404);
-    const extracted = await Promise.all(ids.map((id) => this.extractForModel(byId.get(id)!)));
+    // Avoid holding ten 20 MB downloads in the same Worker isolate at once.
+    const extracted: Awaited<ReturnType<AgentAttachmentService["extractForModel"]>>[] = [];
+    for (const id of ids) extracted.push(await this.extractForModel(byId.get(id)!));
     let remaining = budget.total;
     return Promise.all(ids.map(async (id, index) => {
       const row = byId.get(id)!;
       const reference = await this.reference(row, userId);
       const result = extracted[index];
       if (result.kind !== "text") return { ...reference, model: result };
-      const allowance = Math.min(budget.perFile, remaining);
+      let allowance = Math.min(budget.perFile, remaining);
+      if (allowance < result.text.length || (overflow && result.chars > result.text.length)) {
+        if (/[\uD800-\uDBFF]/.test(result.text.charAt(allowance - 1))) allowance--;
+        overflow?.set(id, result.text);
+      }
       if (allowance <= 0) return { ...reference, model: { kind: "file" as const, chars: result.chars, reason: "budget_exhausted" as const } };
       remaining -= Math.min(allowance, result.text.length);
       return {
         ...reference,
-        model: { kind: "text" as const, text: result.text.slice(0, allowance), chars: result.chars, truncated: result.text.length > allowance },
+        model: { kind: "text" as const, text: result.text.slice(0, allowance), chars: result.chars, truncated: result.chars > allowance },
       };
     }));
+  }
+
+  // The initial extraction is capped. Only re-open an owned document if the requested
+  // page or literal search goes beyond that prefix. Never cache full documents in the turn.
+  async readSourceText(userId: number, id: number, signal?: AbortSignal): Promise<string> {
+    const file = await this.readOwnedBytes(userId, id, signal);
+    return (await extractAttachmentText(file.name, file.contentType, file.bytes, Number.MAX_SAFE_INTEGER)).text;
   }
 
   private async extractForModel(row: AgentAttachmentRecord): Promise<
@@ -295,7 +309,7 @@ export class AgentAttachmentService {
   async refreshStoredMany(userId: number, values: unknown[]): Promise<AgentAttachmentReference[][]> {
     const idsByValue = values.map((value) => Array.isArray(value)
       ? value.map((item) => item && typeof item === "object" && !Array.isArray(item)
-        ? positiveId((item as Record<string, unknown>).id) : null).filter((id): id is number => id !== null).slice(0, 5)
+        ? positiveId((item as Record<string, unknown>).id) : null).filter((id): id is number => id !== null).slice(0, MAX_MESSAGE_ATTACHMENTS)
       : []);
     const ids = [...new Set(idsByValue.flat())].slice(0, 500);
     if (ids.length === 0) return values.map(() => []);

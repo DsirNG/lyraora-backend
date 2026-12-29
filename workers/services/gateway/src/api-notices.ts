@@ -84,6 +84,10 @@ Agent 监控地址未全部确认，请核对服务注册表|Some Agent monitori
 下载地址无效|Invalid download URL
 请使用有效的图片素材 ID|Provide a valid image asset ID.
 附件与素材合计最多 10 个，请分批处理|Process attachments and images in batches of up to 10.
+附件、消息原文与素材合计最多 10 个，请分批处理|Process attachments, raw messages, and images in batches of up to 10.
+userMessageInputs 仅支持 latest 或 recent|userMessageInputs only supports latest or recent.
+当前上下文不支持挂载对话消息原文|Raw conversation message mounting is unavailable in this context.
+当前会话没有可挂载的用户消息原文|No raw user message text is available to mount in this conversation.
 图片素材服务未配置|The image service is not configured.
 处理结果上传失败，请核对附件记录后再重试|Output upload failed. Check the attachments before retrying.
 读取原图失败，请稍后重试|Could not load the original image. Try again later.
@@ -116,6 +120,8 @@ Agent 监控地址未全部确认，请核对服务注册表|Some Agent monitori
 诊断查询参数无效|Invalid diagnostic query parameters
 对话不存在|Conversation not found
 对话诊断暂不可用|Conversation diagnostics are temporarily unavailable
+对话列表查询参数无效|Invalid conversation list query parameters
+对话列表暂不可用|The conversation list is temporarily unavailable
 小程序页面路径不合法|Invalid mini program page path
 体验版小程序码自动生成失败，请确认已在管理端配置微信小程序 AppSecret|Failed to generate the trial mini program code. Configure the WeChat mini program AppSecret in admin settings
 核心微信凭据服务尚未配置|The Core WeChat credential service is not configured
@@ -946,6 +952,22 @@ GitHub Actions 触发地址发生重定向，已拒绝转发凭据|The GitHub Ac
 语音识别服务繁忙，请稍后重试|The speech recognition service is busy. Please try again later
 语音转写服务暂不可用|The speech transcription service is temporarily unavailable
 语音转写失败|Speech transcription failed
+腾讯云语音识别接入域名配置无效|Invalid Tencent Cloud ASR endpoint configuration
+腾讯云语音识别接入域名必须是 asr*.tencentcloudapi.com|Tencent Cloud ASR endpoint must match asr*.tencentcloudapi.com
+腾讯云语音识别地域配置无效|Invalid Tencent Cloud ASR region configuration
+腾讯云语音识别引擎类型配置无效|Invalid Tencent Cloud ASR engine configuration
+腾讯云语音识别已启用，但尚未在管理端配置 SecretId 或 SecretKey|Tencent Cloud ASR is enabled, but SecretId or SecretKey is not configured in the admin console
+腾讯云语音识别返回了空响应|Tencent Cloud ASR returned an empty response
+腾讯云语音识别响应过大|Tencent Cloud ASR response is too large
+腾讯云语音识别返回格式无效|Tencent Cloud ASR returned an invalid format
+腾讯云语音识别返回结构无效|Tencent Cloud ASR returned an invalid response structure
+腾讯云语音识别凭据无效，请检查管理端配置|Invalid Tencent Cloud ASR credentials. Check the admin console configuration
+腾讯云语音识别额度已用完或请求过于频繁|Tencent Cloud ASR quota exhausted or requests are too frequent
+音频格式不受支持或无法识别，请重试|Audio format is unsupported or could not be recognized. Please try again
+录音请控制在 60 秒以内|Please keep voice recordings within 60 seconds
+当前录音格式暂不被腾讯云语音识别支持，请刷新页面后重试|This recording format is not supported by Tencent Cloud ASR. Refresh the page and try again
+腾讯云语音识别服务请求超时或网络异常|The Tencent Cloud ASR request timed out or encountered a network error
+当前模型不支持 Ultra，请刷新并重新选择推理档位|The current model does not support Ultra. Refresh and choose another reasoning level
 音频理解模型请求超时或网络异常|The audio understanding request timed out or encountered a network error
 当前模型网关未启用 input_audio 音频理解模型|The current model gateway does not enable an input_audio understanding model
 音频模型凭据无效，请联系管理员|Invalid audio model credentials. Contact an administrator

@@ -233,3 +233,12 @@ test("effort is scoped to the model and the provider API on failover", async () 
   assert.equal(isEffortList(["auto"]),false);
   assert.equal(isEffortList(["max","max"]),false);
 });
+
+test("queue preserves the Agent-only Ultra setting across a worker handoff", async () => {
+  const message = delivery({ ...TURN, deepThinking: "ultra" });
+  const received = [];
+  const runs = turnExecutor({ async executeTurn(...args) { received.push(args[4]); return { ok: true }; } });
+  await runAgentRunBatch({ queue: "dinqor-agent-runs", messages: [message] }, { runs, approvals: approvalExecutor() }, context);
+  assert.deepEqual(received, ["ultra"]);
+  assert.deepEqual(message.state, { acks: 1, retries: 0 });
+});

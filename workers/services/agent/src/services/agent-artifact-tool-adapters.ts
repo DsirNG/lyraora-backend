@@ -6,7 +6,8 @@ import { DOCUMENT_TOOLS } from "./agent-tool-definitions.js";
 export function createArtifactTool(documents: DocumentArtifactService | undefined, userId: number, conversationId: number, runVersion: number): AgentTool {
   let delivery = 0;
   return {
-    definition: () => ({ name: "emit_artifact", description: "创建文件交付产物", parameters: {}, readOnly: false }),
+    definition: () => ({ name: "emit_artifact", description: "创建文件交付产物", parameters: {}, readOnly: false,
+      manifest: { produces: ["docx", "pdf", "csv", "tsv", "html", "svg", "md", "json", "txt", "abc", "musicxml"] } }),
     execute: async (context, input) => {
       context.signal?.throwIfAborted();
       let { artifact } = buildArtifactCard(input, conversationId, runVersion);

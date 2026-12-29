@@ -32,7 +32,7 @@ test('cutover: history remains owner-scoped and never repairs stale runs in drai
     const response=await get('/api/agent/conversations/9',env);
     assert.equal(response.status,200);
     assert.equal((await response.json()).data.conversation.status,'running');
-    assert.equal((await get('/api/agent/conversations/9',env,8)).status,404);
+    assert.equal((await get('/api/agent/conversations/9',env,8)).status,403);
     assert.equal((await worker.fetch(new Request('https://agent.test/api/agent/conversations'),env,ctx)).status,401);
   }
   assert.equal(db.sqlite.prepare('SELECT count(*) n FROM agent_event').get().n,0);
