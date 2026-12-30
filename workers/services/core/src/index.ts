@@ -70,6 +70,7 @@ import { D1BillingMapper } from "./mappers/d1-billing-mapper.js";
 import { WechatCodeExchangeMapper } from "./mappers/wechat-code-exchange-mapper.js";
 import { RedisQrLoginMapper } from "./mappers/redis-qr-login-mapper.js";
 import { WechatLoginQrMapper } from "./mappers/wechat-login-qr-mapper.js";
+import { handleBillStudioRequest } from "./controllers/bill-studio-controller.js";
 import { handleTaskEmail } from "./controllers/task-email.js";
 import { D1TaskEmail } from "./mappers/d1-task-email.js";
 import { TaskEmailService } from "./services/task-email.js";
@@ -180,6 +181,8 @@ interface CoreEnvironment extends ServiceEnvironment, SmsLoginSettings, ConfigCe
   ALIYUN_OSS_REGION?: string;
   ALIYUN_OSS_ACCESS_KEY_ID?: string;
   ALIYUN_OSS_ACCESS_KEY_SECRET?: string;
+  BILL_RENDERER_URL?: string;
+  BILL_RENDERER_TOKEN?: string;
 }
 
 type UserRow = IdentityUser;
@@ -598,6 +601,10 @@ async function handleCoreRequest(
       request, env, billingService, (authRequest) => resolveCurrentUser(authRequest, env, identityAuth),
     );
     if (billing) return billing;
+    const billStudio = await handleBillStudioRequest(
+      request, env, (authRequest) => resolveCurrentUser(authRequest, env, identityAuth),
+    );
+    if (billStudio) return billStudio;
     return null;
   } catch (error) {
     // 这个 catch 覆盖整个请求处理链（含运行时设置解密与计费），降级后只回一句通用文案；

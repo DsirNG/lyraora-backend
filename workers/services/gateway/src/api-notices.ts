@@ -1268,6 +1268,12 @@ layers 版式使用 blocks，不接受 bullets 或 stats|Layers layouts use bloc
 该网站地址已存在，请勿重复添加|This site URL already exists. Do not add it again
 便捷网站记录不存在|Quick link not found
 取号满 2 分钟后才可取消|Orders can only be canceled 2 minutes after number allocation
+账单排版服务暂不可用|The statement layout service is temporarily unavailable
+模板不存在|The template does not exist
+账单预览生成失败，请重试|Failed to generate the statement preview. Please try again
+导出格式不正确|Invalid export format
+账单工坊下载失败，请重试|Statement download failed. Please try again
+账单文件生成失败，积分已退回|Failed to generate the statement file. Points have been refunded
 `.trim().split("\n").map(line => {
   const separator = line.indexOf("|");
   return [line.slice(0, separator), line.slice(separator + 1)];

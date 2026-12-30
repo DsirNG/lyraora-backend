@@ -1019,6 +1019,11 @@ export const ROUTES =
   },
   {
     "method": "GET",
+    "path": "/api/bill-studio/entitlement",
+    "service": "core"
+  },
+  {
+    "method": "GET",
     "path": "/api/blog/media/images/agent",
     "service": "content-automation"
   },
@@ -1180,6 +1185,11 @@ export const ROUTES =
   {
     "method": "GET",
     "path": "/api/admin/users/*/overview",
+    "service": "core"
+  },
+  {
+    "method": "GET",
+    "path": "/api/bill-studio/templates",
     "service": "core"
   },
   {
@@ -1354,6 +1364,11 @@ export const ROUTES =
   },
   {
     "method": "POST",
+    "path": "/api/bill-studio/preview",
+    "service": "core"
+  },
+  {
+    "method": "POST",
     "path": "/api/blog-plans/{id}/trigger",
     "service": "content-automation"
   },
@@ -1406,6 +1421,16 @@ export const ROUTES =
     "method": "GET",
     "path": "/api/agent/skills/tools",
     "service": "agent"
+  },
+  {
+    "method": "POST",
+    "path": "/api/bill-studio/export",
+    "service": "core"
+  },
+  {
+    "method": "POST",
+    "path": "/api/bill-studio/fields",
+    "service": "core"
   },
   {
     "method": "POST",

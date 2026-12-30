@@ -396,6 +396,12 @@ public_get:
     access: public
     identity_mode: none
     note: "公共便捷网站入口目录，仅返回管理员已启用的站点。"
+  - id: bill-studio-templates
+    match: {method: GET, path: /api/bill-studio/templates}
+    owner: billing
+    access: public
+    identity_mode: none
+    note: "账单排版工坊模板清单，仅含 43 套模板元数据，匿名可浏览。"
   - id: agent-config-read
     match: {method: GET, path: /api/agent/config}
     owner: agent
@@ -897,6 +903,22 @@ protected:
   - id: points-prices
     match: {method: GET, path: /api/points/prices}
     owner: billing
+  - id: bill-studio-entitlement
+    match: {method: GET, path: /api/bill-studio/entitlement}
+    owner: billing
+    note: "账单排版工坊当前用户的首单免费状态与积分余额。"
+  - id: bill-studio-fields
+    match: {method: POST, path: /api/bill-studio/fields}
+    owner: billing
+    note: "账单排版工坊读取模板可编辑字段清单。"
+  - id: bill-studio-preview
+    match: {method: POST, path: /api/bill-studio/preview}
+    owner: billing
+    note: "账单排版工坊生成带水印 PNG 预览，免费。"
+  - id: bill-studio-export
+    match: {method: POST, path: /api/bill-studio/export}
+    owner: billing
+    note: "账单排版工坊免水印 PDF/PNG 下载，首单免费之后 5 积分/次，计费与出图在同一后端链路。"
   - id: profile-overview
     match: {method: GET, path: /api/profile/overview}
     owner: profile

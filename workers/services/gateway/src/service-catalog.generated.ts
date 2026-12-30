@@ -20,7 +20,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "gateway",
     "inheritsSharedSettings": false,
-    "publicRouteCount": 432,
+    "publicRouteCount": 437,
     "routePrefixes": [],
     "sampleRoutes": []
   },
@@ -40,7 +40,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "core",
     "inheritsSharedSettings": true,
-    "publicRouteCount": 115,
+    "publicRouteCount": 120,
     "routePrefixes": [
       "/api/admin/billing",
       "/api/admin/cloud-credentials",
@@ -57,6 +57,7 @@ export const SERVICE_CATALOG =
       "/api/admin/wechat-credential",
       "/api/auth",
       "/api/authenticator",
+      "/api/bill-studio",
       "/api/payment-handoffs",
       "/api/points",
       "/api/profile",
