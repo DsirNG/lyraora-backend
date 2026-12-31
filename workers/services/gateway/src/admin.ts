@@ -6,7 +6,8 @@ import type { GatewayClusterEnv } from "./cluster-control.js";
 export default {
   async fetch(request: Request, env: GatewayClusterEnv & { ADMIN_SITE_ORIGIN?: string }, ctx?: WorkerExecutionContextLike) {
     const path = new URL(request.url).pathname;
-    if (!path.startsWith("/api/admin/") && !path.startsWith("/api/auth/") && path !== "/healthz" && path !== "/readyz") {
+    const isAdminUpload = path === "/api/upload" && request.method === "POST";
+    if (!isAdminUpload && !path.startsWith("/api/admin/") && !path.startsWith("/api/auth/") && path !== "/healthz" && path !== "/readyz") {
       return apiError(404, "Route not found");
     }
     const origin = env.ADMIN_SITE_ORIGIN;

@@ -4,6 +4,10 @@ import { handleCloudCredentialImport } from "./controllers/cloud-credential-cont
 import { HttpPhoneCredentialMapper } from "./mappers/http-phone-credential-mapper.js";
 import { CloudCredentialService } from "./services/cloud-credential-service.js";
 import { handleServiceRegistryRequest } from "./controllers/service-registry-controller.js";
+import { handleCursorThemeRequest } from "./controllers/cursor-theme-controller.js";
+import { CursorThemeService, normalizeCursorTier } from "./services/cursor-theme-service.js";
+import { D1CursorThemeMapper } from "./mappers/d1-cursor-theme-mapper.js";
+import { effectiveIdentityTier } from "./services/identity-tier.js";
 import { handleQuickLinksRequest } from "./controllers/quick-links-controller.js";
 import { QuickLinksService } from "./services/quick-links-service.js";
 import { D1QuickLinksMapper } from "./mappers/d1-quick-links-mapper.js";
@@ -25,6 +29,7 @@ import { AdminPointsNotificationMapper } from "./mappers/admin-points-notificati
 import {
   apiError,
   createBusinessService,
+  fetchWithServiceBinding,
   isManagementAuthRoute,
   jsonResponse,
   serviceDiagnosticsResponse,
@@ -334,6 +339,52 @@ async function handleCoreRequest(
     if (runtimeResponse) return runtimeResponse;
     const controlPlaneResponse = await routeControlPlane(request, env, authorizeCoreAdmin);
     if (controlPlaneResponse) return controlPlaneResponse;
+    const cursorResponse = await handleCursorThemeRequest(
+      request,
+      new CursorThemeService(new D1CursorThemeMapper(env.DB)),
+      {
+        authorizeAdmin: authorizeCoreAdmin,
+        resolveOptionalViewer: async () => {
+          if (!request.headers.get("authorization")) return null;
+          const user = await resolveCurrentUser(request, env, identityAuth);
+          if (user instanceof Response) return null;
+          return { userId: user.id, effectiveTier: normalizeCursorTier(effectiveIdentityTier(user)) };
+        },
+        streamPackage: async (packageUrl: string) => {
+          const marker = "/api/public/cursor-packages/";
+          let storedName = "";
+          try {
+            const parsed = new URL(packageUrl);
+            if (parsed.pathname.startsWith(marker)) storedName = decodeURIComponent(parsed.pathname.slice(marker.length));
+          } catch { return apiError(502, "资源下载失败，请稍后重试"); }
+          if (!storedName) {
+            return Response.redirect(packageUrl, 302);
+          }
+          if (!env.PLATFORM_INTEGRATION_SERVICE_URL || !env.PLATFORM_INTEGRATION_SERVICE_TOKEN) {
+            return apiError(503, "资源下载服务尚未配置");
+          }
+          const endpoint = new URL(`/internal/v1/cursor-packages/${encodeURIComponent(storedName)}`, env.PLATFORM_INTEGRATION_SERVICE_URL);
+          const upstream = await fetchWithServiceBinding(env.PLATFORM_INTEGRATION_SERVICE, endpoint, {
+            method: "GET",
+            headers: { "x-dinqor-service-token": env.PLATFORM_INTEGRATION_SERVICE_TOKEN },
+            redirect: "manual",
+            signal: AbortSignal.timeout(300_000),
+          });
+          if (!upstream.ok) {
+            await upstream.body?.cancel();
+            return upstream.status === 404 ? apiError(404, "主题资源包不存在") : apiError(502, "资源下载失败，请稍后重试");
+          }
+          const headers = new Headers();
+          for (const name of ["content-type", "content-length", "content-disposition", "x-content-type-options"]) {
+            const val = upstream.headers.get(name);
+            if (val) headers.set(name, val);
+          }
+          headers.set("cache-control", "private, no-store");
+          return new Response(upstream.body, { status: 200, headers });
+        },
+      },
+    );
+    if (cursorResponse) return cursorResponse;
     const quickLinksResponse = await handleQuickLinksRequest(
       request,
       new QuickLinksService(new D1QuickLinksMapper(env.DB)),

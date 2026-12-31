@@ -129,6 +129,11 @@ export const ROUTES =
   },
   {
     "method": "POST",
+    "path": "/api/admin/cursor-themes/uploads/complete",
+    "service": "platform-integration"
+  },
+  {
+    "method": "POST",
     "path": "/api/admin/runtime-settings/shared/reveal",
     "service": "core"
   },
@@ -259,6 +264,11 @@ export const ROUTES =
   },
   {
     "method": "POST",
+    "path": "/api/admin/cursor-themes/uploads/abort",
+    "service": "platform-integration"
+  },
+  {
+    "method": "POST",
     "path": "/api/admin/feature-model-configs/*/test",
     "service": "core"
   },
@@ -295,6 +305,16 @@ export const ROUTES =
   {
     "method": "GET",
     "path": "/.well-known/oauth-protected-resource",
+    "service": "platform-integration"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/cursor-themes/uploads/init",
+    "service": "platform-integration"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/cursor-themes/uploads/part",
     "service": "platform-integration"
   },
   {
@@ -480,6 +500,11 @@ export const ROUTES =
   {
     "method": "GET",
     "path": "/api/recitations/materials/{materialId}/quizzes",
+    "service": "core"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/cursor-themes/{id}/download",
     "service": "core"
   },
   {
@@ -1038,9 +1063,24 @@ export const ROUTES =
     "service": "content-automation"
   },
   {
+    "method": "GET",
+    "path": "/api/cursor-themes/{id}/download",
+    "service": "core"
+  },
+  {
+    "method": "POST",
+    "path": "/api/cursor-themes/{id}/purchase",
+    "service": "core"
+  },
+  {
     "method": "PATCH",
     "path": "/api/email-reminders/{id}/status",
     "service": "content-automation"
+  },
+  {
+    "method": "GET",
+    "path": "/api/public/cursor-packages/{storedName}",
+    "service": "platform-integration"
   },
   {
     "method": "POST",
@@ -1233,6 +1273,11 @@ export const ROUTES =
     "service": "core"
   },
   {
+    "method": "PUT",
+    "path": "/api/admin/cursor-themes/{id}",
+    "service": "core"
+  },
+  {
     "method": "GET",
     "path": "/api/admin/settings/core/{section}",
     "service": "core"
@@ -1288,6 +1333,11 @@ export const ROUTES =
     "service": "agent"
   },
   {
+    "method": "POST",
+    "path": "/api/cursor-themes/{id}/claim",
+    "service": "core"
+  },
+  {
     "method": "GET",
     "path": "/api/notifications/events",
     "service": "content-automation"
@@ -1306,6 +1356,16 @@ export const ROUTES =
     "method": "GET",
     "path": "/api/virtual-pay/products",
     "service": "payment"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/cursor-themes",
+    "service": "core"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/cursor-themes",
+    "service": "core"
   },
   {
     "method": "POST",
@@ -1859,6 +1919,11 @@ export const ROUTES =
   },
   {
     "method": "GET",
+    "path": "/api/cursor-themes/{id}",
+    "service": "core"
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/domains",
     "service": "content-automation"
   },
@@ -1911,6 +1976,11 @@ export const ROUTES =
     "method": "GET",
     "path": "/api/blog/authors/{handle}",
     "service": "content-automation"
+  },
+  {
+    "method": "GET",
+    "path": "/api/cursor-themes",
+    "service": "core"
   },
   {
     "method": "GET",

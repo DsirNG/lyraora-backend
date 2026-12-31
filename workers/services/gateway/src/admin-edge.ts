@@ -15,7 +15,8 @@ interface AdminEdgeEnv {
 export default {
   async fetch(request: Request, env: AdminEdgeEnv, ctx?: WorkerExecutionContextLike) {
     const path = new URL(request.url).pathname;
-    if (!path.startsWith("/api/admin/") && !path.startsWith("/api/auth/") && path !== "/healthz" && path !== "/readyz") {
+    const isAdminUpload = path === "/api/upload" && request.method === "POST";
+    if (!isAdminUpload && !path.startsWith("/api/admin/") && !path.startsWith("/api/auth/") && path !== "/healthz" && path !== "/readyz") {
       return apiError(404, "Route not found");
     }
     try {

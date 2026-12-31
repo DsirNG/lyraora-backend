@@ -27,6 +27,16 @@ const routeToService = {
   "admin-put-admin-virtual-pay-settings": "payment",
 };
 const workersOwnedRoutes = [
+  { method: "GET", path: "/api/cursor-themes", service: "core" },
+  { method: "GET", path: "/api/cursor-themes/{id}", service: "core" },
+  { method: "GET", path: "/api/cursor-themes/{id}/download", service: "core" },
+  { method: "POST", path: "/api/cursor-themes/{id}/claim", service: "core" },
+  { method: "POST", path: "/api/cursor-themes/{id}/purchase", service: "core" },
+  ...["GET", "POST"].map(method => ({ method, path: "/api/admin/cursor-themes", service: "core" })),
+  { method: "PUT", path: "/api/admin/cursor-themes/{id}", service: "core" },
+  { method: "GET", path: "/api/admin/cursor-themes/{id}/download", service: "core" },
+  ...["init", "part", "complete", "abort"].map(action => ({ method: "POST", path: `/api/admin/cursor-themes/uploads/${action}`, service: "platform-integration" })),
+  { method: "GET", path: "/api/public/cursor-packages/{storedName}", service: "platform-integration" },
   { method: "POST", path: "/api/agent/models/export", service: "agent" },
   { method: "POST", path: "/api/agent/speech/transcribe", service: "agent" },
   { method: "GET", path: "/api/agent/projects", service: "agent" },

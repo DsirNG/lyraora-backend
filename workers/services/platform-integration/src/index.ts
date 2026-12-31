@@ -24,6 +24,7 @@ import { handlePlatformCredentialRequest } from "./controllers/platform-credenti
 import { handleMcpOAuthRequest } from "./controllers/mcp-oauth-controller.js";
 import { handleMcpTransportRequest } from "./controllers/mcp-transport-controller.js";
 import { handlePlatformFileRequest, handlePublicPlatformImageRequest } from "./controllers/platform-file-controller.js";
+import { handleAdminCursorPackageUploadRequest, handleInternalCursorPackageRequest, handlePublicCursorPackageRequest } from "./controllers/cursor-package-controller.js";
 import { handleJuejinCatalogRequest } from "./controllers/juejin-catalog-controller.js";
 import { handleJuejinPublicationRequest } from "./controllers/juejin-publication-controller.js";
 import { handleVerificationMailRequest } from "./controllers/verification-mail-controller.js";
@@ -151,8 +152,13 @@ const platformWorker = createBusinessService<PlatformEnvironment>("platform-inte
     ));
   if (connection) return connection;
 
+  const fileRepo = new D1PlatformFileMapper(env.DB);
+  const internalCursorPackage = await handleInternalCursorPackageRequest(request, env, fileRepo);
+  if (internalCursorPackage) return internalCursorPackage;
+  const cursorUpload = await handleAdminCursorPackageUploadRequest(request, env, fileRepo);
+  if (cursorUpload) return cursorUpload;
   const fileService = new PlatformFileService(
-    new D1PlatformFileMapper(env.DB),
+    fileRepo,
     new AliyunPlatformFileStorageMapper(env),
     { accessUrl: env.PLATFORM_FILE_ACCESS_URL },
   );
@@ -217,8 +223,11 @@ const platformWorker = createBusinessService<PlatformEnvironment>("platform-inte
     console.error("platform-integration runtime settings resolution failed", error instanceof Error ? error.message : "unknown error");
     return apiError(503, "Runtime settings are unavailable");
   }
+  const fileRepo = new D1PlatformFileMapper(env.DB);
+  const cursorPackage = await handlePublicCursorPackageRequest(request, env, fileRepo);
+  if (cursorPackage) return cursorPackage;
   const fileService = new PlatformFileService(
-    new D1PlatformFileMapper(env.DB),
+    fileRepo,
     new AliyunPlatformFileStorageMapper(env),
   );
   return handlePublicPlatformImageRequest(request, fileService);

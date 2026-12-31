@@ -20,7 +20,7 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "gateway",
     "inheritsSharedSettings": false,
-    "publicRouteCount": 437,
+    "publicRouteCount": 451,
     "routePrefixes": [],
     "sampleRoutes": []
   },
@@ -40,10 +40,11 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "core",
     "inheritsSharedSettings": true,
-    "publicRouteCount": 120,
+    "publicRouteCount": 129,
     "routePrefixes": [
       "/api/admin/billing",
       "/api/admin/cloud-credentials",
+      "/api/admin/cursor-themes",
       "/api/admin/feature-model-configs",
       "/api/admin/model-providers",
       "/api/admin/notifications",
@@ -58,6 +59,7 @@ export const SERVICE_CATALOG =
       "/api/auth",
       "/api/authenticator",
       "/api/bill-studio",
+      "/api/cursor-themes",
       "/api/payment-handoffs",
       "/api/points",
       "/api/profile",
@@ -301,9 +303,10 @@ export const SERVICE_CATALOG =
     "supportsRuntimeSettings": true,
     "configOwner": "platform-integration",
     "inheritsSharedSettings": true,
-    "publicRouteCount": 72,
+    "publicRouteCount": 77,
     "routePrefixes": [
       "/.well-known",
+      "/api/admin/cursor-themes",
       "/api/admin/mail",
       "/api/admin/miniprogram-release",
       "/api/admin/runtime-settings",
@@ -358,16 +361,16 @@ export const SERVICE_CATALOG =
         "path": "/api/publishing/juejin/authorization/start"
       },
       {
+        "method": "POST",
+        "path": "/api/admin/cursor-themes/uploads/complete"
+      },
+      {
         "method": "GET",
         "path": "/api/admin/settings/platform-integration/{section}"
       },
       {
         "method": "PUT",
         "path": "/api/admin/settings/platform-integration/{section}"
-      },
-      {
-        "method": "POST",
-        "path": "/api/publishing/csdn/authorization/cancel"
       }
     ]
   },

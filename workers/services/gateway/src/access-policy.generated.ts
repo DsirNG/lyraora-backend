@@ -518,6 +518,39 @@ export const ACCESS_POLICY =
   ],
   "public_get": [
     {
+      "id": "cursor-themes-list",
+      "match": {
+        "method": "GET",
+        "path": "/api/cursor-themes"
+      },
+      "owner": "core",
+      "access": "public",
+      "identity_mode": "optional",
+      "note": "桌面光标主题目录，登录态下返回个人已领取/购买状态及当月各档位领取数量。"
+    },
+    {
+      "id": "cursor-themes-detail",
+      "match": {
+        "method": "GET",
+        "path_pattern": "/api/cursor-themes/*"
+      },
+      "owner": "core",
+      "access": "public",
+      "identity_mode": "optional",
+      "note": "桌面光标主题详情及授权下载入口，未发布主题返回 404。"
+    },
+    {
+      "id": "cursor-themes-download",
+      "match": {
+        "method": "GET",
+        "path_pattern": "/api/cursor-themes/*/download"
+      },
+      "owner": "core",
+      "access": "public",
+      "identity_mode": "optional",
+      "note": "光标主题授权下载接口；纯免费主题匿名可下，受限主题由 Core 校验登录与永久权益。"
+    },
+    {
       "id": "quick-links-list",
       "match": {
         "method": "GET",
@@ -599,6 +632,17 @@ export const ACCESS_POLICY =
       "owner": "integration",
       "access": "public",
       "identity_mode": "none"
+    },
+    {
+      "id": "cursor-package-public-download",
+      "match": {
+        "method": "GET",
+        "path_prefix": "/api/public/cursor-packages/"
+      },
+      "owner": "integration",
+      "access": "public",
+      "identity_mode": "none",
+      "note": "桌面光标预览图公开流式下载；ZIP 主题包须经 Core 授权下载接口获取。"
     },
     {
       "id": "blog-posts-list",
@@ -971,6 +1015,24 @@ export const ACCESS_POLICY =
     }
   ],
   "protected": [
+    {
+      "id": "cursor-themes-claim",
+      "match": {
+        "method": "POST",
+        "path_pattern": "/api/cursor-themes/*/claim"
+      },
+      "owner": "core",
+      "note": "登录用户按最低会员档位或限时免费活动永久领取光标主题。"
+    },
+    {
+      "id": "cursor-themes-purchase",
+      "match": {
+        "method": "POST",
+        "path_pattern": "/api/cursor-themes/*/purchase"
+      },
+      "owner": "core",
+      "note": "登录用户消耗积分永久购买光标主题。"
+    },
     {
       "id": "payment-handoff-create",
       "match": {

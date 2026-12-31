@@ -1274,6 +1274,16 @@ layers 版式使用 blocks，不接受 bullets 或 stats|Layers layouts use bloc
 导出格式不正确|Invalid export format
 账单工坊下载失败，请重试|Statement download failed. Please try again
 账单文件生成失败，积分已退回|Failed to generate the statement file. Points have been refunded
+光标主题不存在|The cursor theme does not exist
+资源地址必须为无账号密码的 HTTPS 地址|The resource URL must be an HTTPS address without credentials
+光标主题不存在或已下架|The cursor theme does not exist or has been delisted
+主题 ID 只能使用小写英文、数字、下划线和短横线|The theme ID may only contain lowercase letters, digits, underscores and hyphens
+主题状态格式不正确|Invalid theme status format
+排序值格式不正确|Invalid sort value format
+资源包 SHA-256 必须为 64 位十六进制|The resource package SHA-256 must be 64 hexadecimal characters
+版本格式应为 1.0.0|The version format must be 1.0.0
+主题已被其他管理员修改，请刷新后重试|The theme was modified by another administrator. Refresh and try again
+主题已存在或已被修改，请刷新后重试|The theme already exists or was modified. Refresh and try again
 `.trim().split("\n").map(line => {
   const separator = line.indexOf("|");
   return [line.slice(0, separator), line.slice(separator + 1)];
