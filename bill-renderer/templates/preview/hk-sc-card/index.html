@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<base href="./">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Standard Chartered Credit Card Statement (2026 08 10)</title>
+<style>
+  @font-face{font-family:'KLib';src:url(assets/fonts/LiberationSans-Regular.ttf);font-weight:400;}
+  @font-face{font-family:'KLib';src:url(assets/fonts/LiberationSans-Bold.ttf);font-weight:700;}
+  html,body{margin:0;background:#8a8f99;font-family:'KLib',Arial,Helvetica,sans-serif;}
+  #toolbar{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+    padding:8px 12px;background:#1f2430;color:#fff;font-size:14px}
+  #toolbar button,#toolbar select{font:inherit;padding:5px 10px;border-radius:4px;border:1px solid #556;background:#2c3445;color:#fff;cursor:pointer}
+  #toolbar button.on{background:#1b7fc4}
+  #toolbar button.primary{background:#1b7fc4}
+  #toolbar button.danger{background:#8e2b2b}
+  #toolbar label{display:flex;align-items:center;gap:6px}
+  #status{margin-left:auto;opacity:.85}
+  #wrap{position:relative;margin:0 auto;}
+  #stage{position:absolute;left:0;top:0;width:1653px;transform-origin:0 0;padding:30px 0;display:flex;flex-direction:column;gap:30px;align-items:center;}
+  .pg{position:relative;width:1653px;height:2337px;background:#fff;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,.35);color:#111;flex:none;}
+  .pg .bg{position:absolute;left:0;top:0;width:1653px;height:2337px;display:block;}
+  .pg .tl{position:absolute;left:0;top:0;width:1653px;height:2337px;}
+  .t{position:absolute;margin:0;padding:0;line-height:1;white-space:pre;color:#111;outline:none;}
+  .t:focus{outline:none;background:rgba(255,235,120,.25);}
+  .lk{color:#c00;}
+  .pg .ref{position:absolute;left:0;top:0;width:1653px;height:2337px;pointer-events:none;display:none;opacity:var(--op,.5);}
+  body.show-ref .pg .ref{display:block;}
+  body.exporting #toolbar,body.exporting .ref{display:none!important;}
+  body.exporting #stage{transform:none!important;}
+  body.exporting .pg{box-shadow:none;}
+</style>
+<script src="vendor/html2canvas.min.js"></script>
+</head><body>
+<div id="toolbar">
+  <button id="editBtn" class="on">编辑文字：开</button>
+  <button id="refBtn">对照原图：关</button>
+  <label>透明度 <input id="refOp" type="range" min="5" max="100" value="50"></label>
+  <label>导出倍率
+    <select id="res">
+      <option value="1">1x</option>
+      <option value="2">2x</option>
+      <option value="3" selected>3x</option>
+    </select>
+  </label>
+  <button id="pngBtn" class="primary">导出 PNG（一页）</button>
+  <button id="pdfBtn" class="primary">下载 PDF（一页）</button>
+  <button id="zipBtn" class="primary">下载 ZIP（一页打包）</button>
+  <button id="resetBtn" class="danger">重置</button>
+  <span id="status"></span>
+</div>
+<div id="wrap">
+  <div id="stage">
+<div class="pg sheet" data-n="1"><img class="bg" src="assets/clean1.png" alt=""><img class="ref" src="assets/page1.png" alt=""><div class="tl">
+<div class="t" style="left:98.0px;top:177.2px;font-size:30.35px;color:#111"><span style="font-weight:700">credit card statement</span></div>
+<div class="t" style="left:1355.0px;top:218.3px;font-size:23.34px;color:#111"><span style="font-weight:700">REPAYMENT SLIP</span></div>
+<div class="t" style="left:98.0px;top:244.5px;font-size:34.65px;color:#111"><span style="font-weight:700">SAN ZHANG</span></div>
+<div class="t" style="left:1392.0px;top:259.9px;font-size:19.78px;color:#111"><span style="font-weight:400">: 2026</span></div>
+<div class="t" style="left:1486.0px;top:260.9px;font-size:19.37px;color:#111"><span style="font-weight:400">Page :</span></div>
+<div class="t" style="left:1059.0px;top:272.8px;font-size:20.32px;color:#111"><span style="font-weight:400">: 2026 08 05</span></div>
+<div class="t" style="left:850.0px;top:273.7px;font-size:20.60px;color:#111"><span style="font-weight:400">Payment Due Date</span></div>
+<div class="t" style="left:1204.0px;top:272.7px;font-size:20.58px;color:#111"><span style="font-weight:400">Statement Date</span></div>
+<div class="t" style="left:99.0px;top:275.6px;font-size:21.56px;color:#111"><span style="font-weight:400">ROOM 2005</span></div>
+<div class="t" style="left:1394.0px;top:285.8px;font-size:19.98px;color:#111"><span style="font-weight:400">08 10</span></div>
+<div class="t" style="left:1490.0px;top:285.9px;font-size:19.59px;color:#111"><span style="font-weight:400">1 of 3</span></div>
+<div class="t" style="left:99.0px;top:304.5px;font-size:21.90px;color:#111"><span style="font-weight:400">HUNG TSUI HOUSE</span></div>
+<div class="t" style="left:98.0px;top:333.5px;font-size:21.97px;color:#111"><span style="font-weight:400">CHOI HUNG ESTATE</span></div>
+<div class="t" style="left:1294.0px;top:338.7px;font-size:20.61px;color:#111"><span style="font-weight:400">Min. Payment</span></div>
+<div class="t" style="left:1462.0px;top:339.8px;font-size:20.27px;color:#111"><span style="font-weight:400">Payment</span></div>
+<div class="t" style="left:1115.0px;top:351.8px;font-size:20.37px;color:#111"><span style="font-weight:400">New Balance</span></div>
+<div class="t" style="left:895.0px;top:351.7px;font-size:20.65px;color:#111"><span style="font-weight:400">Card Account</span></div>
+<div class="t" style="left:99.0px;top:363.8px;font-size:20.05px;color:#111"><span style="font-weight:400">KLN</span></div>
+<div class="t" style="left:1339.0px;top:366.0px;font-size:19.08px;color:#111"><span style="font-weight:400">Due</span></div>
+<div class="t" style="left:1480.0px;top:365.0px;font-size:18.89px;color:#111"><span style="font-weight:400">Encl.</span></div>
+<div class="t" style="left:1306.0px;top:405.7px;font-size:20.54px;color:#111"><span style="font-weight:400">HKD 7,630.00</span></div>
+<div class="t" style="left:843.0px;top:405.8px;font-size:20.40px;color:#111"><span style="font-weight:400">MC EXECUTIVE</span></div>
+<div class="t" style="left:1113.0px;top:405.8px;font-size:20.47px;color:#111"><span style="font-weight:400">HKD 19,742.74</span></div>
+<div class="t" style="left:843.0px;top:432.8px;font-size:20.07px;color:#111"><span style="font-weight:400">PLATINUM</span></div>
+<div class="t" style="left:842.0px;top:457.7px;font-size:20.61px;color:#111"><span style="font-weight:400">5533-9812-3149-3995</span></div>
+<div class="t" style="left:842.0px;top:497.8px;font-size:20.17px;color:#111"><span style="font-weight:700">HKD Total</span></div>
+<div class="t" style="left:1355.0px;top:497.7px;font-size:20.55px;color:#111"><span style="font-weight:700">7,630.00</span></div>
+<div class="t" style="left:1162.0px;top:497.7px;font-size:20.68px;color:#111"><span style="font-weight:700">19,742.74</span></div>
+<div class="t" style="left:1214.0px;top:538.8px;font-size:20.04px;color:#111"><span style="font-weight:700">0.00</span></div>
+<div class="t" style="left:1396.0px;top:538.8px;font-size:20.04px;color:#111"><span style="font-weight:700">0.00</span></div>
+<div class="t" style="left:842.0px;top:538.8px;font-size:20.27px;color:#111"><span style="font-weight:700">CNY Total</span></div>
+<div class="t" style="left:1428.0px;top:612.6px;font-size:21.69px;color:#111"><span style="font-weight:400">Page : 1 of 3</span></div>
+<div class="t" style="left:103.0px;top:612.5px;font-size:21.98px;color:#111"><span style="font-weight:400">Payment Due Date : 2026 08 05</span></div>
+<div class="t" style="left:685.0px;top:612.5px;font-size:22.13px;color:#111"><span style="font-weight:400">Statement Date : 2026 08 10</span></div>
+<div class="t" style="left:95.0px;top:669.0px;font-size:24.92px;color:#111"><span style="font-weight:700">YOUR CARD ACTIVITIES</span></div>
+<div class="t" style="left:206.0px;top:727.7px;font-size:20.76px;color:#111"><span style="font-weight:700">Approved Credit Limit</span></div>
+<div class="t" style="left:685.0px;top:727.7px;font-size:20.71px;color:#111"><span style="font-weight:700">Available Credit Limit</span></div>
+<div class="t" style="left:254.0px;top:768.7px;font-size:20.49px;color:#111"><span style="font-weight:400">HKD 417,000</span></div>
+<div class="t" style="left:729.0px;top:768.7px;font-size:20.49px;color:#111"><span style="font-weight:400">HKD 397,257</span></div>
+<div class="t" style="left:139.0px;top:831.7px;font-size:20.63px;color:#111"><span style="font-weight:700">Previous Balance</span></div>
+<div class="t" style="left:408.0px;top:832.8px;font-size:20.43px;color:#111"><span style="font-weight:700">- Payments</span></div>
+<div class="t" style="left:975.0px;top:831.7px;font-size:20.61px;color:#111"><span style="font-weight:700">+ Cash Advance</span></div>
+<div class="t" style="left:1205.0px;top:831.7px;font-size:20.56px;color:#111"><span style="font-weight:700">+ Charges</span></div>
+<div class="t" style="left:602.0px;top:831.8px;font-size:20.46px;color:#111"><span style="font-weight:700">- Credits</span></div>
+<div class="t" style="left:764.0px;top:831.7px;font-size:20.61px;color:#111"><span style="font-weight:700">+ Purchases</span></div>
+<div class="t" style="left:1374.0px;top:831.7px;font-size:20.62px;color:#111"><span style="font-weight:700">= New Balance</span></div>
+<div class="t" style="left:600.0px;top:872.8px;font-size:20.30px;color:#111"><span style="font-weight:400">HKD 0.00</span></div>
+<div class="t" style="left:990.0px;top:872.7px;font-size:20.54px;color:#111"><span style="font-weight:400">HKD 6,304.04</span></div>
+<div class="t" style="left:1212.0px;top:872.8px;font-size:20.30px;color:#111"><span style="font-weight:400">HKD 0.00</span></div>
+<div class="t" style="left:393.0px;top:872.8px;font-size:20.47px;color:#111"><span style="font-weight:400">HKD 12,742.74</span></div>
+<div class="t" style="left:156.0px;top:872.8px;font-size:20.33px;color:#111"><span style="font-weight:400">HKD 12,742.74</span></div>
+<div class="t" style="left:756.0px;top:872.8px;font-size:20.47px;color:#111"><span style="font-weight:400">HKD 13,438.70</span></div>
+<div class="t" style="left:1377.0px;top:872.8px;font-size:20.47px;color:#111"><span style="font-weight:400">HKD 19,742.74</span></div>
+<div class="t" style="left:977.0px;top:928.3px;font-size:23.34px;color:#111"><span style="font-weight:700">5533-9812-3149-8995</span></div>
+<div class="t" style="left:96.0px;top:928.3px;font-size:23.31px;color:#111"><span style="font-weight:700">MC EXECUTIVE PLATINUM</span></div>
+<div class="t" style="left:1248.0px;top:973.7px;font-size:20.50px;color:#111"><span style="font-weight:700">Currency</span></div>
+<div class="t" style="left:108.0px;top:987.8px;font-size:20.30px;color:#111"><span style="font-weight:700">Date</span></div>
+<div class="t" style="left:911.0px;top:986.7px;font-size:20.79px;color:#111"><span style="font-weight:700">Transaction Reference</span></div>
+<div class="t" style="left:1418.0px;top:987.7px;font-size:20.70px;color:#111"><span style="font-weight:700">HKD Amount</span></div>
+<div class="t" style="left:254.0px;top:986.7px;font-size:20.54px;color:#111"><span style="font-weight:700">Description</span></div>
+<div class="t" style="left:1248.0px;top:1000.7px;font-size:20.65px;color:#111"><span style="font-weight:700">Amount</span></div>
+<div class="t" style="left:254.0px;top:1042.7px;font-size:20.81px;color:#111"><span style="font-weight:700">BALANCE FROM PREVIOUS STATEMENT</span></div>
+<div class="t" style="left:1454.0px;top:1042.7px;font-size:20.68px;color:#111"><span style="font-weight:700">12,742.74</span></div>
+<div class="t" style="left:144.0px;top:1081.7px;font-size:20.59px;color:#111"><span style="font-weight:400">07 11</span></div>
+<div class="t" style="left:1483.0px;top:1081.8px;font-size:20.27px;color:#111"><span style="font-weight:400">228.00</span></div>
+<div class="t" style="left:255.0px;top:1081.7px;font-size:20.70px;color:#111"><span style="font-weight:400">HUTCHISON TELECOM 3CHONG KONG HK</span></div>
+<div class="t" style="left:912.0px;top:1081.7px;font-size:20.84px;color:#111"><span style="font-weight:400">75447421192400448455296</span></div>
+<div class="t" style="left:1483.0px;top:1119.8px;font-size:20.27px;color:#111"><span style="font-weight:400">500.00</span></div>
+<div class="t" style="left:254.0px;top:1119.7px;font-size:20.76px;color:#111"><span style="font-weight:400">OCTOPUS ADD VALUE VIA CC 67548953</span></div>
+<div class="t" style="left:912.0px;top:1119.7px;font-size:20.84px;color:#111"><span style="font-weight:400">05400341193001020951552</span></div>
+<div class="t" style="left:144.0px;top:1158.8px;font-size:19.98px;color:#111"><span style="font-weight:400">07 15</span></div>
+<div class="t" style="left:1483.0px;top:1158.8px;font-size:20.27px;color:#111"><span style="font-weight:400">500.00</span></div>
+<div class="t" style="left:254.0px;top:1158.7px;font-size:20.76px;color:#111"><span style="font-weight:400">OCTOPUS ADD VALUE VIA CC 67548953</span></div>
+<div class="t" style="left:912.0px;top:1158.7px;font-size:20.84px;color:#111"><span style="font-weight:400">05400341197001020328377</span></div>
+<div class="t" style="left:1507.0px;top:1196.9px;font-size:19.53px;color:#111"><span style="font-weight:400">8.08</span></div>
+<div class="t" style="left:144.0px;top:1196.8px;font-size:19.98px;color:#111"><span style="font-weight:400">07 21</span></div>
+<div class="t" style="left:253.0px;top:1196.7px;font-size:20.86px;color:#111"><span style="font-weight:400">APPLE.COM/BILL 85221120099 IE</span></div>
+<div class="t" style="left:912.0px;top:1196.7px;font-size:20.72px;color:#111"><span style="font-weight:400">55207591202200318199341</span></div>
+<div class="t" style="left:255.0px;top:1223.9px;font-size:19.27px;color:#4a4a4a"><span style="font-weight:400">REMARKS (85221120099)</span></div>
+<div class="t" style="left:144.0px;top:1261.8px;font-size:19.98px;color:#111"><span style="font-weight:400">07 22</span></div>
+<div class="t" style="left:1483.0px;top:1261.8px;font-size:20.27px;color:#111"><span style="font-weight:400">500.00</span></div>
+<div class="t" style="left:254.0px;top:1261.7px;font-size:20.76px;color:#111"><span style="font-weight:400">OCTOPUS ADD VALUE VIA CC 67548953</span></div>
+<div class="t" style="left:912.0px;top:1261.7px;font-size:20.72px;color:#111"><span style="font-weight:400">05400341204001020295346</span></div>
+<div class="t" style="left:144.0px;top:1299.8px;font-size:19.98px;color:#111"><span style="font-weight:400">07 25</span></div>
+<div class="t" style="left:1483.0px;top:1299.8px;font-size:20.27px;color:#111"><span style="font-weight:400">500.00</span></div>
+<div class="t" style="left:254.0px;top:1299.7px;font-size:20.76px;color:#111"><span style="font-weight:400">OCTOPUS ADD VALUE VIA CC 67548953</span></div>
+<div class="t" style="left:912.0px;top:1299.7px;font-size:20.72px;color:#111"><span style="font-weight:400">05400341207001020877058</span></div>
+<div class="t" style="left:1467.0px;top:1338.8px;font-size:20.04px;color:#111"><span style="font-weight:400">1,202.62</span></div>
+<div class="t" style="left:144.0px;top:1338.8px;font-size:19.98px;color:#111"><span style="font-weight:400">07 27</span></div>
+<div class="t" style="left:254.0px;top:1338.8px;font-size:20.31px;color:#111"><span style="font-weight:400">01 INSURANCE AC* 270320 FEE</span></div>
+<div class="t" style="left:1466.0px;top:1364.8px;font-size:20.30px;color:#111"><span style="font-weight:400">6,304.04</span></div>
+<div class="t" style="left:254.0px;top:1364.8px;font-size:20.37px;color:#111"><span style="font-weight:400">01 INSURANCE AC* 270320#17/60</span></div>
+<div class="t" style="left:1483.0px;top:1402.8px;font-size:20.27px;color:#111"><span style="font-weight:400">500.00</span></div>
+<div class="t" style="left:254.0px;top:1402.7px;font-size:20.76px;color:#111"><span style="font-weight:400">OCTOPUS ADD VALUE VIA CC 67548953</span></div>
+<div class="t" style="left:912.0px;top:1402.7px;font-size:20.72px;color:#111"><span style="font-weight:400">05400341209001020324703</span></div>
+<div class="t" style="left:1483.0px;top:1441.8px;font-size:20.27px;color:#111"><span style="font-weight:400">500.00</span></div>
+<div class="t" style="left:144.0px;top:1441.8px;font-size:19.98px;color:#111"><span style="font-weight:400">07 31</span></div>
+<div class="t" style="left:254.0px;top:1441.7px;font-size:20.76px;color:#111"><span style="font-weight:400">OCTOPUS ADD VALUE VIA CC 67548953</span></div>
+<div class="t" style="left:912.0px;top:1441.7px;font-size:20.72px;color:#111"><span style="font-weight:400">05400341214001020841030</span></div>
+<div class="t" style="left:1466.0px;top:1479.8px;font-size:20.30px;color:#111"><span style="font-weight:400">8,500.00</span></div>
+<div class="t" style="left:144.0px;top:1479.8px;font-size:19.98px;color:#111"><span style="font-weight:400">08 01</span></div>
+<div class="t" style="left:255.0px;top:1479.7px;font-size:20.69px;color:#111"><span style="font-weight:400">HIPRC TAX OFFICE HONG KONG HK</span></div>
+<div class="t" style="left:912.0px;top:1479.7px;font-size:20.72px;color:#111"><span style="font-weight:400">75447421213300819410018</span></div>
+<div class="t" style="left:144.0px;top:1518.8px;font-size:19.98px;color:#111"><span style="font-weight:400">08 06</span></div>
+<div class="t" style="left:1425.0px;top:1518.8px;font-size:20.36px;color:#111"><span style="font-weight:400">12,742.74CR</span></div>
+<div class="t" style="left:255.0px;top:1518.7px;font-size:20.52px;color:#111"><span style="font-weight:400">PAYMENT - THANK YOU</span></div>
+<div class="t" style="left:144.0px;top:1556.8px;font-size:19.98px;color:#111"><span style="font-weight:400">08 09</span></div>
+<div class="t" style="left:1483.0px;top:1556.8px;font-size:20.27px;color:#111"><span style="font-weight:400">500.00</span></div>
+<div class="t" style="left:254.0px;top:1556.7px;font-size:20.76px;color:#111"><span style="font-weight:400">OCTOPUS ADD VALUE VIA CC 67548953</span></div>
+<div class="t" style="left:912.0px;top:1556.7px;font-size:20.72px;color:#111"><span style="font-weight:400">05400341222001020218379</span></div>
+<div class="t" style="left:254.0px;top:1583.9px;font-size:19.35px;color:#4a4a4a"><span style="font-weight:400">*2 -Includes Cash Rebate/Points earned/adjusted this period from:</span></div>
+<div class="t" style="left:255.0px;top:1611.0px;font-size:19.21px;color:#4a4a4a"><span style="font-weight:400">Bank: 0% | Card: 1%</span></div>
+<div class="t" style="left:254.0px;top:1649.7px;font-size:20.53px;color:#111"><span style="font-weight:700">NEW BALANCE</span></div>
+<div class="t" style="left:1454.0px;top:1649.7px;font-size:20.68px;color:#111"><span style="font-weight:700">19,742.74</span></div>
+<div class="t" style="left:1466.0px;top:1688.8px;font-size:20.30px;color:#111"><span style="font-weight:700">7,630.00</span></div>
+<div class="t" style="left:254.0px;top:1689.7px;font-size:20.69px;color:#111"><span style="font-weight:700">MINIMUM PAYMENT DUE</span></div>
+<div class="t" style="left:1454.0px;top:1726.7px;font-size:20.68px;color:#111"><span style="font-weight:700">19,742.74</span></div>
+<div class="t" style="left:254.0px;top:1726.7px;font-size:20.81px;color:#111"><span style="font-weight:700">DIRECT DEBIT AMOUNT</span></div>
+<div class="t" style="left:96.0px;top:1792.1px;font-size:18.00px;color:#111"><span style="font-weight:400">Please examine your statement immediately. Contents of this statement will be considered correct if no error is reported within 60 days from the Statement Date.</span></div>
+<div class="t" style="left:95.0px;top:1813.1px;font-size:17.99px;color:#111"><span style="font-weight:400">See overleaf for important information regarding fees, charges and appropriation of payment.</span></div>
+</div></div>
+  </div>
+</div>
+<script>
+const W = 1653, H = 2337;
+const STORAGE_KEY = 'zdxt_hk_sc_card_state_20261107_v1';
+const KEY = STORAGE_KEY, VER = 1;
+const $ = id => document.getElementById(id);
+const stage = $('stage'), wrap = $('wrap'), status = $('status');
+const pages = [...document.querySelectorAll('.pg')];
+
+// ---- state: save/restore edited text layers
+function save() {
+  const data = {ver: VER, layers: pages.map(p => p.querySelector('.tl').innerHTML)};
+  localStorage.setItem(KEY, JSON.stringify(data));
+  status.textContent = '已自动保存';
+}
+function restore() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
+  if (!s || s.ver !== VER || !Array.isArray(s.layers)) return;
+  pages.forEach((p, i) => { if (s.layers[i] != null) p.querySelector('.tl').innerHTML = s.layers[i]; });
+}
+let saveTimer = null;
+stage.addEventListener('input', () => { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); });
+restore();
+
+// ---- editing / overlay toggles
+function setEditable(on) {
+  document.querySelectorAll('.t').forEach(el => el.contentEditable = on ? 'true' : 'false');
+  $('editBtn').classList.toggle('on', on);
+  $('editBtn').textContent = '编辑文字：' + (on ? '开' : '关');
+}
+setEditable(true);
+$('editBtn').onclick = () => setEditable($('editBtn').textContent.endsWith('关'));
+
+$('refBtn').onclick = () => {
+  const on = !document.body.classList.contains('show-ref');
+  document.body.classList.toggle('show-ref', on);
+  $('refBtn').classList.toggle('on', on);
+  $('refBtn').textContent = '对照原图：' + (on ? '开' : '关');
+};
+function setOp(v) { document.documentElement.style.setProperty('--op', v / 100); }
+setOp($('refOp').value);
+$('refOp').oninput = () => setOp($('refOp').value);
+
+// ---- fit-to-window scaling (capture always renders at 100%)
+function fit() {
+  const s = Math.min(1, (innerWidth - 24) / W);
+  stage.style.transform = `scale(${s})`;
+  wrap.style.width = (W * s) + 'px';
+  wrap.style.height = (stage.offsetHeight * s) + 'px';
+}
+addEventListener('resize', fit);
+fit();
+
+// ---- capture
+async function capture(el, scale) {
+  document.body.classList.add('exporting');
+  const old = stage.style.transform;
+  stage.style.transform = 'none';
+  try {
+    return await html2canvas(el, {scale, backgroundColor: '#ffffff', useCORS: true, logging: false,
+      width: W, height: H, windowWidth: W, windowHeight: H});
+  } finally {
+    stage.style.transform = old;
+    document.body.classList.remove('exporting');
+  }
+}
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+// ---- PNG (direct downloads, one per page)
+$('pngBtn').onclick = async () => {
+  const scale = +$('res').value;
+  for (let i = 0; i < pages.length; i++) {
+    status.textContent = `正在导出 PNG：第 ${i + 1}/${pages.length} 页（${scale}x）…`;
+    const c = await capture(pages[i], scale);
+    const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+    download(blob, `standard-chartered-statement-p${i + 1}-${scale}x.png`);
+  }
+  status.textContent = `已导出 ${pages.length} 页 PNG（${scale}x）`;
+};
+
+// ---- PDF (1 page, JPEG-compressed images)
+function b64ToBytes(b64) {
+  const bin = atob(b64); const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+function makePdf(list) {
+  // list: [{b64, w, h}] — one PDF page per entry, page size A4 landscape width
+  const enc = new TextEncoder(); const chunks = []; let len = 0; const offs = [];
+  const push = x => { const b = typeof x === 'string' ? enc.encode(x) : x; chunks.push(b); len += b.length; };
+  const PW = 842, PH = Math.round(842 * H / W * 100) / 100;
+  const n = list.length, nObj = 2 + 3 * n;
+  push('%PDF-1.4\n');
+  const obj = (k, body) => { offs[k] = len; push(`${k} 0 obj\n${body}\nendobj\n`); };
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, `<< /Type /Pages /Kids [${list.map((_, i) => `${3 + 3 * i} 0 R`).join(' ')}] /Count ${n} >>`);
+  list.forEach((p, i) => {
+    const pn = 3 + 3 * i, imn = 4 + 3 * i, cn = 5 + 3 * i;
+    const img = b64ToBytes(p.b64);
+    const content = `q ${PW} 0 0 ${PH} 0 0 cm /Im${i} Do Q`;
+    obj(pn, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /XObject << /Im${i} ${imn} 0 R >> >> /Contents ${cn} 0 R >>`);
+    offs[imn] = len;
+    push(`${imn} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.length} >>\nstream\n`);
+    push(img); push('\nendstream\nendobj\n');
+    obj(cn, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  });
+  const xref = len;
+  let x = `xref\n0 ${nObj + 1}\n0000000000 65535 f \n`;
+  for (let k = 1; k <= nObj; k++) x += String(offs[k]).padStart(10, '0') + ' 00000 n \n';
+  push(x);
+  push(`trailer\n<< /Size ${nObj + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  return new Blob(chunks, {type: 'application/pdf'});
+}
+async function pdfBlob() {
+  const list = [];
+  for (let i = 0; i < pages.length; i++) {
+    status.textContent = `正在生成 PDF：第 ${i + 1}/${pages.length} 页…`;
+    const c = await capture(pages[i], 2);
+    list.push({b64: c.toDataURL('image/jpeg', 0.92).split(',')[1], w: c.width, h: c.height});
+  }
+  return makePdf(list);
+}
+$('pdfBtn').onclick = async () => {
+  const blob = await pdfBlob();
+  download(blob, 'standard-chartered-statement.pdf');
+  status.textContent = `已生成 PDF（${pages.length} 页）`;
+};
+
+// ---- ZIP (stored; PNG/JPEG data are already compressed)
+const CRC_T = (() => { const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function makeZip(files) {
+  const enc = new TextEncoder(); const locals = []; const centrals = []; let offset = 0;
+  for (const f of files) {
+    const nameB = enc.encode(f.name); const crc = crc32(f.data); const size = f.data.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(8, 0, true); lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+    lh.setUint16(26, nameB.length, true); lh.setUint16(28, 0, true);
+    locals.push(new Uint8Array(lh.buffer), nameB, f.data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint16(10, 0, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0x21, true); ch.setUint32(16, crc, true);
+    ch.setUint32(20, size, true); ch.setUint32(24, size, true); ch.setUint16(28, nameB.length, true);
+    ch.setUint16(30, 0, true); ch.setUint16(32, 0, true); ch.setUint16(34, 0, true); ch.setUint16(36, 0, true);
+    ch.setUint32(38, 0, true); ch.setUint32(42, offset, true);
+    centrals.push(new Uint8Array(ch.buffer), nameB);
+    offset += 30 + nameB.length + size;
+  }
+  const cdSize = centrals.reduce((a, b) => a + b.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...locals, ...centrals, new Uint8Array(end.buffer)], {type: 'application/zip'});
+}
+$('zipBtn').onclick = async () => {
+  const files = [];
+  for (const s of [1, 2, 3]) {
+    for (let i = 0; i < pages.length; i++) {
+      status.textContent = `正在打包 ZIP：第 ${i + 1} 页 PNG ${s}x…`;
+      const c = await capture(pages[i], s);
+      const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+      files.push({name: `standard-chartered-statement-p${i + 1}-${s}x.png`, data: new Uint8Array(await blob.arrayBuffer())});
+    }
+  }
+  const pdf = await pdfBlob();
+  files.push({name: 'standard-chartered-statement.pdf', data: new Uint8Array(await pdf.arrayBuffer())});
+  status.textContent = '正在压缩 ZIP…';
+  download(makeZip(files), 'standard-chartered-statement.zip');
+  status.textContent = `已打包 ZIP（${pages.length} 页 PNG 1x/2x/3x + PDF）`;
+};
+
+// ---- reset
+$('resetBtn').onclick = () => {
+  if (!confirm('确定重置为初始内容？所有编辑都会丢失。')) return;
+  localStorage.removeItem(KEY);
+  location.reload();
+};
+</script>
+<script>window.ZDXT_CFG={"slug":"hk-sc-card","fileBase":"hk-sc-card","storageKey":"zdxt_hk_sc_card_state_20261107_v1","formDraftKey":null,"paperSel":".sheet","hide":["#toolbar",".toolbar",".hint",".tip",".pageBar",".pbar","header.top","header.top-toolbar","#status","#result","#toast","#toastMsg","#busy","#resetModal","#progress-overlay","#reset-overlay"],"native":false};</script>
+<script src="../../assets/bridge.js"></script>
+</body></html>

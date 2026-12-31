@@ -1,4 +1,2 @@
-# 43 套模板 91MB，随部署卷/OSS 分发，不进 git
-templates/
 node_modules/
 *.log

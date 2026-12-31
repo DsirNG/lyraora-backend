@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<base href="./">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EleBank Consolidated Statement (2 pages)</title>
+<style>
+  @font-face{font-family:'KLib';src:url(assets/fonts/LiberationSans-Regular.ttf);font-weight:400;}
+  @font-face{font-family:'KLib';src:url(assets/fonts/LiberationSans-Bold.ttf);font-weight:700;}
+  @font-face{font-family:'KCJK';src:url(assets/fonts/NotoSansCJK-SC-subset.otf);}
+  html,body{margin:0;background:#8a8f99;font-family:'KLib','KCJK',Arial,Helvetica,sans-serif;}
+  #toolbar{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+    padding:8px 12px;background:#1f2430;color:#fff;font-size:14px}
+  #toolbar button,#toolbar select{font:inherit;padding:5px 10px;border-radius:4px;border:1px solid #556;background:#2c3445;color:#fff;cursor:pointer}
+  #toolbar button.on{background:#1b7fc4}
+  #toolbar button.primary{background:#1b7fc4}
+  #toolbar button.danger{background:#8e2b2b}
+  #toolbar label{display:flex;align-items:center;gap:6px}
+  #status{margin-left:auto;opacity:.85}
+  #wrap{position:relative;margin:0 auto;}
+  #stage{position:absolute;left:0;top:0;width:1653px;transform-origin:0 0;padding:30px 0;display:flex;flex-direction:column;gap:30px;align-items:center;}
+  .pg{position:relative;width:1653px;height:2336px;background:#fff;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,.35);color:#111;flex:none;}
+  .pg .bg{position:absolute;left:0;top:0;width:1653px;height:2336px;display:block;}
+  .pg .tl{position:absolute;left:0;top:0;width:1653px;height:2336px;}
+  .t{position:absolute;margin:0;padding:0;line-height:1;white-space:pre;color:#111;outline:none;}
+  .t:focus{outline:none;background:rgba(255,235,120,.25);}
+  .lk{color:#c00;}
+  .pg .ref{position:absolute;left:0;top:0;width:1653px;height:2336px;pointer-events:none;display:none;opacity:var(--op,.5);}
+  body.show-ref .pg .ref{display:block;}
+  body.exporting #toolbar,body.exporting .ref{display:none!important;}
+  body.exporting #stage{transform:none!important;}
+  body.exporting .pg{box-shadow:none;}
+</style>
+<script src="vendor/html2canvas.min.js"></script>
+</head><body>
+<div id="toolbar">
+  <button id="editBtn" class="on">编辑文字：开</button>
+  <button id="refBtn">对照原图：关</button>
+  <label>透明度 <input id="refOp" type="range" min="5" max="100" value="50"></label>
+  <label>导出倍率
+    <select id="res">
+      <option value="1">1x</option>
+      <option value="2">2x</option>
+      <option value="3" selected>3x</option>
+    </select>
+  </label>
+  <button id="pngBtn" class="primary">导出 PNG（二页）</button>
+  <button id="pdfBtn" class="primary">下载 PDF（二页）</button>
+  <button id="zipBtn" class="primary">下载 ZIP（二页打包）</button>
+  <button id="resetBtn" class="danger">重置</button>
+  <span id="status"></span>
+</div>
+<div id="wrap">
+  <div id="stage">
+<div class="pg sheet" data-n="1"><img class="bg" src="assets/clean1.png" alt=""><img class="ref" src="assets/page1.png" alt=""><div class="tl">
+<div class="t" style="left:112.0px;top:210.0px;font-size:35.83px;letter-spacing:0.00px;color:#101021;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:700">綜合月結單</span></div>
+<div class="t" style="left:1220.0px;top:236.5px;font-size:19.41px;letter-spacing:0.81px;color:#101021;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:700">戶口號</span><span style="font-weight:400"> </span><span style="font-weight:700">Account No.</span><span style="font-weight:400"> </span><span style="font-weight:700">882000395429</span></div>
+<div class="t" style="left:1220.0px;top:265.6px;font-size:17.19px;letter-spacing:0.00px;color:#101021;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:700">賬單日 Statement Date：</span></div>
+<div class="t" style="left:111.0px;top:785.6px;font-size:21.28px;letter-spacing:0.00px;color:#dedfde;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">戶口結餘摘要 Account Balance Summary</span></div>
+<div class="t" style="left:112.0px;top:854.0px;font-size:21.51px;letter-spacing:0.00px;color:#101021;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:700">綜合貨幣儲蓄戶口 Multi-currency Savings Account</span></div>
+<div class="t" style="left:112.0px;top:1019.1px;font-size:21.20px;letter-spacing:0.00px;color:#101021;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:700">定期存款 Time Deposit(s)</span></div>
+<div class="t" style="left:112.0px;top:1270.5px;font-size:20.42px;letter-spacing:0.00px;color:#dedfde;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">交易記錄 ACCOUNT ACTIVITIES</span></div>
+<div class="t" style="left:112.0px;top:1355.7px;font-size:18.95px;letter-spacing:-0.00px;color:#292d3a;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">貨幣 CCY：</span></div>
+<div class="t" style="left:882.0px;top:1423.1px;font-size:18.15px;letter-spacing:0.00px;color:#101010;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:700">支出 Withdrawal</span></div>
+<div class="t" style="left:1172.0px;top:1424.6px;font-size:18.19px;letter-spacing:0.00px;color:#191419;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:700">存入 Deposit</span></div>
+<div class="t" style="left:1441.0px;top:1423.4px;font-size:17.49px;letter-spacing:0.00px;color:#101010;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:700">結餘 Balance</span></div>
+<div class="t" style="left:111.0px;top:1423.5px;font-size:17.46px;letter-spacing:0.00px;color:#101010;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:700">交易日期 Trans.Date</span></div>
+<div class="t" style="left:398.0px;top:1425.2px;font-size:18.01px;letter-spacing:0.00px;color:#101410;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:700">項目 Description</span></div>
+<div class="t" style="left:107.0px;top:1463.4px;font-size:15.50px;letter-spacing:0.40px;color:#313542;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">用 Apple Pay 付款，簡單、安全又私密，你的 Apple 裝置皆可用。</span></div>
+<div class="t" style="left:112.0px;top:1597.5px;font-size:15.22px;letter-spacing:0.00px;color:#29313a;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">鑑於最近有偽冒語音電話及短訊聲稱客戶之戶口出現異常情況藉此索取個人資料或要求致電偽冒短訊上之熱線電話，象象銀行有限公司（「本行」）特此提醒客戶本行絕不會透過語音電話索取個人資料，客戶切勿</span></div>
+<div class="t" style="left:113.0px;top:1617.3px;font-size:15.79px;letter-spacing:0.00px;color:#313542;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">向可疑電話透露個人資料。如對來電者身份或熱線電話之真偽有懷疑，請要求來電者提供聯絡資料，並於致電熱線電話前，與銀行核實。如懷疑曾向可疑來電或可疑熱線電話提供個人資料，請盡快與本行查</span></div>
+<div class="t" style="left:112.0px;top:1638.5px;font-size:15.36px;letter-spacing:0.00px;color:#3a3d4a;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">詢 香港：(852) 3718-1818，內地：400-013-5180或與警方聯絡。</span></div>
+<div class="t" style="left:112.0px;top:1788.9px;font-size:15.53px;letter-spacing:0.00px;color:#424152;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">為使能您提供更完善的服務，我們需要不時更新客戶個人資料，以確保您的客戶紀錄載有最新及相關的資料。如您的個人資料有任何更改，請立即通知我們更新有關記錄。如有任何查詢，請致電熱線香港：</span></div>
+<div class="t" style="left:112.0px;top:1809.0px;font-size:15.29px;letter-spacing:0.00px;color:#4a4952;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">(852) 3718-1818，內地：400-013-5180，我們樂意為您提供服務。</span></div>
+<div class="t" style="left:113.0px;top:1989.6px;font-size:20.17px;letter-spacing:0.00px;color:#dedfde;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">月結單重要資料 IMPORTANT STATEMENT INFORMATION</span></div>
+<div class="t" style="left:112.0px;top:2040.1px;font-size:15.20px;letter-spacing:0.00px;color:#4a4952;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">1. 綜合月結單包括之戶口</span></div>
+<div class="t" style="left:112.0px;top:2222.8px;font-size:13.70px;letter-spacing:0.15px;color:#7b7d84;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">象象銀行有限公司 Ele Bank Limited</span></div>
+<div class="t" style="left:1451.0px;top:262.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">Jul-31-2026</span></div>
+<div class="t" style="left:114.0px;top:271.1px;font-size:37.48px;color:#000000"><span style="font-weight:400">Consolidated Statement</span></div>
+<div class="t" style="left:168.0px;top:456.0px;font-size:18.68px;color:#000000"><span style="font-weight:400">ZHANG SAN</span></div>
+<div class="t" style="left:170.0px;top:507.6px;font-size:21.53px;color:#000000"><span style="font-weight:400">FLAT B,3/F SHUN CHUNG LAU,NORTH DISTRICT,N.T., HK</span></div>
+<div class="t" style="left:332.0px;top:923.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">HKD</span></div>
+<div class="t" style="left:816.0px;top:922.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">USD</span></div>
+<div class="t" style="left:1295.0px;top:922.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">CNY</span></div>
+<div class="t" style="left:324.0px;top:950.1px;font-size:24.66px;color:#000000"><span style="font-weight:400">0.00</span></div>
+<div class="t" style="left:807.0px;top:950.1px;font-size:24.66px;color:#000000"><span style="font-weight:400">0.00</span></div>
+<div class="t" style="left:1287.0px;top:950.1px;font-size:24.66px;color:#000000"><span style="font-weight:400">0.00</span></div>
+<div class="t" style="left:332.0px;top:1090.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">HKD</span></div>
+<div class="t" style="left:816.0px;top:1089.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">USD</span></div>
+<div class="t" style="left:1295.0px;top:1089.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">CNY</span></div>
+<div class="t" style="left:324.0px;top:1115.1px;font-size:24.66px;color:#000000"><span style="font-weight:400">0.00</span></div>
+<div class="t" style="left:807.0px;top:1115.1px;font-size:24.66px;color:#000000"><span style="font-weight:400">0.00</span></div>
+<div class="t" style="left:1287.0px;top:1115.1px;font-size:24.66px;color:#000000"><span style="font-weight:400">0.00</span></div>
+<div class="t" style="left:109.0px;top:1477.4px;font-size:16.23px;color:#080808"><span style="font-weight:400">Apple Pay is an easy, secure, and private way to pay. Available on your Apple devices.</span></div>
+<div class="t" style="left:113.0px;top:1670.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">Please be aware of bogus phone call and fraudulent SMs messages purportedly from banks, citing account irregularities and requesting input of personal information or calling back a bogus</span></div>
+<div class="t" style="left:113.0px;top:1688.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">hotline number quoted in the SMS messages to check the transactions. Please note that Ele Bank Limited (&quot;the Bank&quot;) will not ask for personal information through pre-recorded messages. Do not</span></div>
+<div class="t" style="left:113.0px;top:1709.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">disclose any personal information to suspicious calls. If in doubt, ask for the caller&#x27;s contact details and verify with the Bank or verify the hotline numbers with the Bank before calling. Should you</span></div>
+<div class="t" style="left:113.0px;top:1730.4px;font-size:16.23px;color:#000400"><span style="font-weight:400">suspect any information leakage in a bogus phone call or to a bogus bank hotline number, please contact our staff at Hong Kong: (852) 3718-1818, Chinese Mainland: 400-013-5180 or report to</span></div>
+<div class="t" style="left:113.0px;top:1743.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">Police immediately.</span></div>
+<div class="t" style="left:111.0px;top:1847.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">As part of our constant endeavor to keep our records updated, and to maintain a high quality of service, we would appreciate it greatly if you could inform us of any changes to your personal</span></div>
+<div class="t" style="left:112.0px;top:1872.4px;font-size:16.23px;color:#424552"><span style="font-weight:400">particulars immediately when they occur. Please contact us at Hong Kong: (852) 3718-1818, Chinese Mainland: 400-013-5180 for assistance at any time. It&#x27;s always a pleasure serving you.</span></div>
+<div class="t" style="left:127.0px;top:2078.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">Accounts that can be included in this Consolidated Statement</span></div>
+<div class="t" style="left:127.0px;top:2099.4px;font-size:16.23px;color:#000000"><span style="font-weight:400">This Consolidated Statement can provide the account holder with both summary information and itemised transaction details of all the Multi-Currency Savings Accounts and Time Deposit(s)</span></div>
+<div class="t" style="left:1465.0px;top:2248.4px;font-size:16.23px;color:#77797b"><span style="font-weight:400">Page 1 of 2</span></div>
+<div class="t" style="left:111.0px;top:2248.7px;font-size:14.27px;color:#73757b"><span style="font-weight:400">www.elebank.com</span></div>
+</div></div>
+<div class="pg sheet" data-n="2"><img class="bg" src="assets/clean2.png" alt=""><img class="ref" src="assets/page2.png" alt=""><div class="tl">
+<div class="t" style="left:881.0px;top:83.5px;font-size:19.34px;letter-spacing:0.00px;color:#101021;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:700">戶口號</span><span style="font-weight:400"> </span><span style="font-weight:700">Account No.</span><span style="font-weight:400"> </span><span style="font-weight:700">882000395429</span></div>
+<div class="t" style="left:1233.0px;top:84.9px;font-size:18.60px;letter-spacing:0.00px;color:#101021;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:700">賬單日 Statement Date：</span><span style="font-weight:400">Jul-31-2026</span></div>
+<div class="t" style="left:113.0px;top:195.6px;font-size:20.17px;letter-spacing:0.00px;color:#dedfde;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">月結單重要資料 IMPORTANT STATEMENT INFORMATION</span></div>
+<div class="t" style="left:112.0px;top:229.1px;font-size:15.04px;letter-spacing:0.00px;color:#4a4952;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">2. 利息計算</span></div>
+<div class="t" style="left:129.0px;top:250.1px;font-size:15.07px;letter-spacing:0.00px;color:#4a4d5a;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">月結單存款戶口的利息均是於下月第一天派存於存戶的戶口。</span></div>
+<div class="t" style="left:112.0px;top:324.7px;font-size:14.84px;letter-spacing:1.18px;color:#464952;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">3. 注意</span></div>
+<div class="t" style="left:128.0px;top:345.9px;font-size:15.46px;letter-spacing:0.00px;color:#4a4952;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">存戶必須細心審核月結單上之各項賬項，如有任何錯漏或未經授權交易，必須於月結單發出後九十日內通知本行，否則月結單上所列之資料及結存將被視作正確無誤，存戶不得再向本行提出任何之討償。如需</span></div>
+<div class="t" style="left:128.0px;top:365.5px;font-size:15.29px;letter-spacing:0.00px;color:#4a4d5a;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">提出卡交易爭議申請，持卡用戶必須在交易日起的60個曆日內登入象象銀行流動應用程式提交。</span></div>
+<div class="t" style="left:112.0px;top:2222.8px;font-size:13.70px;letter-spacing:0.15px;color:#7b7d84;font-family:'KLib','KCJK',sans-serif"><span style="font-weight:400">象象銀行有限公司 Ele Bank Limited</span></div>
+<div class="t" style="left:129.0px;top:268.4px;font-size:16.46px;color:#000000"><span style="font-weight:400">Interest Credit</span></div>
+<div class="t" style="left:129.0px;top:289.4px;font-size:16.46px;color:#000000"><span style="font-weight:400">Interest for all statement savings accounts are credited on the first day in the next month.</span></div>
+<div class="t" style="left:128.0px;top:384.4px;font-size:16.46px;color:#000000"><span style="font-weight:400">Notice</span></div>
+<div class="t" style="left:127.0px;top:403.4px;font-size:16.46px;color:#000400"><span style="font-weight:400">The account holder must examine each account statement and must notify the Bank, within 90 days of the date of such statement of any alleged error(s) or unauthorized transaction(s) thereon.</span></div>
+<div class="t" style="left:127.0px;top:424.4px;font-size:16.46px;color:#000000"><span style="font-weight:400">After such period, the statement will be deemed for all purposes to be correct conclusive evidence of the balance of the account as against the account holder and no claim to the contrary by</span></div>
+<div class="t" style="left:127.0px;top:445.4px;font-size:16.46px;color:#000000"><span style="font-weight:400">the account holder shall be admissible against the Bank. To submit a card transaction dispute request, the cardholder must log on to the EleBank mobile application within 60 calendar days</span></div>
+<div class="t" style="left:127.0px;top:466.4px;font-size:16.46px;color:#000000"><span style="font-weight:400">from the transaction date.</span></div>
+<div class="t" style="left:1465.0px;top:2248.4px;font-size:16.46px;color:#73797b"><span style="font-weight:400">Page 2 of 2</span></div>
+<div class="t" style="left:111.0px;top:2248.7px;font-size:14.27px;color:#73757b"><span style="font-weight:400">www.elebank.com</span></div>
+</div></div>
+  </div>
+</div>
+<script>
+const W = 1653, H = 2336;
+const STORAGE_KEY = 'zdxt_hk_elebank_state_20261108_v2';
+const KEY = STORAGE_KEY, VER = 2;
+const $ = id => document.getElementById(id);
+const stage = $('stage'), wrap = $('wrap'), status = $('status');
+const pages = [...document.querySelectorAll('.pg')];
+
+// ---- state: save/restore edited text layers
+function save() {
+  const data = {ver: VER, layers: pages.map(p => p.querySelector('.tl').innerHTML)};
+  localStorage.setItem(KEY, JSON.stringify(data));
+  status.textContent = '已自动保存';
+}
+function restore() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
+  if (!s || s.ver !== VER || !Array.isArray(s.layers)) return;
+  pages.forEach((p, i) => { if (s.layers[i] != null) p.querySelector('.tl').innerHTML = s.layers[i]; });
+}
+let saveTimer = null;
+stage.addEventListener('input', () => { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); });
+restore();
+
+// ---- editing / overlay toggles
+function setEditable(on) {
+  document.querySelectorAll('.t').forEach(el => el.contentEditable = on ? 'true' : 'false');
+  $('editBtn').classList.toggle('on', on);
+  $('editBtn').textContent = '编辑文字：' + (on ? '开' : '关');
+}
+setEditable(true);
+$('editBtn').onclick = () => setEditable($('editBtn').textContent.endsWith('关'));
+
+$('refBtn').onclick = () => {
+  const on = !document.body.classList.contains('show-ref');
+  document.body.classList.toggle('show-ref', on);
+  $('refBtn').classList.toggle('on', on);
+  $('refBtn').textContent = '对照原图：' + (on ? '开' : '关');
+};
+function setOp(v) { document.documentElement.style.setProperty('--op', v / 100); }
+setOp($('refOp').value);
+$('refOp').oninput = () => setOp($('refOp').value);
+
+// ---- fit-to-window scaling (capture always renders at 100%)
+function fit() {
+  const s = Math.min(1, (innerWidth - 24) / W);
+  stage.style.transform = `scale(${s})`;
+  wrap.style.width = (W * s) + 'px';
+  wrap.style.height = (stage.offsetHeight * s) + 'px';
+}
+addEventListener('resize', fit);
+fit();
+
+// ---- capture
+async function capture(el, scale) {
+  document.body.classList.add('exporting');
+  const old = stage.style.transform;
+  stage.style.transform = 'none';
+  try {
+    return await html2canvas(el, {scale, backgroundColor: '#ffffff', useCORS: true, logging: false,
+      width: W, height: H, windowWidth: W, windowHeight: H});
+  } finally {
+    stage.style.transform = old;
+    document.body.classList.remove('exporting');
+  }
+}
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+// ---- PNG (direct downloads, one per page)
+$('pngBtn').onclick = async () => {
+  const scale = +$('res').value;
+  for (let i = 0; i < pages.length; i++) {
+    status.textContent = `正在导出 PNG：第 ${i + 1}/${pages.length} 页（${scale}x）…`;
+    const c = await capture(pages[i], scale);
+    const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+    download(blob, `elebank-statement-p${i + 1}-${scale}x.png`);
+  }
+  status.textContent = `已导出 ${pages.length} 页 PNG（${scale}x）`;
+};
+
+// ---- PDF (1 page, JPEG-compressed images)
+function b64ToBytes(b64) {
+  const bin = atob(b64); const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+function makePdf(list) {
+  // list: [{b64, w, h}] — one PDF page per entry, page size A4 landscape width
+  const enc = new TextEncoder(); const chunks = []; let len = 0; const offs = [];
+  const push = x => { const b = typeof x === 'string' ? enc.encode(x) : x; chunks.push(b); len += b.length; };
+  const PW = 842, PH = Math.round(842 * H / W * 100) / 100;
+  const n = list.length, nObj = 2 + 3 * n;
+  push('%PDF-1.4\n');
+  const obj = (k, body) => { offs[k] = len; push(`${k} 0 obj\n${body}\nendobj\n`); };
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, `<< /Type /Pages /Kids [${list.map((_, i) => `${3 + 3 * i} 0 R`).join(' ')}] /Count ${n} >>`);
+  list.forEach((p, i) => {
+    const pn = 3 + 3 * i, imn = 4 + 3 * i, cn = 5 + 3 * i;
+    const img = b64ToBytes(p.b64);
+    const content = `q ${PW} 0 0 ${PH} 0 0 cm /Im${i} Do Q`;
+    obj(pn, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /XObject << /Im${i} ${imn} 0 R >> >> /Contents ${cn} 0 R >>`);
+    offs[imn] = len;
+    push(`${imn} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.length} >>\nstream\n`);
+    push(img); push('\nendstream\nendobj\n');
+    obj(cn, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  });
+  const xref = len;
+  let x = `xref\n0 ${nObj + 1}\n0000000000 65535 f \n`;
+  for (let k = 1; k <= nObj; k++) x += String(offs[k]).padStart(10, '0') + ' 00000 n \n';
+  push(x);
+  push(`trailer\n<< /Size ${nObj + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  return new Blob(chunks, {type: 'application/pdf'});
+}
+async function pdfBlob() {
+  const list = [];
+  for (let i = 0; i < pages.length; i++) {
+    status.textContent = `正在生成 PDF：第 ${i + 1}/${pages.length} 页…`;
+    const c = await capture(pages[i], 2);
+    list.push({b64: c.toDataURL('image/jpeg', 0.92).split(',')[1], w: c.width, h: c.height});
+  }
+  return makePdf(list);
+}
+$('pdfBtn').onclick = async () => {
+  const blob = await pdfBlob();
+  download(blob, 'elebank-statement.pdf');
+  status.textContent = `已生成 PDF（${pages.length} 页）`;
+};
+
+// ---- ZIP (stored; PNG/JPEG data are already compressed)
+const CRC_T = (() => { const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function makeZip(files) {
+  const enc = new TextEncoder(); const locals = []; const centrals = []; let offset = 0;
+  for (const f of files) {
+    const nameB = enc.encode(f.name); const crc = crc32(f.data); const size = f.data.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(8, 0, true); lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+    lh.setUint16(26, nameB.length, true); lh.setUint16(28, 0, true);
+    locals.push(new Uint8Array(lh.buffer), nameB, f.data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint16(10, 0, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0x21, true); ch.setUint32(16, crc, true);
+    ch.setUint32(20, size, true); ch.setUint32(24, size, true); ch.setUint16(28, nameB.length, true);
+    ch.setUint16(30, 0, true); ch.setUint16(32, 0, true); ch.setUint16(34, 0, true); ch.setUint16(36, 0, true);
+    ch.setUint32(38, 0, true); ch.setUint32(42, offset, true);
+    centrals.push(new Uint8Array(ch.buffer), nameB);
+    offset += 30 + nameB.length + size;
+  }
+  const cdSize = centrals.reduce((a, b) => a + b.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...locals, ...centrals, new Uint8Array(end.buffer)], {type: 'application/zip'});
+}
+$('zipBtn').onclick = async () => {
+  const files = [];
+  for (const s of [1, 2, 3]) {
+    for (let i = 0; i < pages.length; i++) {
+      status.textContent = `正在打包 ZIP：第 ${i + 1} 页 PNG ${s}x…`;
+      const c = await capture(pages[i], s);
+      const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+      files.push({name: `elebank-statement-p${i + 1}-${s}x.png`, data: new Uint8Array(await blob.arrayBuffer())});
+    }
+  }
+  const pdf = await pdfBlob();
+  files.push({name: 'elebank-statement.pdf', data: new Uint8Array(await pdf.arrayBuffer())});
+  status.textContent = '正在压缩 ZIP…';
+  download(makeZip(files), 'elebank-statement.zip');
+  status.textContent = `已打包 ZIP（${pages.length} 页 PNG 1x/2x/3x + PDF）`;
+};
+
+// ---- reset
+$('resetBtn').onclick = () => {
+  if (!confirm('确定重置为初始内容？所有编辑都会丢失。')) return;
+  localStorage.removeItem(KEY);
+  location.reload();
+};
+</script>
+<script>window.ZDXT_CFG={"slug":"hk-elebank","fileBase":"hk-elebank","storageKey":"zdxt_hk_elebank_state_20261108_v2","formDraftKey":null,"paperSel":".sheet","hide":["#toolbar",".toolbar",".hint",".tip",".pageBar",".pbar","header.top","header.top-toolbar","#status","#result","#toast","#toastMsg","#busy","#resetModal","#progress-overlay","#reset-overlay"],"native":false};</script>
+<script src="../../assets/bridge.js"></script>
+</body></html>

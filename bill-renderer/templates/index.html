@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>星悦账单智排工坊 · 在线排版</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; display: flex; flex-direction: column; color: #0f172a; background: #eef2f7;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+  }
+  .topbar {
+    height: 58px; flex: none; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 18px; background: #fff; border-bottom: 1px solid #e2e8f0;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .04); z-index: 10; gap: 14px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 15px; min-width: 0; }
+  .brand .mark {
+    width: 30px; height: 30px; border-radius: 8px; flex: none; color: #fff; font-weight: 800; font-size: 15px;
+    display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  }
+  .brand b { white-space: nowrap; }
+  .brand .sep { color: #cbd5e1; }
+  .cur-title { font-size: 14px; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .cur-title small { color: #94a3b8; font-weight: 400; margin-left: 6px; }
+  .actions { display: flex; gap: 9px; flex: none; }
+  .btn {
+    font: inherit; font-size: 13.5px; font-weight: 600; border: 0; border-radius: 9px;
+    height: 36px; padding: 0 14px; cursor: pointer; white-space: nowrap; transition: background .15s, box-shadow .15s;
+  }
+  .btn:disabled { opacity: .6; cursor: default; }
+  .btn.ghost { background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0; }
+  .btn.ghost:hover { background: #e2e8f0; }
+  .btn.primary { background: #2563eb; color: #fff; box-shadow: 0 4px 12px rgba(37, 99, 235, .25); }
+  .btn.primary:hover { background: #1d4ed8; }
+  .btn.gold { background: #d97706; color: #fff; box-shadow: 0 4px 12px rgba(217, 119, 6, .22); }
+  .btn.gold:hover { background: #b45309; }
+  .btn.block { display: block; width: 100%; height: 44px; font-size: 14px; }
+
+  .layout { flex: 1; min-height: 0; display: flex; }
+  .tpl-panel {
+    width: 232px; flex: none; min-height: 0; display: flex; flex-direction: column;
+    background: #fff; border-right: 1px solid #e2e8f0; transition: width .18s, margin .18s;
+  }
+  .tpl-panel.collapsed { width: 0; overflow: hidden; border-right: 0; }
+  .side-head { padding: 12px 14px 10px; border-bottom: 1px solid #e2e8f0; display: flex; flex-direction: column; gap: 8px; }
+  .side-title { font-size: 12.5px; font-weight: 700; color: #334155; display: flex; align-items: center; justify-content: space-between; }
+  .side-title span { font-weight: 500; color: #94a3b8; font-size: 11.5px; }
+  .filter {
+    width: 100%; height: 34px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 0 10px;
+    font: inherit; font-size: 12.5px; outline: none; background: #f8fafc; color: #0f172a;
+  }
+  .filter:focus { border-color: #2563eb; background: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+  .tpl-list { flex: 1; overflow: auto; padding: 8px 8px 20px; }
+  .tpl-group { font-size: 11px; font-weight: 700; color: #94a3b8; padding: 10px 8px 5px; letter-spacing: .02em; }
+  .tpl-item {
+    padding: 8px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 3px;
+    border: 1px solid transparent; transition: background .12s, border-color .12s;
+  }
+  .tpl-item:hover { background: #f1f5f9; }
+  .tpl-item.active { background: #eff6ff; border-color: #bfdbfe; }
+  .tpl-item .t1 { font-size: 12.5px; font-weight: 600; color: #1e293b; line-height: 1.35; }
+  .tpl-item.active .t1 { color: #1d4ed8; }
+  .tpl-item .t2 { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tpl-item .t2 em { font-style: normal; color: #64748b; }
+
+  .sidebar {
+    width: 320px; flex: none; min-height: 0; display: flex; flex-direction: column;
+    background: #fff; border-right: 1px solid #e2e8f0;
+  }
+  .field-list { flex: 1; overflow: auto; padding: 10px 12px 24px; }
+  .field-item { margin-bottom: 10px; }
+  .field-item label {
+    display: block; margin: 0 0 4px 2px; font-size: 12px; line-height: 1.4; color: #64748b;
+    overflow-wrap: anywhere;
+  }
+  .field-item input, .field-item textarea {
+    width: 100%; border: 1px solid #e2e8f0; border-radius: 8px; padding: 7px 9px;
+    font: inherit; font-size: 12.5px; line-height: 1.5; color: #0f172a; background: #f8fafc;
+    outline: none; resize: vertical;
+  }
+  .field-item input:focus, .field-item textarea:focus {
+    border-color: #2563eb; background: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, .1);
+  }
+  .empty { padding: 24px 8px; text-align: center; color: #94a3b8; font-size: 12.5px; }
+
+  .preview { flex: 1; min-width: 0; min-height: 0; display: flex; background: #e2e8f0; }
+  .frame { flex: 1; width: 100%; height: 100%; border: 0; display: block; }
+
+  .modal {
+    position: fixed; inset: 0; z-index: 50; padding: 16px;
+    background: rgba(15, 23, 42, .5); display: flex; align-items: center; justify-content: center;
+  }
+  .modal[hidden] { display: none; }
+  .modal-card {
+    position: relative; width: 100%; max-width: 400px; background: #fff; border-radius: 16px;
+    padding: 24px; box-shadow: 0 24px 60px rgba(15, 23, 42, .3);
+  }
+  .modal-x {
+    position: absolute; top: 10px; right: 12px; width: 30px; height: 30px; border: 0; border-radius: 8px;
+    background: transparent; color: #94a3b8; font-size: 20px; line-height: 1; cursor: pointer;
+  }
+  .modal-x:hover { background: #f1f5f9; color: #334155; }
+  .modal-card h3 { margin: 0 0 8px; font-size: 18px; }
+  .modal-sub { margin: 0 0 18px; font-size: 13px; line-height: 1.7; color: #64748b; }
+  .modal-card .btn + .btn { margin-top: 10px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 28px; z-index: 60; max-width: 90vw; text-align: center;
+    transform: translate(-50%, 12px); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
+    background: rgba(15, 23, 42, .9); color: #fff; font-size: 13px; padding: 10px 18px; border-radius: 999px;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toggle-tpl {
+    width: 34px; height: 34px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc;
+    color: #475569; cursor: pointer; font-size: 15px; flex: none;
+  }
+  .toggle-tpl:hover { background: #e2e8f0; }
+
+  @media (max-width: 900px) {
+    .brand .sep, .cur-title { display: none; }
+    .tpl-panel { position: absolute; z-index: 20; height: calc(100% - 58px); box-shadow: 4px 0 20px rgba(15,23,42,.12); }
+    .sidebar { width: 260px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <button class="toggle-tpl" id="btnToggleTpl" type="button" title="展开/收起模板库">☰</button>
+    <span class="mark">L</span>
+    <b>账单智排工坊</b>
+    <span class="sep">|</span>
+    <div class="cur-title" id="curTitle">加载中…</div>
+  </div>
+  <div class="actions">
+    <button class="btn ghost" id="btnReset" type="button">重置内容</button>
+    <button class="btn primary" id="btnPdf" type="button">📥 下载 PDF</button>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="tpl-panel" id="tplPanel">
+    <div class="side-head">
+      <div class="side-title">模板库 <span id="tplCount">43 套</span></div>
+      <input id="tplFilter" class="filter" type="search" placeholder="搜索模板 / 地区 / 机构" autocomplete="off">
+    </div>
+    <div id="tplList" class="tpl-list"></div>
+  </aside>
+
+  <aside class="sidebar">
+    <div class="side-head">
+      <div class="side-title">填写内容 <span>修改后右侧实时更新</span></div>
+      <input id="fieldFilter" class="filter" type="search" placeholder="筛选字段，如：姓名 / 地址 / 金额" autocomplete="off">
+    </div>
+    <div id="fieldList" class="field-list"><div class="empty">正在加载可编辑内容…</div></div>
+  </aside>
+
+  <section class="preview">
+    <iframe id="editorFrame" class="frame" title="账单排版预览" src="about:blank"></iframe>
+  </section>
+</main>
+
+<div class="modal" id="pdfModal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pdfModalTitle">
+    <button class="modal-x" id="pdfModalClose" type="button" aria-label="关闭">×</button>
+    <h3 id="pdfModalTitle">📥 下载 PDF</h3>
+    <p class="modal-sub" id="pdfModalSub">请选择导出版本：带水印版保留「lyraora」水印，无水印版移除水印。两种版本均由本地直接生成 PDF 文件。</p>
+    <button class="btn primary block" id="btnPdfNoWm" type="button">下载无水印 PDF</button>
+    <button class="btn gold block" id="btnPdfWm" type="button">下载带水印 PDF（lyraora）</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="./assets/templates.js"></script>
+<script>
+(function () {
+  var templates = window.ZDXT_TEMPLATES || [];
+  var frame = document.getElementById('editorFrame');
+  var fieldList = document.getElementById('fieldList');
+  var fieldFilter = document.getElementById('fieldFilter');
+  var tplList = document.getElementById('tplList');
+  var tplFilter = document.getElementById('tplFilter');
+  var tplCount = document.getElementById('tplCount');
+  var curTitle = document.getElementById('curTitle');
+  var tplPanel = document.getElementById('tplPanel');
+  var toastEl = document.getElementById('toast');
+  var modal = document.getElementById('pdfModal');
+  var btnPdf = document.getElementById('btnPdf');
+  var fields = [];
+  var current = null;
+  var toastTimer = null;
+  var pdfBusy = false;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function toast(msg) {
+    if (!msg) return;
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2800);
+  }
+  function post(msg) {
+    if (frame.contentWindow) frame.contentWindow.postMessage(msg, '*');
+  }
+
+  /* ---------------- 模板库 ---------------- */
+  var regionOrder = [];
+  (function () {
+    var seen = {};
+    templates.forEach(function (t) {
+      if (!seen[t.region]) { seen[t.region] = 1; regionOrder.push(t.region); }
+    });
+  })();
+
+  function renderTemplates() {
+    var kw = (tplFilter.value || '').trim().toLowerCase();
+    var shown = templates.filter(function (t) {
+      return !kw || (t.title + ' ' + t.org + ' ' + t.region + ' ' + t.slug + ' ' + t.docType).toLowerCase().indexOf(kw) !== -1;
+    });
+    tplCount.textContent = shown.length + ' / ' + templates.length + ' 套';
+    if (!shown.length) { tplList.innerHTML = '<div class="empty">没有匹配的模板</div>'; return; }
+    var html = '';
+    regionOrder.forEach(function (region) {
+      var group = shown.filter(function (t) { return t.region === region; });
+      if (!group.length) return;
+      html += '<div class="tpl-group">' + esc(region) + '</div>';
+      group.forEach(function (t) {
+        html += '<div class="tpl-item' + (current && current.slug === t.slug ? ' active' : '') + '" data-slug="' + esc(t.slug) + '" title="' + esc(t.desc) + '">' +
+          '<div class="t1">' + esc(t.title) + '</div>' +
+          '<div class="t2">' + esc(t.org || '') + ' · <em>' + (t.pages || '?') + ' 页</em></div>' +
+          '</div>';
+      });
+    });
+    tplList.innerHTML = html;
+  }
+
+  function selectTemplate(slug, silent) {
+    var t = templates.find(function (x) { return x.slug === slug; });
+    if (!t) return;
+    current = t;
+    fields = [];
+    renderFields();
+    curTitle.innerHTML = esc(t.title) + '<small>' + esc(t.region) + ' · ' + (t.pages || '?') + ' 页</small>';
+    document.getElementById('pdfModalSub').textContent =
+      '当前模板：' + t.title + '。请选择导出版本：带水印版保留「lyraora」水印，无水印版移除水印。两种版本均由本地直接生成 PDF 文件。';
+    renderTemplates();
+    frame.src = './preview/' + encodeURIComponent(slug) + '/index.html';
+    if (!silent) toast('已切换：' + t.title);
+    if (window.innerWidth <= 900) tplPanel.classList.add('collapsed');
+  }
+
+  tplList.addEventListener('click', function (e) {
+    var it = e.target.closest ? e.target.closest('[data-slug]') : null;
+    if (it) selectTemplate(it.getAttribute('data-slug'));
+  });
+  tplFilter.addEventListener('input', renderTemplates);
+  document.getElementById('btnToggleTpl').addEventListener('click', function () {
+    tplPanel.classList.toggle('collapsed');
+  });
+
+  /* ---------------- 字段编辑 ---------------- */
+  function renderFields() {
+    var kw = (fieldFilter.value || '').trim().toLowerCase();
+    var shown = fields.filter(function (f) {
+      return !kw || String(f.label || '').toLowerCase().indexOf(kw) !== -1 || String(f.value || '').toLowerCase().indexOf(kw) !== -1;
+    });
+    if (!shown.length) {
+      fieldList.innerHTML = '<div class="empty">' + (fields.length ? '没有匹配的字段' : '暂无可编辑内容') + '</div>';
+      return;
+    }
+    fieldList.innerHTML = shown.map(function (f) {
+      var ctrl = f.multiline
+        ? '<textarea rows="2" data-fidx="' + f.idx + '" aria-label="' + esc(f.label) + '">' + esc(f.value) + '</textarea>'
+        : '<input type="text" data-fidx="' + f.idx + '" aria-label="' + esc(f.label) + '" value="' + esc(f.value) + '">';
+      return '<div class="field-item"><label>' + esc(f.label) + '</label>' + ctrl + '</div>';
+    }).join('');
+  }
+  fieldList.addEventListener('input', function (e) {
+    var el = e.target.closest ? e.target.closest('[data-fidx]') : null;
+    if (!el) return;
+    var idx = Number(el.dataset.fidx);
+    var f = fields.find(function (x) { return x.idx === idx; });
+    if (f) f.value = el.value;
+    post({ type: 'ZDXT_UPDATE_FIELD', idx: idx, value: el.value });
+  });
+  fieldList.addEventListener('focusin', function (e) {
+    var el = e.target.closest ? e.target.closest('[data-fidx]') : null;
+    if (el) post({ type: 'ZDXT_FOCUS_FIELD', idx: Number(el.dataset.fidx) });
+  });
+  fieldFilter.addEventListener('input', renderFields);
+
+  /* ---------------- 消息 ---------------- */
+  window.addEventListener('message', function (ev) {
+    if (ev.source !== frame.contentWindow) return;
+    var msg = ev.data || {};
+    if (msg.type === 'ZDXT_FIELDS_READY') {
+      if (current && msg.slug && msg.slug !== current.slug) return;   // 忽略切换中的旧页面消息
+      fields = Array.isArray(msg.fields) ? msg.fields : [];
+      renderFields();
+    } else if (msg.type === 'ZDXT_CANVAS_EDITED') {
+      var f = fields.find(function (x) { return x.idx === msg.idx; });
+      if (f) f.value = msg.value;
+      var el = fieldList.querySelector('[data-fidx="' + msg.idx + '"]');
+      if (el && document.activeElement !== el) el.value = msg.value;
+    } else if (msg.type === 'ZDXT_LOCAL_PDF_STATUS') {
+      if (msg.message) toast(msg.message);
+      if (msg.done) { pdfBusy = false; setPdfBusy(false); }
+    }
+  });
+
+  function setPdfBusy(busy) {
+    btnPdf.disabled = busy;
+    btnPdf.textContent = busy ? '⏳ 正在生成 PDF…' : '📥 下载 PDF';
+  }
+  function openModal() { modal.hidden = false; }
+  function closeModal() { modal.hidden = true; }
+  btnPdf.addEventListener('click', openModal);
+  document.getElementById('pdfModalClose').addEventListener('click', closeModal);
+  modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !modal.hidden) closeModal(); });
+
+  function download(withWatermark) {
+    if (pdfBusy) return;
+    pdfBusy = true;
+    closeModal();
+    setPdfBusy(true);
+    toast(withWatermark ? '⏳ 正在生成带水印 PDF…' : '⏳ 正在生成无水印 PDF…');
+    post({ type: 'ZDXT_LOCAL_PDF', watermark: !!withWatermark });
+  }
+  document.getElementById('btnPdfNoWm').addEventListener('click', function () { download(false); });
+  document.getElementById('btnPdfWm').addEventListener('click', function () { download(true); });
+
+  document.getElementById('btnReset').addEventListener('click', function () {
+    if (!confirm('确定清空当前修改并恢复初始内容吗？')) return;
+    post({ type: 'ZDXT_RESET_TEMPLATE' });
+    toast('已重置内容');
+  });
+
+  /* ---------------- 启动 ---------------- */
+  renderTemplates();
+  if (templates.length) selectTemplate(templates[0].slug, true);
+})();
+</script>
+</body>
+</html>

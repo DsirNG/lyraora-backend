@@ -1,0 +1,954 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<base href="./">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NatWest 对账单 - MR A AZIZ（45624011）</title>
+<style>
+@font-face{font-family:RW;src:url(fonts/rw-400.woff2) format('woff2');font-weight:400}
+@font-face{font-family:RW;src:url(fonts/rw-700.woff2) format('woff2');font-weight:700}
+*{box-sizing:border-box}
+html,body{margin:0;background:#8a8f99;font-family:RW,Arial,"Microsoft YaHei",sans-serif;color:#000}
+#toolbar{position:sticky;top:0;z-index:20;background:#22262e;color:#fff;padding:10px 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px}
+#toolbar button,#toolbar select{font:inherit;padding:6px 11px;border-radius:6px;border:0;cursor:pointer;background:#4b5563;color:#fff}
+#toolbar button.on{background:#ffd23f;color:#111}
+#toolbar button.primary{background:#42b883}
+#toolbar button.danger{background:#b4443c}
+#toolbar button:disabled{opacity:.4;cursor:default}
+#toolbar label{display:flex;gap:6px;align-items:center}
+#toolbar input[type=range]{width:110px}
+#status{opacity:.9;margin-left:auto;min-width:120px}
+#pages{display:flex;flex-direction:column;align-items:center;gap:26px;padding:24px 0 60px}
+.pwrap{position:relative;width:1653px;flex:none}
+.pbar{display:flex;gap:6px;align-items:center;margin-bottom:8px;font-size:14px;color:#fff}
+.pbar .plab{margin-right:auto;font-weight:700}
+.pbar button{font:inherit;padding:5px 10px;border-radius:5px;border:0;cursor:pointer;background:#4b5563;color:#fff}
+.pbar button.primary{background:#42b883}
+.pbar button.danger{background:#b4443c}
+.pbar button:disabled{opacity:.35;cursor:default}
+.pbox{position:relative;width:1653px;height:2337px}
+.page{position:relative;width:1653px;height:2337px;background:#fff;overflow:hidden;box-shadow:0 2px 14px rgba(0,0,0,.35);margin:0}
+.pwrap.active .page{box-shadow:0 0 0 4px #ffd23f,0 2px 14px rgba(0,0,0,.35)}
+.t{position:absolute;white-space:pre;line-height:1;color:#000;outline:none}
+.t.b{font-weight:700}
+.ln{position:absolute}
+.sh{position:absolute;background:#f7fbff}
+.logo{position:absolute;display:block}
+.ref{position:absolute;left:0;top:0;width:1653px;height:2337px;opacity:var(--ro,.5);pointer-events:none;display:none;z-index:5}
+body.showref .ref{display:block}
+body.editing .page .t{cursor:text}
+body.editing .page .t:hover{outline:1px dashed #f08a24}
+body.exporting .ref,body.exporting .pbar{display:none !important}
+body.exporting .page,body.exporting .t{outline:none !important;box-shadow:none !important}
+</style>
+<script src="vendor/html2canvas.min.js"></script>
+</head><body>
+<div id="toolbar">
+  <button id="editBtn" class="on">编辑文字：开</button>
+  <label>导出倍率
+    <select id="res">
+      <option value="1">1x（1653 px 宽）</option>
+      <option value="2">2x（3306 px 宽）</option>
+      <option value="3" selected>3x（4959 px 宽）</option>
+    </select>
+  </label>
+  <button id="refBtn">对照原图：关</button>
+  <label>透明度 <input id="refOp" type="range" min="5" max="100" value="50"></label>
+  <button id="pngActiveBtn" class="primary">导出当前页 PNG</button>
+  <button id="pngAllBtn">全部页 PNG（逐个下载）</button>
+  <button id="zipBtn">全部页 PNG（ZIP）</button>
+  <button id="pdfBtn" class="primary">下载 PDF</button>
+  <button id="resetBtn" class="danger">重置</button>
+  <span id="status"></span>
+</div>
+<div id="pages"></div>
+<template id="seed">
+<section class="page" data-page="1" data-src="assets/source/p1.jpg">
+<div class="t b" style="left:157px;top:81.99px;font-size:23px">Account Name</div>
+<div class="t" style="left:159px;top:109.12px;font-size:22px">MR A AZIZ</div>
+<div class="t" style="left:159px;top:135.12px;font-size:22px">REWARD ACCOUNT</div>
+<div class="t b" style="left:661px;top:81.99px;font-size:23px">Account No</div>
+<div class="t" style="left:661px;top:109.12px;font-size:22px">45624011</div>
+<div class="t b" style="left:804px;top:81.99px;font-size:23px">Sort Code</div>
+<div class="t" style="left:804px;top:109.12px;font-size:22px">60-20-48</div>
+<div class="t b" style="left:930px;top:81.99px;font-size:23px">Page No</div>
+<div class="t" style="left:931px;top:109.12px;font-size:22px">1 of 4</div>
+<img class="logo" src="data:image/png;base64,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" style="left:1180px;top:40px;width:332px;height:132px" alt="NatWest">
+<div class="t" style="left:158px;top:341.59px;font-size:26px">MR AMER AZIZ</div>
+<div class="t" style="left:158px;top:369.59px;font-size:26px">63 BROOK CRESCENT</div>
+<div class="t" style="left:158px;top:397.59px;font-size:26px">STOURBRIDGE</div>
+<div class="t" style="left:158px;top:425.59px;font-size:26px">WEST MIDLANDS</div>
+<div class="t" style="left:158px;top:453.59px;font-size:26px">DY9  9BG</div>
+<div class="t b" style="left:934px;top:255.59px;font-size:26px">Reward</div>
+<div class="ln" style="left:928px;top:289px;width:568px;height:2px;background:#000"></div>
+<div class="ln" style="left:928px;top:657px;width:568px;height:2px;background:#000"></div>
+<div class="ln" style="left:928px;top:289px;width:2px;height:370px;background:#000"></div>
+<div class="ln" style="left:1494px;top:289px;width:2px;height:370px;background:#000"></div>
+<div class="ln" style="left:928px;top:337px;width:566px;height:2px;background:#000"></div>
+<div class="ln" style="left:928px;top:377px;width:566px;height:1px;background:#000"></div>
+<div class="ln" style="left:928px;top:417px;width:566px;height:1px;background:#000"></div>
+<div class="ln" style="left:928px;top:457px;width:566px;height:1px;background:#000"></div>
+<div class="ln" style="left:928px;top:497px;width:566px;height:1px;background:#000"></div>
+<div class="ln" style="left:928px;top:537px;width:566px;height:1px;background:#000"></div>
+<div class="ln" style="left:928px;top:577px;width:566px;height:1px;background:#000"></div>
+<div class="ln" style="left:928px;top:617px;width:566px;height:1px;background:#000"></div>
+<div class="ln" style="left:1127px;top:337px;width:1px;height:320px;background:#000"></div>
+<div class="t b" style="left:935px;top:301.59px;font-size:26px">Summary</div>
+<div class="t b" style="left:935px;top:348.31px;font-size:20.5px">Statement Date</div>
+<div class="t" style="right:173px;top:348.25px;font-size:21px">12 JAN 2024</div>
+<div class="t b" style="left:935px;top:388.31px;font-size:20.5px">Period Covered</div>
+<div class="t" style="right:173px;top:388.25px;font-size:21px">13 DEC 2023 to 12 JAN 2024</div>
+<div class="t b" style="left:935px;top:428.31px;font-size:20.5px">Previous Balance</div>
+<div class="t" style="right:173px;top:428.25px;font-size:21px">£10,250.44</div>
+<div class="t b" style="left:935px;top:468.31px;font-size:20.5px">Paid In</div>
+<div class="t" style="right:173px;top:468.25px;font-size:21px">£1,909.02</div>
+<div class="t b" style="left:935px;top:508.31px;font-size:20.5px">Withdrawn</div>
+<div class="t" style="right:173px;top:508.25px;font-size:21px">£6,311.22</div>
+<div class="t b" style="left:935px;top:548.31px;font-size:20.5px">New Balance</div>
+<div class="t" style="right:173px;top:548.25px;font-size:21px">£5,848.24</div>
+<div class="t b" style="left:935px;top:588.31px;font-size:20.5px">BIC</div>
+<div class="t" style="right:173px;top:588.25px;font-size:21px">NWBKGB2L</div>
+<div class="t b" style="left:935px;top:628.31px;font-size:20.5px">IBAN</div>
+<div class="t" style="right:173px;top:628.25px;font-size:21px">GB16NWBK60204845624011</div>
+<div class="sh" style="left:158px;top:735px;width:1336px;height:88px"></div>
+<div class="t b" style="left:158px;width:1336px;text-align:center;top:751.97px;font-size:46px">Welcome to your NatWest Statement</div>
+<div class="t" style="left:158px;top:828.12px;font-size:22px">Why file and store your statements when we can do it for you? Manage your statements online at <b>www.natwest.com</b>.</div>
+<div class="t" style="left:158px;top:856.12px;font-size:22px">If you have changed your address, telephone number, email address or occupation, please let us know.</div>
+<div class="sh" style="left:158px;top:897px;width:1336px;height:48px"></div>
+<div class="t b" style="left:163px;top:910.12px;font-size:22px">Date</div>
+<div class="t b" style="left:308px;top:910.12px;font-size:22px">Description</div>
+<div class="t b" style="right:561px;top:910.12px;font-size:22px">Paid In(£)</div>
+<div class="t b" style="right:404px;top:910.12px;font-size:22px">Withdrawn(£)</div>
+<div class="t b" style="right:215px;top:910.12px;font-size:22px">Balance(£)</div>
+<div class="sh" style="left:158px;top:979px;width:1336px;height:35px"></div>
+<div class="sh" style="left:158px;top:1049px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:1171px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:1294px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:1416px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:1538px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:1660px;width:1336px;height:34px"></div>
+<div class="sh" style="left:158px;top:1756px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:1878px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:2000px;width:1336px;height:61px"></div>
+<div class="ln" style="left:157px;top:895px;width:2px;height:1227px;background:#bdbebd"></div>
+<div class="ln" style="left:1493px;top:895px;width:2px;height:1227px;background:#bdbebd"></div>
+<div class="t" style="left:308px;top:953.12px;font-size:22px">BROUGHT FORWARD</div>
+<div class="t" style="left:163px;top:953.12px;font-size:22px">13 DEC 2023</div>
+<div class="t" style="right:215px;top:953.12px;font-size:22px">10,250.44</div>
+<div class="t" style="left:308px;top:987.12px;font-size:22px">Standing Order SABA HAMID</div>
+<div class="t" style="right:404px;top:987.12px;font-size:22px">100.00</div>
+<div class="t" style="right:215px;top:987.12px;font-size:22px">10,150.44</div>
+<div class="t" style="left:308px;top:1022.12px;font-size:22px">Direct Debit PAYPAL PAYMENT</div>
+<div class="t" style="right:404px;top:1022.12px;font-size:22px">63.33</div>
+<div class="t" style="right:215px;top:1022.12px;font-size:22px">10,087.11</div>
+<div class="t" style="left:308px;top:1057.12px;font-size:22px">Card Transaction 9637 13DEC23 C TESCO STORES 4357</div>
+<div class="t" style="left:308px;top:1083.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="left:163px;top:1057.12px;font-size:22px">14 DEC</div>
+<div class="t" style="right:404px;top:1083.12px;font-size:22px">27.62</div>
+<div class="t" style="right:215px;top:1083.12px;font-size:22px">10,059.49</div>
+<div class="t" style="left:308px;top:1118.12px;font-size:22px">Card Transaction 9637 12DEC23 C ALDI 72 772</div>
+<div class="t" style="left:308px;top:1144.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:1144.12px;font-size:22px">35.40</div>
+<div class="t" style="right:215px;top:1144.12px;font-size:22px">10,024.09</div>
+<div class="t" style="left:308px;top:1179.12px;font-size:22px">Automated Credit F MUSRUR FP 15/12/23 1709</div>
+<div class="t" style="left:308px;top:1205.12px;font-size:22px">100000001254857796</div>
+<div class="t" style="left:163px;top:1179.12px;font-size:22px">15 DEC</div>
+<div class="t" style="right:561px;top:1205.12px;font-size:22px">4.49</div>
+<div class="t" style="right:215px;top:1205.12px;font-size:22px">10,028.58</div>
+<div class="t" style="left:308px;top:1240.12px;font-size:22px">OnLine Transaction HEATHCOTE SA CURRY VIA MOBILE -</div>
+<div class="t" style="left:308px;top:1266.12px;font-size:22px">PYMT</div>
+<div class="t" style="left:163px;top:1240.12px;font-size:22px">18 DEC</div>
+<div class="t" style="right:561px;top:1266.12px;font-size:22px">15.00</div>
+<div class="t" style="right:215px;top:1266.12px;font-size:22px">10,043.58</div>
+<div class="t" style="left:308px;top:1302.12px;font-size:22px">OnLine Transaction G FISHER MECHANICA A AZIZ VIA</div>
+<div class="t" style="left:308px;top:1328.12px;font-size:22px">MOBILE - PYMT FP 18/12/23 10 04181526224118000N</div>
+<div class="t" style="right:404px;top:1328.12px;font-size:22px">50.00</div>
+<div class="t" style="right:215px;top:1328.12px;font-size:22px">9,993.58</div>
+<div class="t" style="left:308px;top:1363.12px;font-size:22px">Card Transaction 9637 14DEC23 C ALDI 72 772</div>
+<div class="t" style="left:308px;top:1389.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:1389.12px;font-size:22px">25.89</div>
+<div class="t" style="right:215px;top:1389.12px;font-size:22px">9,967.69</div>
+<div class="t" style="left:308px;top:1424.12px;font-size:22px">Card Transaction 9637 15DEC23 C SAVERS HEALTH &amp;</div>
+<div class="t" style="left:308px;top:1450.12px;font-size:22px">BEAUTY STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:1450.12px;font-size:22px">0.95</div>
+<div class="t" style="right:215px;top:1450.12px;font-size:22px">9,966.74</div>
+<div class="t" style="left:308px;top:1485.12px;font-size:22px">Card Transaction 9637 15DEC23 C SHARMA GARAGES</div>
+<div class="t" style="left:308px;top:1511.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:1511.12px;font-size:22px">25.01</div>
+<div class="t" style="right:215px;top:1511.12px;font-size:22px">9,941.73</div>
+<div class="t" style="left:308px;top:1546.12px;font-size:22px">Card Transaction 9637 15DEC23 C SHARMA GARAGES</div>
+<div class="t" style="left:308px;top:1572.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:1572.12px;font-size:22px">15.48</div>
+<div class="t" style="right:215px;top:1572.12px;font-size:22px">9,926.25</div>
+<div class="t" style="left:308px;top:1607.12px;font-size:22px">Card Transaction 9637 16DEC23 C ROADHOUSE FAST FOOD</div>
+<div class="t" style="left:308px;top:1633.12px;font-size:22px">WEST MIDLANDS GB</div>
+<div class="t" style="right:404px;top:1633.12px;font-size:22px">21.21</div>
+<div class="t" style="right:215px;top:1633.12px;font-size:22px">9,905.04</div>
+<div class="t" style="left:308px;top:1668.12px;font-size:22px">Standing Order ICEC FP 18/12/23 30 44013229466981000N</div>
+<div class="t" style="right:404px;top:1668.12px;font-size:22px">20.00</div>
+<div class="t" style="right:215px;top:1668.12px;font-size:22px">9,885.04</div>
+<div class="t" style="left:308px;top:1702.12px;font-size:22px">Card Transaction 9637 18DEC23 TESCO STORES 4357</div>
+<div class="t" style="left:308px;top:1728.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="left:163px;top:1702.12px;font-size:22px">19 DEC</div>
+<div class="t" style="right:404px;top:1728.12px;font-size:22px">39.35</div>
+<div class="t" style="right:215px;top:1728.12px;font-size:22px">9,845.69</div>
+<div class="t" style="left:308px;top:1764.12px;font-size:22px">Card Transaction 9637 18DEC23 C BOOTS,STOURBRIDGE</div>
+<div class="t" style="left:308px;top:1790.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:1790.12px;font-size:22px">4.66</div>
+<div class="t" style="right:215px;top:1790.12px;font-size:22px">9,841.03</div>
+<div class="t" style="left:308px;top:1825.12px;font-size:22px">Card Transaction 9637 18DEC23 C DAY BREAK</div>
+<div class="t" style="left:308px;top:1851.12px;font-size:22px">STOURBRIDGE D GB</div>
+<div class="t" style="right:404px;top:1851.12px;font-size:22px">1.58</div>
+<div class="t" style="right:215px;top:1851.12px;font-size:22px">9,839.45</div>
+<div class="t" style="left:308px;top:1886.12px;font-size:22px">Card Transaction 9637 19DEC23 PAYPAL *EBAY UK</div>
+<div class="t" style="left:308px;top:1912.12px;font-size:22px">35314369001 GB</div>
+<div class="t" style="left:163px;top:1886.12px;font-size:22px">20 DEC</div>
+<div class="t" style="right:404px;top:1912.12px;font-size:22px">18.69</div>
+<div class="t" style="right:215px;top:1912.12px;font-size:22px">9,820.76</div>
+<div class="t" style="left:308px;top:1947.12px;font-size:22px">Card Transaction 9637 20DEC23 C TESCO STORES 4357</div>
+<div class="t" style="left:308px;top:1973.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="left:163px;top:1947.12px;font-size:22px">21 DEC</div>
+<div class="t" style="right:404px;top:1973.12px;font-size:22px">32.44</div>
+<div class="t" style="right:215px;top:1973.12px;font-size:22px">9,788.32</div>
+<div class="t" style="left:308px;top:2008.12px;font-size:22px">Card Transaction 9637 21DEC23 C TESCO STORES 4357</div>
+<div class="t" style="left:308px;top:2034.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="left:163px;top:2008.12px;font-size:22px">22 DEC</div>
+<div class="t" style="right:404px;top:2034.12px;font-size:22px">22.59</div>
+<div class="t" style="right:215px;top:2034.12px;font-size:22px">9,765.73</div>
+<div class="t" style="left:308px;top:2069.12px;font-size:22px">Card Transaction 9637 21DEC23 TAPTAP SEND UK LTD</div>
+<div class="t" style="left:308px;top:2095.12px;font-size:22px">LONDON GB</div>
+<div class="t" style="right:404px;top:2095.12px;font-size:22px">300.00</div>
+<div class="t" style="right:215px;top:2095.12px;font-size:22px">9,465.73</div>
+<div class="t" style="left:158px;top:2165.77px;font-size:17px">National Westminster Bank Plc. Registered in England &amp; Wales No.929027.</div>
+<div class="t" style="left:158px;top:2183.77px;font-size:17px">Registered Office: 250 Bishopsgate, London, EC2M 4AA.</div>
+<div class="t" style="left:158px;top:2201.77px;font-size:17px">Authorised by the Prudential Regulation Authority and regulated by the Financial Conduct Authority and the Prudential Regulation Authority.</div>
+<div class="t" style="right:160px;top:2290.84px;font-size:16.5px">RETSTMT - V110 05/01/24</div>
+
+<div class="ln" style="left:158px;top:979px;width:1336px;height:3px;background:#cecace"></div>
+<div class="ln" style="left:158px;top:1014px;width:1336px;height:2px;background:#c1c2c1"></div>
+<div class="ln" style="left:158px;top:1048px;width:1336px;height:3px;background:#cecece"></div>
+<div class="ln" style="left:158px;top:1110px;width:1336px;height:2px;background:#c1c2c1"></div>
+<div class="ln" style="left:158px;top:1171px;width:1336px;height:2px;background:#bdbebd"></div>
+<div class="ln" style="left:158px;top:1232px;width:1336px;height:2px;background:#c1c0c1"></div>
+<div class="ln" style="left:158px;top:1293px;width:1336px;height:3px;background:#cecece"></div>
+<div class="ln" style="left:158px;top:1354px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:1415px;width:1336px;height:3px;background:#d6d2d6"></div>
+<div class="ln" style="left:158px;top:1476px;width:1336px;height:3px;background:#cecace"></div>
+<div class="ln" style="left:158px;top:1538px;width:1336px;height:2px;background:#c1c0c1"></div>
+<div class="ln" style="left:158px;top:1599px;width:1336px;height:2px;background:#bdbebd"></div>
+<div class="ln" style="left:158px;top:1660px;width:1336px;height:2px;background:#c1c2c1"></div>
+<div class="ln" style="left:158px;top:1694px;width:1336px;height:3px;background:#cecece"></div>
+<div class="ln" style="left:158px;top:1756px;width:1336px;height:2px;background:#c1c2c1"></div>
+<div class="ln" style="left:158px;top:1817px;width:1336px;height:2px;background:#bdbebd"></div>
+<div class="ln" style="left:158px;top:1878px;width:1336px;height:2px;background:#c1c0c1"></div>
+<div class="ln" style="left:158px;top:1939px;width:1336px;height:2px;background:#c5c4c5"></div>
+<div class="ln" style="left:158px;top:2000px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:2061px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:2122px;width:1336px;height:3px;background:#cecece"></div>
+
+<div class="ln" style="left:158px;top:895px;width:1336px;height:3px;background:#cecace"></div>
+<div class="ln" style="left:158px;top:945px;width:1336px;height:2px;background:#c5c4c5"></div>
+</section>
+<section class="page" data-page="2" data-src="assets/source/p2.jpg">
+<div class="t b" style="left:157px;top:81.99px;font-size:23px">Account Name</div>
+<div class="t" style="left:159px;top:109.12px;font-size:22px">MR A AZIZ</div>
+<div class="t" style="left:159px;top:135.12px;font-size:22px">REWARD ACCOUNT</div>
+<div class="t b" style="left:661px;top:81.99px;font-size:23px">Account No</div>
+<div class="t" style="left:661px;top:109.12px;font-size:22px">45624011</div>
+<div class="t b" style="left:804px;top:81.99px;font-size:23px">Sort Code</div>
+<div class="t" style="left:804px;top:109.12px;font-size:22px">60-20-48</div>
+<div class="t b" style="left:930px;top:81.99px;font-size:23px">Page No</div>
+<div class="t" style="left:931px;top:109.12px;font-size:22px">2 of 4</div>
+<img class="logo" src="data:image/png;base64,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" style="left:1180px;top:40px;width:332px;height:132px" alt="NatWest">
+<div class="sh" style="left:158px;top:245px;width:1336px;height:49px"></div>
+<div class="t b" style="left:163px;top:258.12px;font-size:22px">Date</div>
+<div class="t b" style="left:308px;top:258.12px;font-size:22px">Description</div>
+<div class="t b" style="right:561px;top:258.12px;font-size:22px">Paid In(£)</div>
+<div class="t b" style="right:404px;top:258.12px;font-size:22px">Withdrawn(£)</div>
+<div class="t b" style="right:215px;top:258.12px;font-size:22px">Balance(£)</div>
+<div class="sh" style="left:158px;top:328px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:423px;width:1336px;height:35px"></div>
+<div class="sh" style="left:158px;top:519px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:641px;width:1336px;height:62px"></div>
+<div class="sh" style="left:158px;top:737px;width:1336px;height:35px"></div>
+<div class="sh" style="left:158px;top:833px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:955px;width:1336px;height:35px"></div>
+<div class="sh" style="left:158px;top:1051px;width:1336px;height:34px"></div>
+<div class="sh" style="left:158px;top:1146px;width:1336px;height:35px"></div>
+<div class="sh" style="left:158px;top:1242px;width:1336px;height:34px"></div>
+<div class="sh" style="left:158px;top:1311px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:1406px;width:1336px;height:62px"></div>
+<div class="sh" style="left:158px;top:1529px;width:1336px;height:34px"></div>
+<div class="sh" style="left:158px;top:1624px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:1747px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:1842px;width:1336px;height:35px"></div>
+<div class="sh" style="left:158px;top:1911px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:2034px;width:1336px;height:61px"></div>
+<div class="ln" style="left:157px;top:243px;width:2px;height:1852px;background:#bdbebd"></div>
+<div class="ln" style="left:1493px;top:243px;width:2px;height:1852px;background:#bdbebd"></div>
+<div class="t" style="left:308px;top:302.12px;font-size:22px">BROUGHT FORWARD</div>
+<div class="t" style="right:215px;top:302.12px;font-size:22px">9,465.73</div>
+<div class="t" style="left:308px;top:336.12px;font-size:22px">Card Transaction 9637 21DEC23 C ICELAND STOURBRIDGE</div>
+<div class="t" style="left:308px;top:362.12px;font-size:22px">GB</div>
+<div class="t" style="right:404px;top:362.12px;font-size:22px">10.00</div>
+<div class="t" style="right:215px;top:362.12px;font-size:22px">9,455.73</div>
+<div class="t" style="left:308px;top:397.12px;font-size:22px">Direct Debit TV LICENCE QBP1</div>
+<div class="t" style="right:404px;top:397.12px;font-size:22px">41.00</div>
+<div class="t" style="right:215px;top:397.12px;font-size:22px">9,414.73</div>
+<div class="t" style="left:308px;top:431.12px;font-size:22px">OnLine Transaction SABA HAMID A AZIZ VIA MOBILE - PYMT</div>
+<div class="t" style="left:163px;top:431.12px;font-size:22px">27 DEC</div>
+<div class="t" style="right:404px;top:431.12px;font-size:22px">150.00</div>
+<div class="t" style="right:215px;top:431.12px;font-size:22px">9,264.73</div>
+<div class="t" style="left:308px;top:466.12px;font-size:22px">Card Transaction 9637 24DEC23 C DAY BREAK</div>
+<div class="t" style="left:308px;top:492.12px;font-size:22px">STOURBRIDGE D GB</div>
+<div class="t" style="right:404px;top:492.12px;font-size:22px">1.25</div>
+<div class="t" style="right:215px;top:492.12px;font-size:22px">9,263.48</div>
+<div class="t" style="left:308px;top:527.12px;font-size:22px">Card Transaction 9637 22DEC23 C ALDI 72 772</div>
+<div class="t" style="left:308px;top:553.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:553.12px;font-size:22px">31.44</div>
+<div class="t" style="right:215px;top:553.12px;font-size:22px">9,232.04</div>
+<div class="t" style="left:308px;top:588.12px;font-size:22px">Card Transaction 9637 24DEC23 TAPTAP SEND UK LTD</div>
+<div class="t" style="left:308px;top:614.12px;font-size:22px">LONDON GB</div>
+<div class="t" style="right:404px;top:614.12px;font-size:22px">821.92</div>
+<div class="t" style="right:215px;top:614.12px;font-size:22px">8,410.12</div>
+<div class="t" style="left:308px;top:649.12px;font-size:22px">Card Transaction 9637 24DEC23 C CAKEBOX STOURBRIDGE</div>
+<div class="t" style="left:308px;top:675.12px;font-size:22px">STOURBRIDGE D GB</div>
+<div class="t" style="right:404px;top:675.12px;font-size:22px">31.99</div>
+<div class="t" style="right:215px;top:675.12px;font-size:22px">8,378.13</div>
+<div class="t" style="left:308px;top:711.12px;font-size:22px">Standing Order CLOSED ACCOUNT</div>
+<div class="t" style="right:404px;top:711.12px;font-size:22px">50.00</div>
+<div class="t" style="right:215px;top:711.12px;font-size:22px">8,328.13</div>
+<div class="t" style="left:308px;top:745.12px;font-size:22px">Direct Debit O2</div>
+<div class="t" style="right:404px;top:745.12px;font-size:22px">13.10</div>
+<div class="t" style="right:215px;top:745.12px;font-size:22px">8,315.03</div>
+<div class="t" style="left:308px;top:780.12px;font-size:22px">Card Transaction 9637 28DEC23 TAPTAP SEND UK LTD</div>
+<div class="t" style="left:308px;top:806.12px;font-size:22px">LONDON GB</div>
+<div class="t" style="left:163px;top:780.12px;font-size:22px">28 DEC</div>
+<div class="t" style="right:404px;top:806.12px;font-size:22px">817.44</div>
+<div class="t" style="right:215px;top:806.12px;font-size:22px">7,497.59</div>
+<div class="t" style="left:308px;top:841.12px;font-size:22px">Card Transaction 9637 27DEC23 C MERCHANTS</div>
+<div class="t" style="left:308px;top:867.12px;font-size:22px">STOURBRIDGE STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:867.12px;font-size:22px">13.20</div>
+<div class="t" style="right:215px;top:867.12px;font-size:22px">7,484.39</div>
+<div class="t" style="left:308px;top:902.12px;font-size:22px">Card Transaction 9637 27DEC23 C MERCHANTS</div>
+<div class="t" style="left:308px;top:928.12px;font-size:22px">STOURBRIDGE STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:928.12px;font-size:22px">2.10</div>
+<div class="t" style="right:215px;top:928.12px;font-size:22px">7,482.29</div>
+<div class="t" style="left:308px;top:963.12px;font-size:22px">Direct Debit NATWEST BNPL VIRTU</div>
+<div class="t" style="right:404px;top:963.12px;font-size:22px">105.00</div>
+<div class="t" style="right:215px;top:963.12px;font-size:22px">7,377.29</div>
+<div class="t" style="left:308px;top:998.12px;font-size:22px">Card Transaction 9637 28DEC23 C TESCO STORES 4357</div>
+<div class="t" style="left:308px;top:1024.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="left:163px;top:998.12px;font-size:22px">29 DEC</div>
+<div class="t" style="right:404px;top:1024.12px;font-size:22px">38.33</div>
+<div class="t" style="right:215px;top:1024.12px;font-size:22px">7,338.96</div>
+<div class="t" style="left:308px;top:1059.12px;font-size:22px">Direct Debit VODAFONE LTD</div>
+<div class="t" style="right:404px;top:1059.12px;font-size:22px">11.00</div>
+<div class="t" style="right:215px;top:1059.12px;font-size:22px">7,327.96</div>
+<div class="t" style="left:308px;top:1093.12px;font-size:22px">OnLine Transaction From A/C 45697175 ZEB &amp; AZIZ Via</div>
+<div class="t" style="left:308px;top:1119.12px;font-size:22px">Mobile Xfer</div>
+<div class="t" style="left:163px;top:1093.12px;font-size:22px">02 JAN 2024</div>
+<div class="t" style="right:561px;top:1119.12px;font-size:22px">300.00</div>
+<div class="t" style="right:215px;top:1119.12px;font-size:22px">7,627.96</div>
+<div class="t" style="left:308px;top:1154.12px;font-size:22px">Charges 12DEC A/C 45624011</div>
+<div class="t" style="right:404px;top:1154.12px;font-size:22px">2.00</div>
+<div class="t" style="right:215px;top:1154.12px;font-size:22px">7,625.96</div>
+<div class="t" style="left:308px;top:1189.12px;font-size:22px">Card Transaction 9637 29DEC23 TAPTAP SEND UK LTD</div>
+<div class="t" style="left:308px;top:1215.12px;font-size:22px">LONDON GB</div>
+<div class="t" style="right:404px;top:1215.12px;font-size:22px">200.00</div>
+<div class="t" style="right:215px;top:1215.12px;font-size:22px">7,425.96</div>
+<div class="t" style="left:308px;top:1250.12px;font-size:22px">Direct Debit NDCS</div>
+<div class="t" style="right:404px;top:1250.12px;font-size:22px">3.00</div>
+<div class="t" style="right:215px;top:1250.12px;font-size:22px">7,422.96</div>
+<div class="t" style="left:308px;top:1284.12px;font-size:22px">Direct Debit DVLA-EJ61UYE</div>
+<div class="t" style="right:404px;top:1284.12px;font-size:22px">13.12</div>
+<div class="t" style="right:215px;top:1284.12px;font-size:22px">7,409.84</div>
+<div class="t" style="left:308px;top:1319.12px;font-size:22px">Card Transaction 9637 02JAN24 ALDI 72 772 STOURBRIDGE</div>
+<div class="t" style="left:308px;top:1345.12px;font-size:22px">GB</div>
+<div class="t" style="left:163px;top:1319.12px;font-size:22px">03 JAN</div>
+<div class="t" style="right:404px;top:1345.12px;font-size:22px">47.61</div>
+<div class="t" style="right:215px;top:1345.12px;font-size:22px">7,362.23</div>
+<div class="t" style="left:308px;top:1380.12px;font-size:22px">Direct Debit OCTOPUS ENERGY</div>
+<div class="t" style="right:404px;top:1380.12px;font-size:22px">276.85</div>
+<div class="t" style="right:215px;top:1380.12px;font-size:22px">7,085.38</div>
+<div class="t" style="left:308px;top:1414.12px;font-size:22px">Automated Credit MAIMUNA DANHASSAN MAIMUNA ORDER</div>
+<div class="t" style="left:308px;top:1440.12px;font-size:22px">BDAY FP 04/01/24 1048 PHJ1TTKSF5XFB6NCHR</div>
+<div class="t" style="left:163px;top:1414.12px;font-size:22px">04 JAN</div>
+<div class="t" style="right:561px;top:1440.12px;font-size:22px">50.00</div>
+<div class="t" style="right:215px;top:1440.12px;font-size:22px">7,135.38</div>
+<div class="t" style="left:308px;top:1476.12px;font-size:22px">Card Transaction 9637 03JAN24 C ICELAND STOURBRIDGE</div>
+<div class="t" style="left:308px;top:1502.12px;font-size:22px">GB</div>
+<div class="t" style="right:404px;top:1502.12px;font-size:22px">6.00</div>
+<div class="t" style="right:215px;top:1502.12px;font-size:22px">7,129.38</div>
+<div class="t" style="left:308px;top:1537.12px;font-size:22px">Direct Debit PAYPAL PAYMENT</div>
+<div class="t" style="right:404px;top:1537.12px;font-size:22px">2.99</div>
+<div class="t" style="right:215px;top:1537.12px;font-size:22px">7,126.39</div>
+<div class="t" style="left:308px;top:1571.12px;font-size:22px">OnLine Transaction Muhammad Yousaf Aziz VIA MOBILE -</div>
+<div class="t" style="left:308px;top:1597.12px;font-size:22px">PYMT FP 04/01/24 10 29200006169307000N</div>
+<div class="t" style="left:163px;top:1571.12px;font-size:22px">05 JAN</div>
+<div class="t" style="right:404px;top:1597.12px;font-size:22px">2,000.00</div>
+<div class="t" style="right:215px;top:1597.12px;font-size:22px">5,126.39</div>
+<div class="t" style="left:308px;top:1632.12px;font-size:22px">Card Transaction 9637 04JAN24 C TESCO STORES 4357</div>
+<div class="t" style="left:308px;top:1658.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:1658.12px;font-size:22px">37.26</div>
+<div class="t" style="right:215px;top:1658.12px;font-size:22px">5,089.13</div>
+<div class="t" style="left:308px;top:1693.12px;font-size:22px">Card Transaction 9637 04JAN24 C SAVERS HEALTH &amp;</div>
+<div class="t" style="left:308px;top:1719.12px;font-size:22px">BEAUTY STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:1719.12px;font-size:22px">0.95</div>
+<div class="t" style="right:215px;top:1719.12px;font-size:22px">5,088.18</div>
+<div class="t" style="left:308px;top:1755.12px;font-size:22px">Card Transaction 9637 04JAN24 TAPTAP SEND TRANSFER</div>
+<div class="t" style="left:308px;top:1781.12px;font-size:22px">0808 168 7707 GB</div>
+<div class="t" style="right:404px;top:1781.12px;font-size:22px">100.00</div>
+<div class="t" style="right:215px;top:1781.12px;font-size:22px">4,988.18</div>
+<div class="t" style="left:308px;top:1816.12px;font-size:22px">Standing Order AMER</div>
+<div class="t" style="right:404px;top:1816.12px;font-size:22px">100.00</div>
+<div class="t" style="right:215px;top:1816.12px;font-size:22px">4,888.18</div>
+<div class="t" style="left:308px;top:1850.12px;font-size:22px">Direct Debit NHSBSA PPC</div>
+<div class="t" style="right:404px;top:1850.12px;font-size:22px">11.16</div>
+<div class="t" style="right:215px;top:1850.12px;font-size:22px">4,877.02</div>
+<div class="t" style="left:308px;top:1885.12px;font-size:22px">Direct Debit FIRSTCENTRALSERV</div>
+<div class="t" style="right:404px;top:1885.12px;font-size:22px">74.19</div>
+<div class="t" style="right:215px;top:1885.12px;font-size:22px">4,802.83</div>
+<div class="t" style="left:308px;top:1919.12px;font-size:22px">Automated Credit M AKHTER AKHTER FP 08/01/24 1326</div>
+<div class="t" style="left:308px;top:1945.12px;font-size:22px">100000001268411366</div>
+<div class="t" style="left:163px;top:1919.12px;font-size:22px">08 JAN</div>
+<div class="t" style="right:561px;top:1945.12px;font-size:22px">1,539.53</div>
+<div class="t" style="right:215px;top:1945.12px;font-size:22px">6,342.36</div>
+<div class="t" style="left:308px;top:1980.12px;font-size:22px">Card Transaction 9637 06JAN24 C DAY BREAK</div>
+<div class="t" style="left:308px;top:2006.12px;font-size:22px">STOURBRIDGE D GB</div>
+<div class="t" style="right:404px;top:2006.12px;font-size:22px">2.99</div>
+<div class="t" style="right:215px;top:2006.12px;font-size:22px">6,339.37</div>
+<div class="t" style="left:308px;top:2042.12px;font-size:22px">Card Transaction 9637 06JAN24 C ALDI 72 772</div>
+<div class="t" style="left:308px;top:2068.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:2068.12px;font-size:22px">21.08</div>
+<div class="t" style="right:215px;top:2068.12px;font-size:22px">6,318.29</div>
+
+<div class="ln" style="left:158px;top:327px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:388px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:423px;width:1336px;height:2px;background:#bdc0bd"></div>
+<div class="ln" style="left:158px;top:457px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:518px;width:1336px;height:3px;background:#cecece"></div>
+<div class="ln" style="left:158px;top:580px;width:1336px;height:2px;background:#c1c2c1"></div>
+<div class="ln" style="left:158px;top:641px;width:1336px;height:2px;background:#bdbebd"></div>
+<div class="ln" style="left:158px;top:702px;width:1336px;height:2px;background:#c1c2c1"></div>
+<div class="ln" style="left:158px;top:736px;width:1336px;height:3px;background:#cecece"></div>
+<div class="ln" style="left:158px;top:771px;width:1336px;height:2px;background:#c1c2c1"></div>
+<div class="ln" style="left:158px;top:832px;width:1336px;height:3px;background:#cecece"></div>
+<div class="ln" style="left:158px;top:893px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:954px;width:1336px;height:3px;background:#d6d2d6"></div>
+<div class="ln" style="left:158px;top:989px;width:1336px;height:2px;background:#bdc0bd"></div>
+<div class="ln" style="left:158px;top:1050px;width:1336px;height:3px;background:#cecace"></div>
+<div class="ln" style="left:158px;top:1084px;width:1336px;height:3px;background:#cecece"></div>
+<div class="ln" style="left:158px;top:1146px;width:1336px;height:2px;background:#c1c0c1"></div>
+<div class="ln" style="left:158px;top:1180px;width:1336px;height:3px;background:#ced2ce"></div>
+<div class="ln" style="left:158px;top:1241px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:1276px;width:1336px;height:2px;background:#bdbebd"></div>
+<div class="ln" style="left:158px;top:1310px;width:1336px;height:3px;background:#d6dbde"></div>
+<div class="ln" style="left:158px;top:1371px;width:1336px;height:3px;background:#d6d2d6"></div>
+<div class="ln" style="left:158px;top:1406px;width:1336px;height:2px;background:#c1c0c1"></div>
+<div class="ln" style="left:158px;top:1467px;width:1336px;height:3px;background:#cecece"></div>
+<div class="ln" style="left:158px;top:1528px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:1563px;width:1336px;height:2px;background:#bdc0bd"></div>
+<div class="ln" style="left:158px;top:1624px;width:1336px;height:2px;background:#bdbebd"></div>
+<div class="ln" style="left:158px;top:1685px;width:1336px;height:2px;background:#c1c2c1"></div>
+<div class="ln" style="left:158px;top:1746px;width:1336px;height:3px;background:#d6d2d6"></div>
+<div class="ln" style="left:158px;top:1807px;width:1336px;height:3px;background:#dedbde"></div>
+<div class="ln" style="left:158px;top:1842px;width:1336px;height:2px;background:#bdbebd"></div>
+<div class="ln" style="left:158px;top:1876px;width:1336px;height:3px;background:#dedbde"></div>
+<div class="ln" style="left:158px;top:1911px;width:1336px;height:2px;background:#bdbebd"></div>
+<div class="ln" style="left:158px;top:1972px;width:1336px;height:2px;background:#c1c0c1"></div>
+<div class="ln" style="left:158px;top:2033px;width:1336px;height:3px;background:#cecece"></div>
+<div class="ln" style="left:158px;top:2094px;width:1336px;height:3px;background:#d6d7d6"></div>
+
+<div class="ln" style="left:158px;top:243px;width:1336px;height:2px;background:#bdbebd"></div>
+</section>
+<section class="page" data-page="3" data-src="assets/source/p3.jpg">
+<div class="t b" style="left:157px;top:81.99px;font-size:23px">Account Name</div>
+<div class="t" style="left:159px;top:109.12px;font-size:22px">MR A AZIZ</div>
+<div class="t" style="left:159px;top:135.12px;font-size:22px">REWARD ACCOUNT</div>
+<div class="t b" style="left:661px;top:81.99px;font-size:23px">Account No</div>
+<div class="t" style="left:661px;top:109.12px;font-size:22px">45624011</div>
+<div class="t b" style="left:804px;top:81.99px;font-size:23px">Sort Code</div>
+<div class="t" style="left:804px;top:109.12px;font-size:22px">60-20-48</div>
+<div class="t b" style="left:930px;top:81.99px;font-size:23px">Page No</div>
+<div class="t" style="left:931px;top:109.12px;font-size:22px">3 of 4</div>
+<img class="logo" src="data:image/png;base64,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" style="left:1180px;top:40px;width:332px;height:132px" alt="NatWest">
+<div class="sh" style="left:158px;top:245px;width:1336px;height:49px"></div>
+<div class="t b" style="left:163px;top:258.12px;font-size:22px">Date</div>
+<div class="t b" style="left:308px;top:258.12px;font-size:22px">Description</div>
+<div class="t b" style="right:561px;top:258.12px;font-size:22px">Paid In(£)</div>
+<div class="t b" style="right:404px;top:258.12px;font-size:22px">Withdrawn(£)</div>
+<div class="t b" style="right:215px;top:258.12px;font-size:22px">Balance(£)</div>
+<div class="sh" style="left:158px;top:328px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:450px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:545px;width:1336px;height:35px"></div>
+<div class="sh" style="left:158px;top:614px;width:1336px;height:61px"></div>
+<div class="sh" style="left:158px;top:736px;width:1336px;height:35px"></div>
+<div class="sh" style="left:158px;top:832px;width:1336px;height:61px"></div>
+<div class="ln" style="left:157px;top:243px;width:2px;height:650px;background:#bdbebd"></div>
+<div class="ln" style="left:1493px;top:243px;width:2px;height:650px;background:#bdbebd"></div>
+<div class="t" style="left:308px;top:302.12px;font-size:22px">BROUGHT FORWARD</div>
+<div class="t" style="right:215px;top:302.12px;font-size:22px">6,318.29</div>
+<div class="t" style="left:308px;top:336.12px;font-size:22px">Card Transaction 9637 05JAN24 C SHARMA GARAGES</div>
+<div class="t" style="left:308px;top:362.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:362.12px;font-size:22px">36.07</div>
+<div class="t" style="right:215px;top:362.12px;font-size:22px">6,282.22</div>
+<div class="t" style="left:308px;top:397.12px;font-size:22px">Card Transaction 9637 06JAN24 C HOME BARGAINS</div>
+<div class="t" style="left:308px;top:423.12px;font-size:22px">STOURBRI STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:423.12px;font-size:22px">2.98</div>
+<div class="t" style="right:215px;top:423.12px;font-size:22px">6,279.24</div>
+<div class="t" style="left:308px;top:458.12px;font-size:22px">Card Transaction 9637 05JAN24 PAYPAL *EBAY UK</div>
+<div class="t" style="left:308px;top:484.12px;font-size:22px">35314369001 GB</div>
+<div class="t" style="right:404px;top:484.12px;font-size:22px">11.16</div>
+<div class="t" style="right:215px;top:484.12px;font-size:22px">6,268.08</div>
+<div class="t" style="left:308px;top:519.12px;font-size:22px">Direct Debit POSTOFFICE MONEY</div>
+<div class="t" style="right:404px;top:519.12px;font-size:22px">193.90</div>
+<div class="t" style="right:215px;top:519.12px;font-size:22px">6,074.18</div>
+<div class="t" style="left:308px;top:553.12px;font-size:22px">Direct Debit FIRSTCENTRALSERV</div>
+<div class="t" style="right:404px;top:553.12px;font-size:22px">65.79</div>
+<div class="t" style="right:215px;top:553.12px;font-size:22px">6,008.39</div>
+<div class="t" style="left:308px;top:588.12px;font-size:22px">Direct Debit TALKTALK TELECOM T</div>
+<div class="t" style="left:163px;top:588.12px;font-size:22px">09 JAN</div>
+<div class="t" style="right:404px;top:588.12px;font-size:22px">26.00</div>
+<div class="t" style="right:215px;top:588.12px;font-size:22px">5,982.39</div>
+<div class="t" style="left:308px;top:622.12px;font-size:22px">Card Transaction 9637 09JAN24 C TESCO STORES 4357</div>
+<div class="t" style="left:308px;top:648.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="left:163px;top:622.12px;font-size:22px">10 JAN</div>
+<div class="t" style="right:404px;top:648.12px;font-size:22px">43.84</div>
+<div class="t" style="right:215px;top:648.12px;font-size:22px">5,938.55</div>
+<div class="t" style="left:308px;top:683.12px;font-size:22px">Card Transaction 9637 09JAN24 C DAY BREAK</div>
+<div class="t" style="left:308px;top:709.12px;font-size:22px">STOURBRIDGE D GB</div>
+<div class="t" style="right:404px;top:709.12px;font-size:22px">1.00</div>
+<div class="t" style="right:215px;top:709.12px;font-size:22px">5,937.55</div>
+<div class="t" style="left:308px;top:744.12px;font-size:22px">Standing Order AMER AZIZ</div>
+<div class="t" style="left:163px;top:744.12px;font-size:22px">11 JAN</div>
+<div class="t" style="right:404px;top:744.12px;font-size:22px">50.00</div>
+<div class="t" style="right:215px;top:744.12px;font-size:22px">5,887.55</div>
+<div class="t" style="left:308px;top:779.12px;font-size:22px">Card Transaction 9637 11JAN24 C POUNDBAZAAR PLUS</div>
+<div class="t" style="left:308px;top:805.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="left:163px;top:779.12px;font-size:22px">12 JAN</div>
+<div class="t" style="right:404px;top:805.12px;font-size:22px">2.49</div>
+<div class="t" style="right:215px;top:805.12px;font-size:22px">5,885.06</div>
+<div class="t" style="left:308px;top:840.12px;font-size:22px">Card Transaction 9637 11JAN24 C TESCO STORES 4357</div>
+<div class="t" style="left:308px;top:866.12px;font-size:22px">STOURBRIDGE GB</div>
+<div class="t" style="right:404px;top:866.12px;font-size:22px">36.82</div>
+<div class="t" style="right:215px;top:866.12px;font-size:22px">5,848.24</div>
+<div class="sh" style="left:158px;top:935px;width:1336px;height:47px"></div>
+<div class="ln" style="left:157px;top:932px;width:2px;height:52px;background:#bdbebd"></div><div class="ln" style="left:1493px;top:932px;width:2px;height:52px;background:#bdbebd"></div>
+<div class="t b" style="left:168px;top:948.2px;font-size:29px">Interest (variable) you currently pay us on overdrawn balances</div>
+<div class="t b" style="left:168px;top:994.12px;font-size:22px">When you stay within your arranged overdraft limit</div>
+<div class="t" style="left:168px;top:1022.12px;font-size:22px">Amount Account overdrawn by:</div>
+<div class="t" style="left:167px;top:1055.12px;font-size:22px">Over £0</div>
+<div class="t" style="right:483px;top:1055.12px;font-size:22px">33.75% NAR</div>
+<div class="t" style="right:199px;top:1055.12px;font-size:22px">39.49% EAR</div>
+<div class="t b" style="left:168px;top:1085.12px;font-size:22px">When you go over your arranged overdraft limit</div>
+<div class="t" style="left:168px;top:1112.12px;font-size:22px">Rate that applies on the amount:</div>
+<div class="t" style="left:168px;top:1145.12px;font-size:22px">Up to your arranged limit</div>
+<div class="t" style="right:483px;top:1145.12px;font-size:22px">33.75% NAR</div>
+<div class="t" style="right:199px;top:1145.12px;font-size:22px">39.49% EAR</div>
+<div class="t" style="left:168px;top:1172.12px;font-size:22px">Above your arranged limit</div>
+<div class="t" style="right:483px;top:1172.12px;font-size:22px">33.75% NAR</div>
+<div class="t" style="right:199px;top:1172.12px;font-size:22px">39.49% EAR</div>
+<div class="t b" style="left:168px;top:1202.12px;font-size:22px">When you do not have an arranged overdraft limit</div>
+<div class="t" style="left:168px;top:1228.12px;font-size:22px">Applicable rate on full amount</div>
+<div class="t" style="right:483px;top:1228.12px;font-size:22px">33.75% NAR</div>
+<div class="t" style="right:199px;top:1228.12px;font-size:22px">39.49% EAR</div>
+<div class="sh" style="left:158px;top:1262px;width:1336px;height:46px"></div>
+<div class="ln" style="left:157px;top:1259px;width:2px;height:52px;background:#bdbebd"></div><div class="ln" style="left:1493px;top:1259px;width:2px;height:52px;background:#bdbebd"></div>
+<div class="t b" style="left:168px;top:1272.2px;font-size:29px">Interest (variable) we currently pay you on your credit balance</div>
+<div class="t" style="left:167px;top:1318.12px;font-size:22px">We do not pay credit interest on this account.</div>
+<div class="ln" style="left:158px;top:1344px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:1644px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:1344px;width:2px;height:302px;background:#000"></div>
+<div class="ln" style="left:1494px;top:1344px;width:2px;height:302px;background:#000"></div>
+<div class="t" style="left:165px;top:1355.41px;font-size:19.77px"><b>Overdraft Arrangements</b></div>
+<div class="t" style="left:165px;top:1386.41px;font-size:19.77px">For charging periods starting on or after 18th October 2023, we reduced unpaid transaction fees from £2.15 to £1.55 for personal accounts. For more</div>
+<div class="t" style="left:165px;top:1409.41px;font-size:19.77px">information please go to natwest.com/current-accounts/rates-and-charges.html.</div>
+<div class="t" style="left:165px;top:1432.41px;font-size:19.77px">Any overdraft related charges will be notified to you in your &#x27;Pre Advice of Interest and Charges&#x27;. For personal accounts, we will not charge you more</div>
+<div class="t" style="left:165px;top:1456.41px;font-size:19.77px">than £19.40 in a monthly charging period for an unarranged overdraft or any unpaid transactions. For charging periods starting on or after 18th</div>
+<div class="t" style="left:165px;top:1480.41px;font-size:19.77px">October 2023, this will be reduced to £18.80 in a monthly charging period.</div>
+<div class="t" style="left:165px;top:1502.41px;font-size:19.77px"><b>NAR</b> - the Nominal Annual Rate is the annual rate of interest you&#x27;ll pay on your overdraft. It doesn&#x27;t take into account that you&#x27;ll pay interest on any</div>
+<div class="t" style="left:165px;top:1526.41px;font-size:19.77px">interest that has been added to your overdraft balance in the previous month.</div>
+<div class="t" style="left:165px;top:1549.41px;font-size:19.77px"><b>EAR</b> - the Effective Annual Rate is the real cost of an overdraft shown as a yearly rate, which takes into account how often we charge interest to the</div>
+<div class="t" style="left:165px;top:1572.41px;font-size:19.77px">account, if this applies.</div>
+<div class="t" style="left:165px;top:1596.41px;font-size:19.77px"><b>AER</b> - the Annual Equivalent Rate is used for accounts where you earn interest, if this applies. It shows what the gross interest rate would be if we paid it</div>
+<div class="t" style="left:165px;top:1619.41px;font-size:19.77px">to the account every year and you then received interest as part of the account balance.</div>
+
+<div class="ln" style="left:158px;top:327px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:388px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:450px;width:1336px;height:2px;background:#c5c4c5"></div>
+<div class="ln" style="left:158px;top:511px;width:1336px;height:2px;background:#c1c0c1"></div>
+<div class="ln" style="left:158px;top:545px;width:1336px;height:3px;background:#d6d2d6"></div>
+<div class="ln" style="left:158px;top:580px;width:1336px;height:2px;background:#c1c2c1"></div>
+<div class="ln" style="left:158px;top:614px;width:1336px;height:3px;background:#d6d2d6"></div>
+<div class="ln" style="left:158px;top:675px;width:1336px;height:3px;background:#d6dbde"></div>
+<div class="ln" style="left:158px;top:736px;width:1336px;height:3px;background:#cecece"></div>
+<div class="ln" style="left:158px;top:771px;width:1336px;height:2px;background:#c1c2c1"></div>
+<div class="ln" style="left:158px;top:832px;width:1336px;height:3px;background:#cecece"></div>
+<div class="ln" style="left:158px;top:893px;width:1336px;height:3px;background:#d6d7d6"></div>
+
+<div class="t" style="left:158px;top:2165.77px;font-size:17px">National Westminster Bank Plc. Registered in England &amp; Wales No.929027.</div>
+<div class="t" style="left:158px;top:2183.77px;font-size:17px">Registered Office: 250 Bishopsgate, London, EC2M 4AA.</div>
+<div class="t" style="left:158px;top:2201.77px;font-size:17px">Authorised by the Prudential Regulation Authority and regulated by the Financial Conduct Authority and the Prudential Regulation Authority.</div>
+<div class="t" style="right:160px;top:2290.84px;font-size:16.5px">RETSTMT - V110 05/01/24</div>
+
+<div class="ln" style="left:158px;top:243px;width:1336px;height:2px;background:#bdbebd"></div>
+<div class="ln" style="left:158px;top:933px;width:1336px;height:2px;background:#c1c2c1"></div>
+<div class="ln" style="left:158px;top:983px;width:1336px;height:2px;background:#c1c2c1"></div>
+<div class="ln" style="left:158px;top:1259px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:1309px;width:1336px;height:3px;background:#d6d7d6"></div>
+<div class="ln" style="left:158px;top:1344px;width:1336px;height:3px;background:#000000"></div>
+<div class="ln" style="left:158px;top:1643px;width:1336px;height:3px;background:#5a595a"></div>
+</section>
+<section class="page" data-page="4" data-src="assets/source/p4.jpg">
+<div class="t b" style="left:157px;top:81.99px;font-size:23px">Account Name</div>
+<div class="t" style="left:159px;top:109.12px;font-size:22px">MR A AZIZ</div>
+<div class="t" style="left:159px;top:135.12px;font-size:22px">REWARD ACCOUNT</div>
+<div class="t b" style="left:661px;top:81.99px;font-size:23px">Account No</div>
+<div class="t" style="left:661px;top:109.12px;font-size:22px">45624011</div>
+<div class="t b" style="left:804px;top:81.99px;font-size:23px">Sort Code</div>
+<div class="t" style="left:804px;top:109.12px;font-size:22px">60-20-48</div>
+<div class="t b" style="left:930px;top:81.99px;font-size:23px">Page No</div>
+<div class="t" style="left:931px;top:109.12px;font-size:22px">4 of 4</div>
+<img class="logo" src="data:image/png;base64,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" style="left:1180px;top:40px;width:332px;height:132px" alt="NatWest">
+<div class="ln" style="left:158px;top:243px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:468px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:243px;width:2px;height:227px;background:#000"></div>
+<div class="ln" style="left:1494px;top:243px;width:2px;height:227px;background:#000"></div>
+<div class="ln" style="left:158px;top:468px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:601px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:468px;width:2px;height:135px;background:#000"></div>
+<div class="ln" style="left:1494px;top:468px;width:2px;height:135px;background:#000"></div>
+<div class="ln" style="left:158px;top:601px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:710px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:601px;width:2px;height:111px;background:#000"></div>
+<div class="ln" style="left:1494px;top:601px;width:2px;height:111px;background:#000"></div>
+<div class="ln" style="left:158px;top:710px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:932px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:710px;width:2px;height:224px;background:#000"></div>
+<div class="ln" style="left:1494px;top:710px;width:2px;height:224px;background:#000"></div>
+<div class="ln" style="left:158px;top:932px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:1088px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:932px;width:2px;height:158px;background:#000"></div>
+<div class="ln" style="left:1494px;top:932px;width:2px;height:158px;background:#000"></div>
+<div class="ln" style="left:158px;top:1088px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:1290px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:1088px;width:2px;height:204px;background:#000"></div>
+<div class="ln" style="left:1494px;top:1088px;width:2px;height:204px;background:#000"></div>
+<div class="ln" style="left:158px;top:1290px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:1447px;width:1338px;height:2px;background:#000"></div>
+<div class="ln" style="left:158px;top:1290px;width:2px;height:159px;background:#000"></div>
+<div class="ln" style="left:1494px;top:1290px;width:2px;height:159px;background:#000"></div>
+<div class="ln" style="left:826px;top:243px;width:2px;height:226px;background:#000"></div>
+<div class="t b" style="left:167px;top:253.35px;font-size:20.25px">Take control of your finances</div>
+<div class="t" style="left:167px;top:277.35px;font-size:20.25px">Stay on top of your finances with our digital banking services.</div>
+<div class="t" style="left:167px;top:301.35px;font-size:20.25px">To apply, visit</div>
+<div class="t" style="left:167px;top:323.35px;font-size:20.25px"><b>www.natwest.com/mobile</b></div>
+<div class="t" style="left:167px;top:347.35px;font-size:20.25px">or to register for <b>Online Banking</b>, visit</div>
+<div class="t" style="left:167px;top:370.35px;font-size:20.25px"><b>www.natwest.com/online</b></div>
+<div class="t" style="left:167px;top:394.35px;font-size:20.25px">App is available to personal and business customers aged 11+ using</div>
+<div class="t" style="left:167px;top:418.35px;font-size:20.25px">compatible iOS and Android devices and a UK or international mobile in</div>
+<div class="t" style="left:167px;top:440.35px;font-size:20.25px">specific countries</div>
+<div class="t b" style="left:842px;top:253.35px;font-size:20.25px">Switching to paperless statements</div>
+<div class="t" style="left:842px;top:277.35px;font-size:20.25px">By switching to paperless statements if applicable, you could cut down on</div>
+<div class="t" style="left:842px;top:301.35px;font-size:20.25px">the clutter and reduce paper waste.</div>
+<div class="t" style="left:842px;top:323.35px;font-size:20.25px">For more information, visit</div>
+<div class="t" style="left:842px;top:348.35px;font-size:20.25px"><b>www.natwest.com/paperless</b></div>
+<div class="t" style="left:842px;top:370.35px;font-size:20.25px">You can change your paperless preferences in <b>Online Banking</b>,</div>
+<div class="t" style="left:842px;top:393.35px;font-size:20.25px">by selecting the <b>Paperless Settings</b> option</div>
+<div class="t b" style="left:167px;top:484.35px;font-size:20.25px">Need help with your finances</div>
+<div class="t" style="left:167px;top:508.35px;font-size:20.25px">Whether you want to set up a savings goal to fund your dreams or make a financial plan for the future, we&#x27;re here to help with our free financial health</div>
+<div class="t" style="left:167px;top:531.35px;font-size:20.25px">check.</div>
+<div class="t" style="left:167px;top:555.35px;font-size:20.25px">To find out more visit:</div>
+<div class="t" style="left:167px;top:578.35px;font-size:20.25px"><b>www.natwest.com/financial-health-check.html</b></div>
+<div class="t b" style="left:167px;top:612.35px;font-size:20.25px">Statement Abbreviations</div>
+<div class="t" style="left:167px;top:636.35px;font-size:20.25px">N-S TRN FEE = Non Sterling Transaction Fee</div>
+<div class="t" style="left:167px;top:660.35px;font-size:20.25px">VRATE = Variable Payment Scheme Exchange Rate</div>
+<div class="t" style="left:167px;top:683.35px;font-size:20.25px">OD = Overdraft</div>
+<div class="t b" style="left:167px;top:722.35px;font-size:20.25px">How to contact us</div>
+<div class="t" style="left:167px;top:746.35px;font-size:20.25px">Message Us via the mobile app</div>
+<div class="t" style="left:167px;top:769.35px;font-size:20.25px">Ask Cora, our digital assistant at:</div>
+<div class="t" style="left:500px;top:769.35px;font-size:20.25px"><b>www.natwest.com</b></div>
+<div class="t" style="left:167px;top:792.35px;font-size:20.25px">24hr Lost/Stolen Cards:</div>
+<div class="t" style="left:500px;top:792.35px;font-size:20.25px"><b>0370 600 0459</b></div>
+<div class="t" style="left:167px;top:816.35px;font-size:20.25px">Telephone Banking 8am-8pm:</div>
+<div class="t" style="left:500px;top:816.35px;font-size:20.25px"><b>03457 888 444</b></div>
+<div class="t" style="left:167px;top:838.35px;font-size:20.25px">To register for Telephone Banking:</div>
+<div class="t" style="left:500px;top:838.35px;font-size:20.25px"><b>03458 351 251</b></div>
+<div class="t" style="left:167px;top:862.35px;font-size:20.25px">24hr Business Telephone Banking:</div>
+<div class="t" style="left:500px;top:862.35px;font-size:20.25px"><b>03457 114 477</b></div>
+<div class="t" style="left:167px;top:885.35px;font-size:20.25px">To use Relay UK add <b>18001</b> in front of the numbers above.</div>
+<div class="t" style="left:167px;top:908.35px;font-size:20.25px">Branch Address: <b>Merry Hill Centre (A) Branch, Merry Hill Centre, Brierley Hill, West Midlands, DY1  1LW.</b></div>
+<div class="t b" style="left:167px;top:943.35px;font-size:20.25px">Important information about compensation arrangements</div>
+<div class="t" style="left:167px;top:967.35px;font-size:20.25px">Your deposit is eligible for protection under the Financial Services Compensation Scheme (FSCS).</div>
+<div class="t" style="left:167px;top:990.35px;font-size:20.25px">Your eligible deposits with Natwest are protected by the Financial Services Compensation Scheme. This means that all deposits with one or more of</div>
+<div class="t" style="left:167px;top:1013.35px;font-size:20.25px">National Westminster Bank Plc, NatWest Premier, Ulster Bank and Mettle are covered under the same FSCS limit. An FSCS Information Sheet and list of</div>
+<div class="t" style="left:167px;top:1037.35px;font-size:20.25px">exclusions will be provided to you on an annual basis. For further information about the compensation provided by the FSCS, refer to the website:</div>
+<div class="t" style="left:167px;top:1061.35px;font-size:20.25px"><b>www.FSCS.org.uk</b></div>
+<div class="t b" style="left:167px;top:1099.35px;font-size:20.25px">Dispute Resolution</div>
+<div class="t" style="left:167px;top:1122.35px;font-size:20.25px">If you have a problem with your agreement, please try to resolve it with us in the first instance. If you are not happy with the way in which we handled</div>
+<div class="t" style="left:167px;top:1146.35px;font-size:20.25px">your complaint or the result, you may be able to complain to the Financial Ombudsman Service. If you do not take up your problem with us first you will</div>
+<div class="t" style="left:167px;top:1169.35px;font-size:20.25px">not be entitled to complain to the Ombudsman. We can provide details of how to contact the Ombudsman.</div>
+<div class="t" style="left:167px;top:1192.35px;font-size:20.25px">If you need to contact us about a complaint, you can:</div>
+<div class="t" style="left:170px;top:1217.35px;font-size:20.25px">•</div>
+<div class="t" style="left:191px;top:1217.35px;font-size:20.25px">Message Us via the mobile app</div>
+<div class="t" style="left:170px;top:1239.35px;font-size:20.25px">•</div>
+<div class="t" style="left:191px;top:1239.35px;font-size:20.25px">Visit <b>www.natwest.com/complaints</b></div>
+<div class="t" style="left:170px;top:1262.35px;font-size:20.25px">•</div>
+<div class="t" style="left:191px;top:1262.35px;font-size:20.25px">Telephone 03457 888 444 (to use Relay UK add <b>18001</b> in front of the number)</div>
+<div class="t b" style="left:158px;width:1336px;text-align:center;top:1303.69px;font-size:40.57px">For a Braille, large print or audio versions of your statement</div>
+<div class="t b" style="left:158px;width:1336px;text-align:center;top:1350.69px;font-size:40.57px">call <b>03457 888 444</b> or contact your local branch</div>
+<div class="t b" style="left:158px;width:1336px;text-align:center;top:1397.69px;font-size:40.57px">(to use Relay UK add 18001 in front of the number).</div>
+</section>
+</template>
+<script>
+const W = 1653, H = 2337, KEY = 'natwest-statement-state', VER = 4;
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const pagesEl = $('#pages');
+let editOn = true, activeWrap = null, uid = 0;
+
+/* ---------- 缩放（仅屏幕显示，导出时强制 1x） ---------- */
+function fitZoom(){ pagesEl.style.zoom = Math.min(1, (window.innerWidth - 32) / W); }
+window.addEventListener('resize', fitZoom); fitZoom();
+
+function setStatus(s){ $('#status').textContent = s; }
+function mult(){ return parseInt($('#res').value, 10); }
+function uidNew(){ return 'pg' + Date.now().toString(36) + (++uid); }
+
+/* ---------- 页面结构 ---------- */
+function makeWrap(src, html){
+  const w = document.createElement('div');
+  w.className = 'pwrap';
+  w.dataset.src = src || '';
+  w.innerHTML =
+    '<div class="pbar"><span class="plab"></span>' +
+    '<button data-act="up">上移</button><button data-act="down">下移</button>' +
+    '<button data-act="dup">复制</button><button data-act="del" class="danger">删除</button>' +
+    '<button data-act="png" class="primary">导出此页 PNG</button></div>' +
+    '<div class="pbox"><section class="page"></section>' +
+    (src ? '<img class="ref" alt="">' : '') + '</div>';
+  const sec = w.querySelector('.page');
+  sec.dataset.pid = uidNew();
+  sec.innerHTML = html;
+  if (src) w.querySelector('.ref').src = src;
+  return w;
+}
+function renumber(){
+  const ws = $$('.pwrap'), n = ws.length;
+  ws.forEach((w, i) => {
+    w.querySelector('.plab').textContent = `第 ${i + 1} 页`;
+    w.querySelectorAll('.page .t').forEach(t => {
+      if (/^\d+ of \d+$/.test(t.textContent.trim())) t.textContent = `${i + 1} of ${n}`;
+    });
+    w.querySelector('[data-act=up]').disabled = i === 0;
+    w.querySelector('[data-act=down]').disabled = i === n - 1;
+    w.querySelector('[data-act=del]').disabled = n <= 1;
+  });
+  $('#pdfBtn').textContent = `下载 PDF（${n} 页）`;
+  $('#zipBtn').textContent = `全部页 PNG（ZIP，${n} 张）`;
+  $('#pngAllBtn').textContent = `全部页 PNG（逐个下载，${n} 张）`;
+}
+function applyEdit(){
+  document.body.classList.toggle('editing', editOn);
+  $$('.page .t').forEach(t => t.contentEditable = editOn ? 'true' : 'false');
+}
+function setActive(w){
+  activeWrap = w;
+  $$('.pwrap').forEach(x => x.classList.toggle('active', x === w));
+}
+function currentState(){
+  return { v: VER, pages: $$('.pwrap').map(w => ({ src: w.dataset.src, html: w.querySelector('.page').innerHTML })) };
+}
+let saveTimer = 0;
+function save(){
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try { localStorage.setItem(KEY, JSON.stringify(currentState())); }
+    catch (e) { setStatus('本地保存失败：存储空间不足'); }
+  }, 250);
+}
+function afterChange(){ renumber(); applyEdit(); save(); }
+function render(list){
+  pagesEl.innerHTML = '';
+  list.forEach(p => pagesEl.appendChild(makeWrap(p.src, p.html)));
+  setActive($$('.pwrap')[0]);
+  afterChange();
+}
+
+/* ---------- 页管理 ---------- */
+pagesEl.addEventListener('click', e => {
+  const w = e.target.closest('.pwrap');
+  if (!w) return;
+  const b = e.target.closest('button[data-act]');
+  if (!b) { setActive(w); return; }
+  const act = b.dataset.act;
+  if (act === 'up' && w.previousElementSibling) pagesEl.insertBefore(w, w.previousElementSibling);
+  else if (act === 'down' && w.nextElementSibling) w.nextElementSibling.after(w);
+  else if (act === 'dup') { const c = makeWrap(w.dataset.src, w.querySelector('.page').innerHTML); w.after(c); setActive(c); }
+  else if (act === 'del' && $$('.pwrap').length > 1) {
+    const nb = w.nextElementSibling || w.previousElementSibling;
+    w.remove(); setActive(nb);
+  }
+  else if (act === 'png') { setActive(w); exportPng(w, 'natwest-statement-p' + ($$('.pwrap').indexOf(w) + 1) + '.png'); return; }
+  afterChange();
+});
+pagesEl.addEventListener('input', save);
+
+/* ---------- 工具栏 ---------- */
+$('#editBtn').onclick = function(){
+  editOn = !editOn;
+  this.classList.toggle('on', editOn);
+  this.textContent = '编辑文字：' + (editOn ? '开' : '关');
+  applyEdit();
+};
+$('#refBtn').onclick = function(){
+  const on = !document.body.classList.contains('showref');
+  document.body.classList.toggle('showref', on);
+  this.classList.toggle('on', on);
+  this.textContent = '对照原图：' + (on ? '开' : '关');
+};
+function applyRefOpacity(){ document.documentElement.style.setProperty('--ro', $('#refOp').value / 100); }
+$('#refOp').addEventListener('input', applyRefOpacity); applyRefOpacity();
+$('#resetBtn').onclick = () => { localStorage.removeItem(KEY); location.reload(); };
+
+/* ---------- 导出 ---------- */
+async function capture(sec){
+  const prevZoom = pagesEl.style.zoom;
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  document.body.classList.add('exporting');
+  pagesEl.style.zoom = '1';
+  try {
+    await document.fonts.ready;
+    await new Promise(r => requestAnimationFrame(() => r()));
+    return await html2canvas(sec, {
+      scale: mult(), backgroundColor: '#ffffff', useCORS: true, logging: false,
+      width: W, height: H, windowWidth: W, windowHeight: H, x: 0, y: 0, scrollX: 0, scrollY: 0
+    });
+  } finally {
+    document.body.classList.remove('exporting');
+    pagesEl.style.zoom = prevZoom;
+  }
+}
+function save2(blob, name){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+}
+const toBlob = (c, type, q) => new Promise(r => c.toBlob(r, type, q));
+async function pngOf(w){ return toBlob(await capture(w.querySelector('.page')), 'image/png'); }
+async function exportPng(w, name){
+  setStatus('导出中…');
+  const blob = await pngOf(w);
+  save2(blob, name);
+  setStatus(`已导出 ${name}（${W * mult()}×${H * mult()}）`);
+}
+$('#pngActiveBtn').onclick = () => {
+  const w = activeWrap || $$('.pwrap')[0];
+  exportPng(w, 'natwest-statement-p' + ($$('.pwrap').indexOf(w) + 1) + '.png');
+};
+$('#pngAllBtn').onclick = async () => {
+  const ws = $$('.pwrap');
+  for (let i = 0; i < ws.length; i++){
+    setStatus(`导出 PNG 第 ${i + 1}/${ws.length} 页…`);
+    save2(await pngOf(ws[i]), `natwest-statement-p${i + 1}.png`);
+    await new Promise(r => setTimeout(r, 700));
+  }
+  setStatus(`已逐个下载 ${ws.length} 个 PNG`);
+};
+$('#zipBtn').onclick = async () => {
+  const ws = $$('.pwrap'), files = [];
+  for (let i = 0; i < ws.length; i++){
+    setStatus(`打包 PNG 第 ${i + 1}/${ws.length} 页…`);
+    files.push({ name: `natwest-statement-p${i + 1}.png`, data: new Uint8Array(await (await pngOf(ws[i])).arrayBuffer()) });
+  }
+  save2(buildZip(files), 'natwest-statement-png.zip');
+  setStatus(`已导出 ZIP（${ws.length} 张 PNG）`);
+};
+$('#pdfBtn').onclick = async () => {
+  const ws = $$('.pwrap'), imgs = [];
+  for (let i = 0; i < ws.length; i++){
+    setStatus(`生成 PDF 第 ${i + 1}/${ws.length} 页…`);
+    const c = await capture(ws[i].querySelector('.page'));
+    const blob = await toBlob(c, 'image/jpeg', 0.93);
+    imgs.push({ bytes: new Uint8Array(await blob.arrayBuffer()), w: c.width, h: c.height });
+  }
+  save2(new Blob([buildPdf(imgs)], { type: 'application/pdf' }), 'natwest-statement.pdf');
+  setStatus(`已导出 PDF（${ws.length} 页）`);
+};
+
+function buildPdf(imgs){
+  const enc = new TextEncoder(), parts = [], offs = [];
+  let len = 0;
+  const push = d => { const b = typeof d === 'string' ? enc.encode(d) : d; parts.push(b); len += b.length; };
+  const n = imgs.length, pageObj = i => 3 + 3 * i, contObj = i => 4 + 3 * i, imgObj = i => 5 + 3 * i;
+  push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  const obj = (num, body) => { offs[num] = len; push(`${num} 0 obj\n${body}\nendobj\n`); };
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, `<< /Type /Pages /Kids [${imgs.map((_, i) => pageObj(i) + ' 0 R').join(' ')}] /Count ${n} >>`);
+  const pw = 595.28, ph = 841.89;
+  imgs.forEach((im, i) => {
+    obj(pageObj(i), `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im${i} ${imgObj(i)} 0 R >> >> /Contents ${contObj(i)} 0 R >>`);
+    const content = `q ${pw} 0 0 ${ph} 0 0 cm /Im${i} Do Q`;
+    obj(contObj(i), `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+    offs[imgObj(i)] = len;
+    push(`${imgObj(i)} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bytes.length} >>\nstream\n`);
+    push(im.bytes);
+    push('\nendstream\nendobj\n');
+  });
+  const total = 3 + 3 * n, xref = len;   // 对象 0..(3+3n-1)
+  let x = `xref\n0 ${total}\n0000000000 65535 f \n`;
+  for (let k = 1; k < total; k++) x += String(offs[k]).padStart(10, '0') + ' 00000 n \n';
+  push(x);
+  push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++){ let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8){ let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function buildZip(files){
+  const enc = new TextEncoder(), locals = [], centrals = [];
+  let off = 0;
+  for (const f of files){
+    const name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(8, 0, true); lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+    lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    locals.push(new Uint8Array(lh.buffer), name, f.data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint16(10, 0, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0x21, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, size, true); ch.setUint32(24, size, true);
+    ch.setUint16(28, name.length, true); ch.setUint16(30, 0, true); ch.setUint16(32, 0, true);
+    ch.setUint16(34, 0, true); ch.setUint16(36, 0, true); ch.setUint32(38, 0, true); ch.setUint32(42, off, true);
+    centrals.push(new Uint8Array(ch.buffer), name);
+    off += 30 + name.length + size;
+  }
+  const cdSize = centrals.reduce((a, b) => a + b.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
+  return new Blob([...locals, ...centrals, new Uint8Array(end.buffer)], { type: 'application/zip' });
+}
+
+/* ---------- 启动：优先读取本地编辑状态，否则使用默认 4 页 ---------- */
+function loadInitial(){
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { s = null; }
+  if (s && s.v === VER && Array.isArray(s.pages) && s.pages.length) return s.pages;
+  return [...$('#seed').content.querySelectorAll('.page')].map(sec => ({ src: sec.dataset.src, html: sec.innerHTML }));
+}
+document.fonts.ready.then(() => {
+  if (window.ZDXT_NATWEST_BOOT) window.ZDXT_NATWEST_BOOT();
+  else window.addEventListener('ZDXT_NATWEST_READY', () => window.ZDXT_NATWEST_BOOT(), {once:true});
+});
+</script>
+
+
+<script src="website-adapter.js"></script>
+<script>window.ZDXT_CFG={"slug":"uk-natwest","fileBase":"uk-natwest","storageKey":"natwest-statement-state","formDraftKey":null,"paperSel":".page","hide":["#toolbar",".toolbar",".hint",".tip",".pageBar",".pbar","header.top","header.top-toolbar","#status","#result","#toast","#toastMsg","#busy","#resetModal","#progress-overlay","#reset-overlay"],"native":true};</script>
+<script src="../../assets/bridge.js"></script>
+</body></html>

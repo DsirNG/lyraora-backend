@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<base href="./">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Videotron Mobile Bill (June 05, 2026)</title>
+<style>
+  @font-face{font-family:'KLib';src:url(assets/fonts/LiberationSans-Regular.ttf);font-weight:400;}
+  @font-face{font-family:'KLib';src:url(assets/fonts/LiberationSans-Bold.ttf);font-weight:700;}
+  html,body{margin:0;background:#8a8f99;font-family:'KLib',Arial,Helvetica,sans-serif;}
+  #toolbar{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+    padding:8px 12px;background:#1f2430;color:#fff;font-size:14px}
+  #toolbar button,#toolbar select{font:inherit;padding:5px 10px;border-radius:4px;border:1px solid #556;background:#2c3445;color:#fff;cursor:pointer}
+  #toolbar button.on{background:#1b7fc4}
+  #toolbar button.primary{background:#1b7fc4}
+  #toolbar button.danger{background:#8e2b2b}
+  #toolbar label{display:flex;align-items:center;gap:6px}
+  #status{margin-left:auto;opacity:.85}
+  #wrap{position:relative;margin:0 auto;}
+  #stage{position:absolute;left:0;top:0;width:1653px;transform-origin:0 0;padding:30px 0;display:flex;flex-direction:column;gap:30px;align-items:center;}
+  .pg{position:relative;width:1653px;height:2139px;background:#fff;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,.35);color:#111;flex:none;}
+  .pg .bg{position:absolute;left:0;top:0;width:1653px;height:2139px;display:block;}
+  .pg .tl{position:absolute;left:0;top:0;width:1653px;height:2139px;}
+  .t{position:absolute;margin:0;padding:0;line-height:1;white-space:pre;color:#111;outline:none;}
+  .t:focus{outline:none;background:rgba(255,235,120,.25);}
+  .lk{color:#c00;}
+  .pg .ref{position:absolute;left:0;top:0;width:1653px;height:2139px;pointer-events:none;display:none;opacity:var(--op,.5);}
+  body.show-ref .pg .ref{display:block;}
+  body.exporting #toolbar,body.exporting .ref{display:none!important;}
+  body.exporting #stage{transform:none!important;}
+  body.exporting .pg{box-shadow:none;}
+</style>
+<script src="vendor/html2canvas.min.js"></script>
+</head><body>
+<div id="toolbar">
+  <button id="editBtn" class="on">编辑文字：开</button>
+  <button id="refBtn">对照原图：关</button>
+  <label>透明度 <input id="refOp" type="range" min="5" max="100" value="50"></label>
+  <label>导出倍率
+    <select id="res">
+      <option value="1">1x</option>
+      <option value="2">2x</option>
+      <option value="3" selected>3x</option>
+    </select>
+  </label>
+  <button id="pngBtn" class="primary">导出 PNG（三页）</button>
+  <button id="pdfBtn" class="primary">下载 PDF（三页）</button>
+  <button id="zipBtn" class="primary">下载 ZIP（三页打包）</button>
+  <button id="resetBtn" class="danger">重置</button>
+  <span id="status"></span>
+</div>
+<div id="wrap">
+  <div id="stage">
+<div class="pg sheet" data-n="1"><img class="bg" src="assets/clean1.png" alt=""><img class="ref" src="assets/page1.png" alt=""><div class="tl">
+<div class="t" style="left:582.0px;top:74.8px;font-size:19.88px;color:#111"><span style="font-weight:700">Customer&#x27;s name</span></div>
+<div class="t" style="left:582.0px;top:100.6px;font-size:21.47px;color:#111"><span style="font-weight:400">SAN ZHANG</span></div>
+<div class="t" style="left:937.0px;top:75.9px;font-size:19.49px;color:#111"><span style="font-weight:700">Address</span></div>
+<div class="t" style="left:938.0px;top:100.6px;font-size:21.47px;color:#111"><span style="font-weight:400">301-122 BOUL HYMUS POINTE-</span></div>
+<div class="t" style="left:1346.0px;top:75.9px;font-size:19.73px;color:#111"><span style="font-weight:700">Account no.</span></div>
+<div class="t" style="left:1347.0px;top:100.5px;font-size:22.03px;color:#111"><span style="font-weight:400">800040702253</span></div>
+<div class="t" style="left:938.0px;top:126.8px;font-size:20.32px;color:#111"><span style="font-weight:400">CLAIRE QC H9R1E8</span></div>
+<div class="t" style="left:97.0px;top:327.9px;font-size:51.19px;color:#111"><span style="font-weight:400">Summary</span></div>
+<div class="t" style="left:877.0px;top:320.8px;font-size:20.07px;color:#111"><span style="font-weight:700">Invoice date</span></div>
+<div class="t" style="left:877.0px;top:341.8px;font-size:19.91px;color:#111"><span style="font-weight:700">Invoice period</span></div>
+<div class="t" style="left:1374.0px;top:320.6px;font-size:21.30px;color:#111"><span style="font-weight:400">June 05, 2026</span></div>
+<div class="t" style="left:1277.0px;top:341.6px;font-size:21.29px;color:#111"><span style="font-weight:400">June 05 to July 04, 2026</span></div>
+<div class="t" style="left:139.0px;top:404.3px;font-size:23.54px;color:#fff"><span style="font-weight:700">PREVIOUS INVOICE</span></div>
+<div class="t" style="left:870.0px;top:404.3px;font-size:23.39px;color:#fff"><span style="font-weight:700">CURRENT INVOICE</span></div>
+<div class="t" style="left:135.0px;top:472.8px;font-size:20.37px;color:#111"><span style="font-weight:700">Total due</span></div>
+<div class="t" style="left:707.0px;top:470.6px;font-size:21.58px;color:#111"><span style="font-weight:700">$106.36</span></div>
+<div class="t" style="left:868.0px;top:472.5px;font-size:22.02px;color:#111"><span style="font-weight:700">Mobile 579-881-5888</span></div>
+<div class="t" style="left:1451.0px;top:470.6px;font-size:21.58px;color:#111"><span style="font-weight:700">$45.55</span></div>
+<div class="t" style="left:896.0px;top:523.6px;font-size:21.52px;color:#111"><span style="font-weight:400">Monthly fees</span></div>
+<div class="t" style="left:1451.0px;top:521.6px;font-size:21.25px;color:#111"><span style="font-weight:400">$45.55</span></div>
+<div class="t" style="left:136.0px;top:565.8px;font-size:20.39px;color:#111"><span style="font-weight:700">Payment</span></div>
+<div class="t" style="left:707.0px;top:563.6px;font-size:21.58px;color:#111"><span style="font-weight:700">$106.36</span></div>
+<div class="t" style="left:164.0px;top:603.7px;font-size:21.07px;color:#111"><span style="font-weight:400">May 14, 2026: Payment received</span></div>
+<div class="t" style="left:707.0px;top:601.6px;font-size:21.58px;color:#111"><span style="font-weight:400">$106.36</span></div>
+<div class="t" style="left:868.0px;top:624.5px;font-size:22.02px;color:#111"><span style="font-weight:700">Mobile 581-666-6777</span></div>
+<div class="t" style="left:1451.0px;top:622.6px;font-size:21.58px;color:#111"><span style="font-weight:700">$45.55</span></div>
+<div class="t" style="left:896.0px;top:675.6px;font-size:21.52px;color:#111"><span style="font-weight:400">Monthly fees</span></div>
+<div class="t" style="left:1451.0px;top:673.6px;font-size:21.25px;color:#111"><span style="font-weight:400">$45.55</span></div>
+<div class="t" style="left:867.0px;top:751.9px;font-size:19.56px;color:#111"><span style="font-weight:700">Taxes</span></div>
+<div class="t" style="left:1451.0px;top:749.6px;font-size:21.58px;color:#111"><span style="font-weight:700">$13.65</span></div>
+<div class="t" style="left:895.0px;top:789.7px;font-size:21.08px;color:#111"><span style="font-weight:400">GST NO. 105532634 RT0001 (5.0%)</span></div>
+<div class="t" style="left:1464.0px;top:788.6px;font-size:21.18px;color:#111"><span style="font-weight:400">$4.56</span></div>
+<div class="t" style="left:895.0px;top:815.6px;font-size:21.18px;color:#111"><span style="font-weight:400">QST NO. 1003768097 TQ0001 (QC) (9.975%)</span></div>
+<div class="t" style="left:1464.0px;top:814.7px;font-size:20.78px;color:#111"><span style="font-weight:400">$9.09</span></div>
+<div class="t" style="left:138.0px;top:925.2px;font-size:30.42px;color:#111"><span style="font-weight:400">BALANCE</span></div>
+<div class="t" style="left:705.0px;top:921.9px;font-size:31.97px;color:#111"><span style="font-weight:400">$0.00</span></div>
+<div class="t" style="left:868.0px;top:925.1px;font-size:30.62px;color:#111"><span style="font-weight:400">SUB-TOTAL</span></div>
+<div class="t" style="left:1400.0px;top:921.9px;font-size:32.09px;color:#111"><span style="font-weight:400">$104.75</span></div>
+<div class="t" style="left:130.0px;top:1095.1px;font-size:30.75px;color:#111"><span style="font-weight:400">TOTAL PAYABLE</span></div>
+<div class="t" style="left:1405.0px;top:1090.9px;font-size:32.37px;color:#111"><span style="font-weight:400">$104.75</span></div>
+<div class="t" style="left:1103.0px;top:1158.7px;font-size:21.05px;color:#111"><span style="font-weight:400">Pre-authorized payment date: </span><span style="font-weight:700">June 14, 2026</span></div>
+<div class="t" style="left:1136.0px;top:1184.7px;font-size:20.93px;color:#111"><span style="font-weight:400">Payment method: </span><span style="font-weight:700">Visa ending with 8834</span></div>
+<div class="t" style="left:1563.0px;top:2080.3px;font-size:17.23px;color:#111"><span style="font-weight:700">1 of 3</span></div>
+</div></div>
+<div class="pg sheet" data-n="2"><img class="bg" src="assets/clean2.png" alt=""><img class="ref" src="assets/page2.png" alt=""><div class="tl">
+<div class="t" style="left:97.0px;top:73.7px;font-size:52.52px;color:#111"><span style="font-weight:400">Subscription</span></div>
+<div class="t" style="left:406.0px;top:73.8px;font-size:51.55px;color:#111"><span style="font-weight:400">details</span></div>
+<div class="t" style="left:137.0px;top:202.9px;font-size:25.78px;color:#fff"><span style="font-weight:700">MOBILE TELEPHONY</span></div>
+<div class="t" style="left:1342.0px;top:202.5px;font-size:28.10px;color:#fff"><span style="font-weight:700">579-881-5888</span></div>
+<div class="t" style="left:137.0px;top:264.9px;font-size:25.69px;color:#111"><span style="font-weight:700">Monthly fees</span></div>
+<div class="t" style="left:1447.0px;top:263.4px;font-size:22.89px;color:#111"><span style="font-weight:700">$45.55</span></div>
+<div class="t" style="left:136.0px;top:327.0px;font-size:25.32px;color:#111"><span style="font-weight:700">Canada and United States - 75 GB</span></div>
+<div class="t" style="left:1378.0px;top:326.5px;font-size:21.75px;color:#111"><span style="font-weight:700">$45.00/month</span></div>
+<div class="t" style="left:164.0px;top:372.8px;font-size:20.35px;color:#111"><span style="font-weight:400">Regular price</span></div>
+<div class="t" style="left:1379.0px;top:370.4px;font-size:22.57px;color:#111"><span style="font-weight:400">$50.00/month</span></div>
+<div class="t" style="left:164.0px;top:411.5px;font-size:21.90px;color:#111"><span style="font-weight:400">Multiline discount</span></div>
+<div class="t" style="left:1383.0px;top:409.4px;font-size:22.74px;color:#111"><span style="font-weight:400">-$5.00/month</span></div>
+<div class="t" style="left:135.0px;top:479.0px;font-size:25.19px;color:#111"><span style="font-weight:700">Additional services</span></div>
+<div class="t" style="left:1390.0px;top:478.5px;font-size:21.76px;color:#111"><span style="font-weight:700">$0.55/month</span></div>
+<div class="t" style="left:164.0px;top:524.5px;font-size:21.83px;color:#111"><span style="font-weight:400">Municipal tax for 9-1-1</span></div>
+<div class="t" style="left:1391.0px;top:522.4px;font-size:22.66px;color:#111"><span style="font-weight:400">$0.55/month</span></div>
+<div class="t" style="left:136.0px;top:601.1px;font-size:30.62px;color:#111"><span style="font-weight:400">SUB-TOTAL</span></div>
+<div class="t" style="left:1418.0px;top:597.9px;font-size:32.04px;color:#111"><span style="font-weight:400">$45.55</span></div>
+<div class="t" style="left:137.0px;top:701.9px;font-size:25.78px;color:#fff"><span style="font-weight:700">MOBILE TELEPHONY</span></div>
+<div class="t" style="left:1342.0px;top:701.5px;font-size:28.10px;color:#fff"><span style="font-weight:700">581-666-6777</span></div>
+<div class="t" style="left:137.0px;top:763.9px;font-size:25.69px;color:#111"><span style="font-weight:700">Monthly fees</span></div>
+<div class="t" style="left:1447.0px;top:762.4px;font-size:22.89px;color:#111"><span style="font-weight:700">$45.55</span></div>
+<div class="t" style="left:136.0px;top:826.0px;font-size:25.32px;color:#111"><span style="font-weight:700">Canada and United States - 75 GB</span></div>
+<div class="t" style="left:1378.0px;top:825.5px;font-size:21.75px;color:#111"><span style="font-weight:700">$45.00/month</span></div>
+<div class="t" style="left:164.0px;top:871.8px;font-size:20.35px;color:#111"><span style="font-weight:400">Regular price</span></div>
+<div class="t" style="left:1379.0px;top:869.4px;font-size:22.57px;color:#111"><span style="font-weight:400">$50.00/month</span></div>
+<div class="t" style="left:164.0px;top:910.5px;font-size:21.90px;color:#111"><span style="font-weight:400">Multiline discount</span></div>
+<div class="t" style="left:1383.0px;top:908.4px;font-size:22.74px;color:#111"><span style="font-weight:400">-$5.00/month</span></div>
+<div class="t" style="left:135.0px;top:978.0px;font-size:25.19px;color:#111"><span style="font-weight:700">Additional services</span></div>
+<div class="t" style="left:1390.0px;top:977.5px;font-size:21.76px;color:#111"><span style="font-weight:700">$0.55/month</span></div>
+<div class="t" style="left:164.0px;top:1023.5px;font-size:21.83px;color:#111"><span style="font-weight:400">Municipal tax for 9-1-1</span></div>
+<div class="t" style="left:1391.0px;top:1021.4px;font-size:22.66px;color:#111"><span style="font-weight:400">$0.55/month</span></div>
+<div class="t" style="left:136.0px;top:1101.1px;font-size:30.62px;color:#111"><span style="font-weight:400">SUB-TOTAL</span></div>
+<div class="t" style="left:1418.0px;top:1097.9px;font-size:32.04px;color:#111"><span style="font-weight:400">$45.55</span></div>
+<div class="t" style="left:135.0px;top:1201.1px;font-size:24.85px;color:#fff"><span style="font-weight:700">TAXES</span></div>
+<div class="t" style="left:163.0px;top:1258.7px;font-size:21.08px;color:#111"><span style="font-weight:400">GST NO. 105532634 RT0001 (5.0%)</span></div>
+<div class="t" style="left:1464.0px;top:1257.6px;font-size:21.18px;color:#111"><span style="font-weight:400">$4.56</span></div>
+<div class="t" style="left:163.0px;top:1298.6px;font-size:21.23px;color:#111"><span style="font-weight:400">QST NO. 1003768097 TQ0001 (QC) (9.975%)</span></div>
+<div class="t" style="left:1464.0px;top:1297.7px;font-size:20.78px;color:#111"><span style="font-weight:400">$9.09</span></div>
+<div class="t" style="left:136.0px;top:1376.1px;font-size:30.62px;color:#111"><span style="font-weight:400">SUB-TOTAL</span></div>
+<div class="t" style="left:1418.0px;top:1372.9px;font-size:32.04px;color:#111"><span style="font-weight:400">$13.65</span></div>
+<div class="t" style="left:130.0px;top:1542.1px;font-size:30.75px;color:#111"><span style="font-weight:400">TOTAL PAYABLE</span></div>
+<div class="t" style="left:1405.0px;top:1537.9px;font-size:32.37px;color:#111"><span style="font-weight:400">$104.75</span></div>
+<div class="t" style="left:1103.0px;top:1605.7px;font-size:21.05px;color:#111"><span style="font-weight:400">Pre-authorized payment date: </span><span style="font-weight:700">June 14, 2026</span></div>
+<div class="t" style="left:1136.0px;top:1631.7px;font-size:20.93px;color:#111"><span style="font-weight:400">Payment method: </span><span style="font-weight:700">Visa ending with 8834</span></div>
+<div class="t" style="left:1563.0px;top:2080.3px;font-size:17.23px;color:#111"><span style="font-weight:700">2 of 3</span></div>
+</div></div>
+<div class="pg sheet" data-n="3"><img class="bg" src="assets/clean3.png" alt=""><img class="ref" src="assets/page3.png" alt=""><div class="tl">
+<div class="t" style="left:95.0px;top:1917.5px;font-size:15.74px;color:#111"><span style="font-weight:700">At Videotron, we want to offer you the best services and the best customer experience. If you have any comments or complaints you would like to share, we are listening. You have</span></div>
+<div class="t" style="left:96.0px;top:1938.5px;font-size:16.00px;color:#111"><span style="font-weight:700">several options: call us at 1-88VIDEOTRON or visit http://www.videotron.com/residential/contact-us to discover other ways to get in touch with us.</span></div>
+<div class="t" style="left:96.0px;top:1978.5px;font-size:15.72px;color:#111"><span style="font-weight:700">Do you have a complaint regarding a telecom or residential TV service that we have not been able to resolve? The independent Commission for Complaints for Telecom-television</span></div>
+<div class="t" style="left:96.0px;top:1998.5px;font-size:15.85px;color:#111"><span style="font-weight:700">Services (CCTS) may be able to assist you free of charge: www.ccts-cprst.ca or 1-888-221-1687.</span></div>
+<div class="t" style="left:95.0px;top:2038.5px;font-size:15.68px;color:#111"><span style="font-weight:700">The CRTC&#x27;s Internet Code establishes consumer&#x27;s basic rights in terms of Internet service. To learn more, visit: go.videotron.com/internet-code.</span></div>
+<div class="t" style="left:95.0px;top:2078.5px;font-size:15.65px;color:#111"><span style="font-weight:700">The CRTC&#x27;s wireless Code establishes consumers&#x27; basic rights in terms of mobile phone services. To learn more, visit: https://support.videotron.com/residential/wireless-code</span></div>
+<div class="t" style="left:1563.0px;top:2080.3px;font-size:17.23px;color:#111"><span style="font-weight:700">3 of 3</span></div>
+</div></div>
+  </div>
+</div>
+<script>
+const W = 1653, H = 2139;
+const STORAGE_KEY = 'zdxt_ca_videotron_state_20261107_v1';
+const KEY = STORAGE_KEY, VER = 1;
+const $ = id => document.getElementById(id);
+const stage = $('stage'), wrap = $('wrap'), status = $('status');
+const pages = [...document.querySelectorAll('.pg')];
+
+// ---- state: save/restore edited text layers
+function save() {
+  const data = {ver: VER, layers: pages.map(p => p.querySelector('.tl').innerHTML)};
+  localStorage.setItem(KEY, JSON.stringify(data));
+  status.textContent = '已自动保存';
+}
+function restore() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
+  if (!s || s.ver !== VER || !Array.isArray(s.layers)) return;
+  pages.forEach((p, i) => { if (s.layers[i] != null) p.querySelector('.tl').innerHTML = s.layers[i]; });
+}
+let saveTimer = null;
+stage.addEventListener('input', () => { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); });
+restore();
+
+// ---- editing / overlay toggles
+function setEditable(on) {
+  document.querySelectorAll('.t').forEach(el => el.contentEditable = on ? 'true' : 'false');
+  $('editBtn').classList.toggle('on', on);
+  $('editBtn').textContent = '编辑文字：' + (on ? '开' : '关');
+}
+setEditable(true);
+$('editBtn').onclick = () => setEditable($('editBtn').textContent.endsWith('关'));
+
+$('refBtn').onclick = () => {
+  const on = !document.body.classList.contains('show-ref');
+  document.body.classList.toggle('show-ref', on);
+  $('refBtn').classList.toggle('on', on);
+  $('refBtn').textContent = '对照原图：' + (on ? '开' : '关');
+};
+function setOp(v) { document.documentElement.style.setProperty('--op', v / 100); }
+setOp($('refOp').value);
+$('refOp').oninput = () => setOp($('refOp').value);
+
+// ---- fit-to-window scaling (capture always renders at 100%)
+function fit() {
+  const s = Math.min(1, (innerWidth - 24) / W);
+  stage.style.transform = `scale(${s})`;
+  wrap.style.width = (W * s) + 'px';
+  wrap.style.height = (stage.offsetHeight * s) + 'px';
+}
+addEventListener('resize', fit);
+fit();
+
+// ---- capture
+async function capture(el, scale) {
+  document.body.classList.add('exporting');
+  const old = stage.style.transform;
+  stage.style.transform = 'none';
+  try {
+    return await html2canvas(el, {scale, backgroundColor: '#ffffff', useCORS: true, logging: false,
+      width: W, height: H, windowWidth: W, windowHeight: H});
+  } finally {
+    stage.style.transform = old;
+    document.body.classList.remove('exporting');
+  }
+}
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+// ---- PNG (direct downloads, one per page)
+$('pngBtn').onclick = async () => {
+  const scale = +$('res').value;
+  for (let i = 0; i < pages.length; i++) {
+    status.textContent = `正在导出 PNG：第 ${i + 1}/3 页（${scale}x）…`;
+    const c = await capture(pages[i], scale);
+    const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+    download(blob, `videotron-bill-p${i + 1}-${scale}x.png`);
+  }
+  status.textContent = `已导出 3 页 PNG（${scale}x）`;
+};
+
+// ---- PDF (3 pages, JPEG-compressed images)
+function b64ToBytes(b64) {
+  const bin = atob(b64); const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+function makePdf(list) {
+  // list: [{b64, w, h}] — one PDF page per entry, page size A4 landscape width
+  const enc = new TextEncoder(); const chunks = []; let len = 0; const offs = [];
+  const push = x => { const b = typeof x === 'string' ? enc.encode(x) : x; chunks.push(b); len += b.length; };
+  const PW = 842, PH = Math.round(842 * H / W * 100) / 100;
+  const n = list.length, nObj = 2 + 3 * n;
+  push('%PDF-1.4\n');
+  const obj = (k, body) => { offs[k] = len; push(`${k} 0 obj\n${body}\nendobj\n`); };
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, `<< /Type /Pages /Kids [${list.map((_, i) => `${3 + 3 * i} 0 R`).join(' ')}] /Count ${n} >>`);
+  list.forEach((p, i) => {
+    const pn = 3 + 3 * i, imn = 4 + 3 * i, cn = 5 + 3 * i;
+    const img = b64ToBytes(p.b64);
+    const content = `q ${PW} 0 0 ${PH} 0 0 cm /Im${i} Do Q`;
+    obj(pn, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /XObject << /Im${i} ${imn} 0 R >> >> /Contents ${cn} 0 R >>`);
+    offs[imn] = len;
+    push(`${imn} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.length} >>\nstream\n`);
+    push(img); push('\nendstream\nendobj\n');
+    obj(cn, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  });
+  const xref = len;
+  let x = `xref\n0 ${nObj + 1}\n0000000000 65535 f \n`;
+  for (let k = 1; k <= nObj; k++) x += String(offs[k]).padStart(10, '0') + ' 00000 n \n';
+  push(x);
+  push(`trailer\n<< /Size ${nObj + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  return new Blob(chunks, {type: 'application/pdf'});
+}
+async function pdfBlob() {
+  const list = [];
+  for (let i = 0; i < pages.length; i++) {
+    status.textContent = `正在生成 PDF：第 ${i + 1}/3 页…`;
+    const c = await capture(pages[i], 2);
+    list.push({b64: c.toDataURL('image/jpeg', 0.92).split(',')[1], w: c.width, h: c.height});
+  }
+  return makePdf(list);
+}
+$('pdfBtn').onclick = async () => {
+  const blob = await pdfBlob();
+  download(blob, 'videotron-bill.pdf');
+  status.textContent = '已生成 PDF（3 页）';
+};
+
+// ---- ZIP (stored; PNG/JPEG data are already compressed)
+const CRC_T = (() => { const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function makeZip(files) {
+  const enc = new TextEncoder(); const locals = []; const centrals = []; let offset = 0;
+  for (const f of files) {
+    const nameB = enc.encode(f.name); const crc = crc32(f.data); const size = f.data.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(8, 0, true); lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+    lh.setUint16(26, nameB.length, true); lh.setUint16(28, 0, true);
+    locals.push(new Uint8Array(lh.buffer), nameB, f.data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint16(10, 0, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0x21, true); ch.setUint32(16, crc, true);
+    ch.setUint32(20, size, true); ch.setUint32(24, size, true); ch.setUint16(28, nameB.length, true);
+    ch.setUint16(30, 0, true); ch.setUint16(32, 0, true); ch.setUint16(34, 0, true); ch.setUint16(36, 0, true);
+    ch.setUint32(38, 0, true); ch.setUint32(42, offset, true);
+    centrals.push(new Uint8Array(ch.buffer), nameB);
+    offset += 30 + nameB.length + size;
+  }
+  const cdSize = centrals.reduce((a, b) => a + b.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...locals, ...centrals, new Uint8Array(end.buffer)], {type: 'application/zip'});
+}
+$('zipBtn').onclick = async () => {
+  const files = [];
+  for (const s of [1, 2, 3]) {
+    for (let i = 0; i < pages.length; i++) {
+      status.textContent = `正在打包 ZIP：第 ${i + 1} 页 PNG ${s}x…`;
+      const c = await capture(pages[i], s);
+      const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+      files.push({name: `videotron-bill-p${i + 1}-${s}x.png`, data: new Uint8Array(await blob.arrayBuffer())});
+    }
+  }
+  const pdf = await pdfBlob();
+  files.push({name: 'videotron-bill.pdf', data: new Uint8Array(await pdf.arrayBuffer())});
+  status.textContent = '正在压缩 ZIP…';
+  download(makeZip(files), 'videotron-bill.zip');
+  status.textContent = '已打包 ZIP（三页 PNG 1x/2x/3x + PDF）';
+};
+
+// ---- reset
+$('resetBtn').onclick = () => {
+  if (!confirm('确定重置为初始内容？所有编辑都会丢失。')) return;
+  localStorage.removeItem(KEY);
+  location.reload();
+};
+</script>
+<script>window.ZDXT_CFG={"slug":"ca-videotron","fileBase":"ca-videotron","storageKey":"zdxt_ca_videotron_state_20261107_v1","formDraftKey":null,"paperSel":".sheet","hide":["#toolbar",".toolbar",".hint",".tip",".pageBar",".pbar","header.top","header.top-toolbar","#status","#result","#toast","#toastMsg","#busy","#resetModal","#progress-overlay","#reset-overlay"],"native":false};</script>
+<script src="../../assets/bridge.js"></script>
+</body></html>
