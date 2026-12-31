@@ -58,13 +58,13 @@ export class AgentConfigService {
   async getConfig(userId: number | null): Promise<AgentConfigSnapshot> {
     const webChatEnabled = this.isWebChatEnabled();
     const miniappChatAdminEnabled = this.isMiniappChatAdminEnabled();
-    const userMiniappChatEnabled = userId !== null
-      ? await this.preferences.isMiniappChatEnabled(userId)
-      : false;
-    const approvalMode: AgentApprovalMode = userId !== null && this.preferences.getApprovalMode
-      ? await this.preferences.getApprovalMode(userId)
-      : "ask";
-    const models = await this.resolveModelCatalog();
+    const [userMiniappChatEnabled, approvalMode, models] = await Promise.all([
+      userId !== null ? this.preferences.isMiniappChatEnabled(userId) : Promise.resolve(false),
+      userId !== null && this.preferences.getApprovalMode
+        ? this.preferences.getApprovalMode(userId)
+        : Promise.resolve<AgentApprovalMode>("ask"),
+      this.resolveModelCatalog(),
+    ]);
     return {
       chatEnabled: webChatEnabled,
       webChatEnabled,

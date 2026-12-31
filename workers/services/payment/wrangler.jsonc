@@ -19,6 +19,8 @@
     ]
   },
   "dev": { "port": 8794 },
+  // Keep Payment next to its APAC D1 database to avoid cross-Pacific SQL RTT.
+  "placement": { "region": "aws:ap-southeast-1" },
   "services": [
     { "binding": "CORE_SERVICE", "service": "dinqor-core" }
   ],

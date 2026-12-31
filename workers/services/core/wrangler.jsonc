@@ -14,6 +14,8 @@
   },
   "dev": { "port": 8788 },
   "observability": { "enabled": true },
+  // Keep Core next to its APAC D1 database so auth/settings queries avoid cross-Pacific RTT.
+  "placement": { "region": "aws:ap-southeast-1" },
   "triggers": { "crons": ["*/1 * * * *"] },
   "vars": {
     "JWT_REFRESH_TTL_SECONDS": "604800",

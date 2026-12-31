@@ -7,7 +7,7 @@ export const SERVICE_CATALOG =
     "workerName": "dinqor-gateway",
     "kind": "gateway",
     "port": 8787,
-    "placementRegion": "aws:ap-southeast-1",
+    "placementRegion": null,
     "hasDatabase": false,
     "databaseName": null,
     "crons": [],
@@ -29,7 +29,7 @@ export const SERVICE_CATALOG =
     "workerName": "dinqor-core",
     "kind": "worker",
     "port": 8788,
-    "placementRegion": null,
+    "placementRegion": "aws:ap-southeast-1",
     "hasDatabase": true,
     "databaseName": "dinqor-core",
     "crons": [
@@ -211,7 +211,7 @@ export const SERVICE_CATALOG =
     "workerName": "dinqor-payment",
     "kind": "worker",
     "port": 8794,
-    "placementRegion": null,
+    "placementRegion": "aws:ap-southeast-1",
     "hasDatabase": true,
     "databaseName": "dinqor-payment",
     "crons": [

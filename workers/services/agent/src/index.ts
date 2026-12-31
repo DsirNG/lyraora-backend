@@ -36,6 +36,7 @@ import { CoreAuthMapper } from "./mappers/core-auth-mapper.js";
 import { CoreModelGatewayMapper } from "./mappers/core-model-gateway-mapper.js";
 import { D1AgentConversationMapper } from "./mappers/d1-agent-conversation-mapper.js";
 import type { AgentEnvironment } from "./interfaces/agent-environment.js";
+import type { AgentModelGateway, AgentModelGatewayResult } from "./interfaces/agent-model-gateway.js";
 import { AgentAuthService } from "./services/agent-auth-service.js";
 import { AgentConversationService } from "./services/agent-conversation-service.js";
 import { D1ProjectKnowledgeMapper } from "./mappers/d1-project-knowledge-mapper.js";
@@ -49,6 +50,39 @@ import { consumeAgentRuns, type AgentRunQueueBatchLike } from "./agent-run-queue
 import { createAgentRunDispatcher } from "./agent-run-dispatcher.js";
 
 const adminReportCache = new AdminReportCache();
+const PUBLIC_MODEL_CATALOG_TTL_MS = 60_000;
+const publicModelCatalogCache = new Map<string, { until: number; result: Promise<AgentModelGatewayResult> }>();
+
+function cachedPublicModelCatalog(env: AgentEnvironment): AgentModelGateway {
+  return {
+    async candidates(): Promise<AgentModelGatewayResult> {
+      const key = `${env.CORE_SERVICE_URL ?? ""}|${env.AGENT_MODEL_BASE_URL ?? ""}|${env.AGENT_MODEL_NAME ?? ""}`;
+      const now = Date.now();
+      const hit = publicModelCatalogCache.get(key);
+      if (hit && hit.until > now) return hit.result;
+      if (publicModelCatalogCache.size >= 16) publicModelCatalogCache.clear();
+      const result = new CoreModelGatewayMapper(env).candidates().then((loaded) => ({
+        // Cache non-sensitive UI metadata only; never retain decrypted provider endpoints or API keys.
+        managed: loaded.managed,
+        endpoints: [],
+        availableModels: loaded.availableModels ?? [],
+        defaultModel: loaded.defaultModel ?? null,
+      }));
+      publicModelCatalogCache.set(key, { until: now + PUBLIC_MODEL_CATALOG_TTL_MS, result });
+      result.then(
+        (value) => {
+          if (!value.availableModels?.length && publicModelCatalogCache.get(key)?.result === result) {
+            publicModelCatalogCache.delete(key);
+          }
+        },
+        () => {
+          if (publicModelCatalogCache.get(key)?.result === result) publicModelCatalogCache.delete(key);
+        },
+      );
+      return result;
+    },
+  };
+}
 
 const agentService = createBusinessService<AgentEnvironment>("agent", async (request, env, context) => {
 
@@ -68,7 +102,7 @@ const agentService = createBusinessService<AgentEnvironment>("agent", async (req
   if (request.method === "POST" && new URL(request.url).pathname === "/api/agent/models/export") {
     return exportModel(request,scultaBinding(env),resolveUser);
   }
-  const agentConfigService = new AgentConfigService(env, new D1AgentUserPreferencesMapper(env.DB), new CoreModelGatewayMapper(env));
+  const agentConfigService = new AgentConfigService(env, new D1AgentUserPreferencesMapper(env.DB), cachedPublicModelCatalog(env));
   const agentConfigResponse = await handleAgentConfigRequest(request, agentConfigService, resolveUser);
   if (agentConfigResponse) return agentConfigResponse;
   const presentationResponse = await handleAgentPresentationRequest(request, graph.presentations, resolveUser);

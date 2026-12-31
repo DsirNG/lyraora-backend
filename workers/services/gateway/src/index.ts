@@ -11,7 +11,7 @@ import {
 } from "@dinqor/worker-runtime";
 import { ACCESS_POLICY } from "./access-policy.generated.js";
 import { ROUTES } from "./routes.generated.js";
-import { localizeApiResponse } from "./api-language.js";
+import { apiLanguage, localizeApiResponse } from "./api-language.js";
 import {
   WORKSPACE_HTTPS_ORIGINS,
   checkSoftRateLimit,
@@ -538,6 +538,54 @@ function appendVary(headers: Headers, values: string[]): void {
   if (merged.size > 0) headers.set("vary", [...merged.values()].join(", "));
 }
 
+const PUBLIC_BLOG_CACHE_PATH = /^\/api\/blog\/(?:posts(?:\/recent|\/\d+)?|categories|tags(?:\/popular)?)$/;
+const PUBLIC_BLOG_CACHE_CONTROL = "public, max-age=30, s-maxage=60, stale-while-revalidate=120";
+
+function edgeCache(): Cache | undefined {
+  return (globalThis as { caches?: { default?: Cache } }).caches?.default;
+}
+
+function isMiniappClient(request: Request): boolean {
+  const referer = request.headers.get("referer") ?? "";
+  if (/^https:\/\/servicewechat\.com\//i.test(referer)) return true;
+  const userAgent = request.headers.get("user-agent") ?? "";
+  return /\bminiProgram\b/i.test(userAgent);
+}
+
+function publicBlogCacheKey(request: Request, url: URL): Request | null {
+  if (request.method !== "GET" || !PUBLIC_BLOG_CACHE_PATH.test(url.pathname)) return null;
+  if (request.headers.has("authorization") || request.headers.has("cookie")) return null;
+  if (isMiniappClient(request)) return null;
+  const keyUrl = new URL(url.toString());
+  const params: [string, string][] = [];
+  keyUrl.searchParams.forEach((v, k) => params.push([k, v]));
+  params.sort(([a, av], [b, bv]) =>
+    a === b ? av.localeCompare(bv) : a.localeCompare(b));
+  keyUrl.search = "";
+  for (const [k, v] of params) keyUrl.searchParams.append(k, v);
+  keyUrl.searchParams.set("__gw_lang", apiLanguage(request.headers.get("accept-language")));
+  return new Request(keyUrl.toString(), { method: "GET" });
+}
+
+function canCachePublicResponse(response: Response): boolean {
+  if (response.status !== 200) return false;
+  if (response.headers.has("set-cookie")) return false;
+  const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+  if (!contentType.includes("application/json")) return false;
+  const cacheControl = (response.headers.get("cache-control") ?? "").toLowerCase();
+  if (cacheControl.includes("private") || cacheControl.includes("no-store")) return false;
+  return true;
+}
+
+function stripResponseCorsAndTrace(headers: Headers): void {
+  headers.delete("access-control-allow-origin");
+  headers.delete("access-control-allow-credentials");
+  headers.delete("access-control-max-age");
+  headers.delete("x-trace-id");
+  headers.delete("x-dinqor-service-token");
+  headers.delete("x-dinqor-internal-token");
+}
+
 function finishResponse(
   response: Response,
   traceId: string,
@@ -559,7 +607,7 @@ function finishResponse(
     headers.set("access-control-allow-methods", CORS_METHODS.join(", "));
     const requestedHeaders = request.headers.get("access-control-request-headers");
     if (requestedHeaders) headers.set("access-control-allow-headers", requestedHeaders);
-    headers.set("access-control-max-age", "1800");
+    headers.set("access-control-max-age", "86400");
     appendVary(headers, ["Access-Control-Request-Method", "Access-Control-Request-Headers"]);
   }
   return new Response(response.body, {
@@ -847,6 +895,25 @@ export default {
       return finish(apiError(503, unconfiguredMsg));
     }
 
+    const cache = edgeCache();
+    const cacheKey = cache ? publicBlogCacheKey(request, url) : null;
+    if (cache && cacheKey) {
+      const cached = await cache.match(cacheKey).catch(() => undefined);
+      if (cached) {
+        const hitHeaders = new Headers(cached.headers);
+        hitHeaders.set("cache-control", PUBLIC_BLOG_CACHE_CONTROL);
+        hitHeaders.set("x-edge-cache", "HIT");
+        const hitResponse = finishResponse(
+          new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers: hitHeaders }),
+          traceId,
+          cors,
+          request,
+        );
+        hitResponse.headers.append("server-timing", [...timings, "cache;dur=0.0", `gateway;dur=${(performance.now() - started).toFixed(1)}`].join(", "));
+        return hitResponse;
+      }
+    }
+
     const upstreamUrl = new URL(`${url.pathname}${url.search}`, dest.baseUrl ?? `https://${route.service}.internal`);
     try {
       const forwarded = new Request(upstreamUrl, request);
@@ -931,6 +998,30 @@ export default {
             : {}),
         ...(responseErrorMessage ? { message: responseErrorMessage } : {}),
       }, env, context);
+      if (cache && cacheKey && canCachePublicResponse(response)) {
+        const localized = await localizeApiResponse(response, request);
+        const cacheHeaders = new Headers(localized.headers);
+        stripResponseCorsAndTrace(cacheHeaders);
+        cacheHeaders.set("cache-control", PUBLIC_BLOG_CACHE_CONTROL);
+        const toCache = new Response(localized.clone().body, {
+          status: localized.status,
+          statusText: localized.statusText,
+          headers: cacheHeaders,
+        });
+        const putTask = cache.put(cacheKey, toCache).catch(() => undefined);
+        if (context?.waitUntil) context.waitUntil(putTask);
+        const missHeaders = new Headers(localized.headers);
+        missHeaders.set("cache-control", PUBLIC_BLOG_CACHE_CONTROL);
+        missHeaders.set("x-edge-cache", "MISS");
+        const out = finishResponse(
+          new Response(localized.body, { status: localized.status, statusText: localized.statusText, headers: missHeaders }),
+          traceId,
+          cors,
+          request,
+        );
+        out.headers.append("server-timing", [...timings, `gateway;dur=${(performance.now() - started).toFixed(1)}`].join(", "));
+        return out;
+      }
       return finish(response);
     } catch {
       const unavailableMsg = `Service ${route.service} is unavailable`;

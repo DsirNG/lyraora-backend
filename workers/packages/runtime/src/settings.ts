@@ -371,7 +371,7 @@ interface SettingsRepository {
   saveShared(sharedRevision: number, cipher: string): Promise<boolean>;
 }
 
-const ISOLATE_CACHE_TTL_MS = 30_000;
+const ISOLATE_CACHE_TTL_MS = 120_000;
 interface CachedSettings {
   expiresAt: number;
   overrides: Record<string, string>;

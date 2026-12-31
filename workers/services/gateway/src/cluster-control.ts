@@ -132,6 +132,7 @@ interface PendingSystemLog {
 }
 
 const CONFIG_CACHE_TTL_MS = 15_000;
+const LOCAL_POLICY_CACHE_TTL_MS = 120_000;
 const FLUSH_INTERVAL_MS = 120_000;
 const FLUSH_BATCH_THRESHOLD = 200;
 const SLOW_REQUEST_THRESHOLD_MS = 1500;
@@ -489,7 +490,7 @@ async function localPolicy(env: GatewayClusterEnv): Promise<GatewayDynamicConfig
     throw new Error("Gateway policy missing or expired");
   }
   const config = parseDynamicConfigFromValues(row.revision, checkedPolicy(row.revision, JSON.parse(row.policy)));
-  return cacheVerifiedPolicy(ns, config, Math.min(row.verified_at + MAX_POLICY_AGE, Date.now() + CONFIG_CACHE_TTL_MS));
+  return cacheVerifiedPolicy(ns, config, Math.min(row.verified_at + MAX_POLICY_AGE, Date.now() + LOCAL_POLICY_CACHE_TTL_MS));
 }
 
 export async function refreshGatewayDynamicConfig(

@@ -408,6 +408,7 @@ test("CORS preflight is answered at the Gateway and disallowed origins are rejec
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get("access-control-allow-methods"), "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     assert.equal(preflight.headers.get("access-control-allow-headers"), "authorization,content-type");
+    assert.equal(preflight.headers.get("access-control-max-age"), "86400");
 
     const rejected = await gatewayWorker.fetch(
       new Request("https://gateway.example/api/blog/posts", {
@@ -841,6 +842,104 @@ test("authenticator routes reject anonymous access and forward authenticated req
       assert.equal(forwarded.headers.get("x-user-id"), null);
       assert.match(forwarded.headers.get("authorization"), /^Bearer /);
     });
+  }
+});
+
+test('public blog GET uses edge cache by language and bypasses auth and miniapp clients', async () => {
+  const store = new Map();
+  const originalCaches = globalThis.caches;
+  const mockCache = {
+    async match(req) {
+      const hit = store.get(req.url);
+      return hit ? hit.clone() : undefined;
+    },
+    async put(req, res) {
+      store.set(req.url, res.clone());
+    },
+  };
+  Object.defineProperty(globalThis, "caches", { configurable: true, value: { default: mockCache } });
+  let upstreamCalls = 0;
+  try {
+    await withFetch(async (input, init) => {
+      const req = asRequest(input, init);
+      if (req.url.startsWith("https://content.example/")) {
+        upstreamCalls += 1;
+      }
+      return new Response(JSON.stringify({ code: 200, message: "success", data: { call: upstreamCalls } }), {
+        headers: { "content-type": "application/json; charset=utf-8" },
+      });
+    }, async () => {
+      const env = environment();
+      const ctx = { waitUntil(p) { return p; } };
+      const r1 = await gatewayWorker.fetch(
+        new Request("https://api.example/api/blog/posts?size=5&page=1", {
+          headers: { origin: "https://app.example", "accept-language": "zh-CN" },
+        }),
+        env,
+        ctx,
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(r1.status, 200);
+      assert.equal(r1.headers.get("x-edge-cache"), "MISS");
+      assert.equal(r1.headers.get("access-control-allow-origin"), "https://app.example");
+      assert.equal(upstreamCalls, 1);
+
+      // Reordered query params with same language must HIT cache and must not leak caller CORS headers.
+      const r2 = await gatewayWorker.fetch(
+        new Request("https://api.example/api/blog/posts?page=1&size=5", {
+          headers: { "accept-language": "zh-CN" },
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(r2.status, 200);
+      assert.equal(r2.headers.get("x-edge-cache"), "HIT");
+      assert.equal(r2.headers.get("cache-control"), "public, max-age=30, s-maxage=60, stale-while-revalidate=120");
+      assert.equal(r2.headers.get("access-control-allow-origin"), null);
+      assert.equal((await r2.json()).data.call, 1);
+      assert.equal(upstreamCalls, 1);
+
+      // Different language uses a distinct cache entry.
+      const r3 = await gatewayWorker.fetch(
+        new Request("https://api.example/api/blog/posts?page=1&size=5", {
+          headers: { "accept-language": "en" },
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(r3.headers.get("x-edge-cache"), "MISS");
+      assert.equal(upstreamCalls, 2);
+
+      // MiniProgram UA and Referer must bypass cache.
+      await gatewayWorker.fetch(
+        new Request("https://api.example/api/blog/posts?page=1&size=5", {
+          headers: { "user-agent": "MicroMessenger miniProgram" },
+        }),
+        env,
+        ctx,
+      );
+      await gatewayWorker.fetch(
+        new Request("https://api.example/api/blog/posts?page=1&size=5", {
+          headers: { referer: "https://servicewechat.com/wx123/0/page-frame.html" },
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(upstreamCalls, 4);
+
+      // Authorization header must bypass cache.
+      await gatewayWorker.fetch(
+        new Request("https://api.example/api/blog/posts?page=1&size=5", {
+          headers: { authorization: `Bearer ${signToken()}` },
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(upstreamCalls, 5);
+    });
+  } finally {
+    if (originalCaches === undefined) delete globalThis.caches;
+    else Object.defineProperty(globalThis, "caches", { configurable: true, value: originalCaches });
   }
 });
 
