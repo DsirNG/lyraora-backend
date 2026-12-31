@@ -76,6 +76,7 @@ export async function routingContext(options: {
 
 /** Generic editing signals apply to the current object, regardless of its producing tool. */
 export function referencesWork(text:string) {
+  if (/可编辑|可以编辑|能编辑|公式|editable tables?|formulas?/i.test(text)) return true;
   return /(?:上一版|刚才|之前的|这个|那张|第.{1,4}[页张]|改|换|调整|修改|加厚|再.{1,8}点|一点|配色|尺寸|底座|孔位|\d+\s*mm|\b(?:edit|change|update|resize|previous|again|instead|thicker|shorter|taller|revise|replace)\b)/i.test(text);
 }
 

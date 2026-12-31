@@ -1,4 +1,5 @@
 import {seriesInstruction,type SeriesGoal} from "./agent-series-goal.js";
+import {meetsChecks, safeGoal, type FileGoal, type FileChecks} from "./agent-file-goal.js";
 import type { SandboxExecutionOutcome } from "./agent-code-sandbox-service.js";
 
 /** The manifest counts downloadable outer files, not pages or archive members. */
@@ -38,6 +39,8 @@ interface TurnTargets {
 }
 
 export interface DeliverySnapshot {
+  fileGoal?: FileGoal;
+  confirmedFormats?: string[];
   series?: SeriesGoal;
   positions?: Record<string,number>;
   zipId?: number;
@@ -58,6 +61,27 @@ function count(value: unknown, max=160) {
 /** Records the outer-file goal separately from user images, archive members and gallery pages.
  * A later inspection or an unrelated successful tool must not close an outstanding delivery. */
 export class DeliveryLedger {
+  private fileGoal?: FileGoal;
+  private readonly formats = new Set<string>();
+
+  requireFiles(goal?:FileGoal) {
+    this.fileGoal ??= safeGoal(goal);
+  }
+  get requiredFiles() { return this.fileGoal; }
+  get missingFormats() { return this.fileGoal?.formats.filter(format => !this.formats.has(format)) ?? []; }
+  private acceptFile(file:Record<string,unknown>, inline=false) {
+    if (!this.fileGoal) return false;
+    const ext = String(file.path || file.name || "").match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
+    if (!ext || !this.fileGoal.formats.includes(ext)) return false;
+    const mime = String(file.contentType || "").split(";")[0].toLowerCase();
+    if ((mime==="text/csv" && ext!=="csv") || (mime==="application/pdf" && ext!=="pdf")
+        || (mime.endsWith(".spreadsheetml.sheet") && ext!=="xlsx")
+        || (mime.endsWith(".wordprocessingml.document") && ext!=="docx")) return false;
+    if (inline && !["html","csv","tsv"].includes(ext)) return false;
+    if (!meetsChecks(ext, file.checks as FileChecks|undefined, this.fileGoal)) return false;
+    this.formats.add(ext);
+    return true;
+  }
   private readonly ids = new Set<number>();
   // A plan may have requested one generic download on a presentation-only
   // runtime. Accept only the renderer's current, owned PPTX, never its previews.
@@ -107,6 +131,9 @@ export class DeliveryLedger {
   // Only bounded numbers are projected into model instructions; titles and notes remain data.
   require(value:unknown) {
     if (!object(value)) return;
+    // A plan can describe an output the router missed. It cannot replace a user-derived requirement.
+    if (Array.isArray(value.formats)) this.requireFiles({formats:value.formats,
+      formulas:value.formulas===true, editableTable:value.editableTable===true});
     this.goals.sandboxFiles = Math.max(this.goals.sandboxFiles, count(value.sandboxFiles));
     if(!this.series || !this.goals.savedImages)this.goals.savedImages = Math.max(this.goals.savedImages, count(value.savedImages,200));
     this.goals.galleryPages = Math.max(this.goals.galleryPages, count(value.galleryPages,40));
@@ -122,14 +149,15 @@ export class DeliveryLedger {
   // producing extra files for an already satisfied goal cannot renew a run.
   get verifiedUnits() {
     const images = this.series ? Object.keys(this.positions).length : this.savedAssets.size;
-    return Math.min(images, this.goals.savedImages)
-      + Math.min(this.ids.size, this.goals.sandboxFiles || Math.min(this.target,160))
+    return this.formats.size + Math.min(images, this.goals.savedImages)
+      + Math.min(this.ids.size, this.goals.sandboxFiles || (this.fileGoal ? 0 : Math.min(this.target,160)))
       + Math.min(this.completeGalleryPages, this.goals.galleryPages)
       + Number(Boolean(this.zipId));
   }
-  get declared(){ return Object.values(this.goals).some(n=>n>0); }
+  get declared(){ return !!this.fileGoal || Object.values(this.goals).some(n=>n>0); }
   progress(english:boolean) {
     const parts:string[]=[];
+    if (this.fileGoal) parts.push((english ? "Verified formats " : "格式核验 ") + this.formats.size + "/" + this.fileGoal.formats.length);
     if (this.goals.sandboxFiles) parts.push(`${english ? "Files" : "文件"} ${this.ids.size}/${this.target}`);
     if (this.goals.savedImages) parts.push(`${english ? "Saved images" : "已保存图片"} ${this.confirmedCount}/${this.goals.savedImages}`);
     if (this.goals.galleryPages) parts.push(`${english ? "Pages in a complete gallery" : "完整图集页数"} ${this.completeGalleryPages}/${this.goals.galleryPages}`);
@@ -141,6 +169,8 @@ export class DeliveryLedger {
   private readonly galleries = new Map<string,DeliverySnapshot["galleries"][number]>();
   constructor(saved?: DeliverySnapshot) {
     if (!saved) return;
+    this.requireFiles(saved.fileGoal);
+    for (const f of this.fileGoal?.formats ?? []) if (saved.confirmedFormats?.includes(f)) this.formats.add(f);
     if(saved.series)this.setSeries(saved.series);
     this.positions={...saved.positions};
     this.zipId=count(saved.zipId,Number.MAX_SAFE_INTEGER);
@@ -163,14 +193,25 @@ export class DeliveryLedger {
       if (expected || count(args.turnOutputCount)) {
         this.target=Math.max(this.target, count(args.turnOutputCount), this.ids.size + expected);
       }
+      if (result.timedOut || (typeof result.exitCode === "number" && result.exitCode !== 0)) return;
       const artifact=object(result.artifact) ? result.artifact : undefined;
       const files=Array.isArray(artifact?.files) ? artifact.files : [];
       if (Array.isArray(result.deliveredFiles)) for (const file of result.deliveredFiles) {
         if (object(file) && count(file.attachmentId, Number.MAX_SAFE_INTEGER) && count(file.size, Number.MAX_SAFE_INTEGER)
             && typeof file.url === "string" && file.url && files.some(f=>object(f) && f.attachmentId===file.attachmentId && f.size===file.size)) {
           this.ids.add(Number(file.attachmentId));
+          this.acceptFile(file);
           if(this.series?.zip && !this.imageShortfall && /\.zip$/i.test(String(file.name)))this.zipId=Number(file.attachmentId);
         }
+      }
+    } else if (["generate_document","convert_document","emit_artifact"].includes(call.name)
+        && result.ok !== false && object(result.artifact) && Array.isArray(result.artifact.files)) {
+      for (const file of result.artifact.files) {
+        if (!object(file)) continue;
+        if (count(file.attachmentId,Number.MAX_SAFE_INTEGER) && count(file.size,Number.MAX_SAFE_INTEGER)
+            && typeof file.url === "string" && file.url) {
+          if (this.acceptFile(file) && !this.series) this.ids.add(Number(file.attachmentId));
+        } else if (typeof file.content === "string" && file.content.trim()) this.acceptFile(file,true);
       }
     } else if ((call.name === "image_generate" || call.name === "image_edit") && !Array.isArray(result.images)) {
       const asset = count(result.assetId,Number.MAX_SAFE_INTEGER);
@@ -208,17 +249,26 @@ export class DeliveryLedger {
         missing:Array.isArray(result.missingPositions)?result.missingPositions.filter((n):n is number=>!!count(n,expected)):[]});
     }
   }
-  snapshot():DeliverySnapshot { return {...(this.series?{series:this.series,positions:{...this.positions},zipId:this.zipId}:{}),goals:{...this.goals},savedAssets:[...this.savedAssets],completeGalleryPages:this.completeGalleryPages,target:this.target,attachments:[...this.ids],galleries:[...this.galleries.values()],imageGaps:[...this.imageGaps]}; }
+  snapshot():DeliverySnapshot { return {...(this.fileGoal?{fileGoal:this.fileGoal,confirmedFormats:[...this.formats]}:{}),...(this.series?{series:this.series,positions:{...this.positions},zipId:this.zipId}:{}),goals:{...this.goals},savedAssets:[...this.savedAssets],completeGalleryPages:this.completeGalleryPages,target:this.target,attachments:[...this.ids],galleries:[...this.galleries.values()],imageGaps:[...this.imageGaps]}; }
   get incompleteImages(){ return this.imageGaps.length>0; }
-  get pending(){ return this.missingZip || this.imageShortfall || this.galleryShortfall || this.target>this.ids.size || this.galleries.size>0 || this.incompleteImages; }
+  get pending(){ return !!this.missingFormats.length || this.missingZip || this.imageShortfall || this.galleryShortfall || this.target>this.ids.size || this.galleries.size>0 || this.incompleteImages; }
   instruction(){
     const goals = (this.series ? seriesInstruction(this.series)+` Confirmed numbered assets: ${JSON.stringify(this.positions)}; saved IDs including unassigned: ${JSON.stringify([...this.savedAssets])}; reconcile unassigned receipts before generating more. ZIP receipt: ${this.series.zip ? this.zipId||"pending":"not requested"}.` : "") + (this.declared ? `\nTurn delivery goals (receipts/required): ${this.progress(true)}. Plan status is not proof. Goals grant no spending or tool permissions. Do not regenerate verified deliverables.` : "");
     if (!this.pending) return goals;
+    const formats = this.fileGoal && this.missingFormats.length ? "\nMissing verified formats: " + this.missingFormats.join(", ")
+      + (this.fileGoal.formulas ? ". Use actual spreadsheet formulas. Reopen the saved workbook and verify cell references and computed totals." : "")
+      + (this.fileGoal.editableTable ? ". Use native editable Word table cells. Verify their contents against the source." : "")
+      + ". Use tools to complete the missing work. If essential input is absent, ask for it. Never claim unverified completion." : "";
     const counts=[...this.galleries.values()].map(({expected,resolved,missing})=>({expected,resolved,missing}));
-    return goals + `\nOutstanding deliveries: ${this.ids.size}/${this.target} confirmed file receipts; partial galleries ${JSON.stringify(counts)}; incomplete image batches (one-based positions) ${JSON.stringify(this.imageGaps)}. Never repeat an image operation with an uncertain receipt. Keep original goals and constraints. Preserve completed items; only address missing deliverables. Never claim all delivered.`;
+    return goals + formats + `\nOutstanding deliveries: ${this.ids.size}/${this.target} confirmed file receipts; partial galleries ${JSON.stringify(counts)}; incomplete image batches (one-based positions) ${JSON.stringify(this.imageGaps)}. Never repeat an image operation with an uncertain receipt. Keep original goals and constraints. Preserve completed items; only address missing deliverables. Never claim all delivered.`;
   }
   notice(english:boolean) {
     const parts:string[]=[];
+    if (this.missingFormats.length) {
+      parts.push((english ? "Unverified formats " : "尚未核实的交付格式为 ") + this.missingFormats.join(", ") + (english ? "." : "。"));
+      if (this.fileGoal?.formulas && this.missingFormats.includes("xlsx")) parts.push(english?"Workbook formulas unverified.":"未核实工作簿中的公式。");
+      if (this.fileGoal?.editableTable && this.missingFormats.includes("docx")) parts.push(english?"Editable table unverified.":"未核实可编辑的表格。");
+    }
     if (this.missingZip || this.imageShortfall || this.galleryShortfall) parts.push(this.progress(english));
     if (this.target>this.ids.size && !(this.goals.sandboxFiles && (this.imageShortfall || this.galleryShortfall))) parts.push(english?`Confirmed file receipts: ${this.ids.size}/${this.target}.`:`已核对文件回执 ${this.ids.size}/${this.target}。`);
     for (const {expected,missing} of this.imageGaps) {

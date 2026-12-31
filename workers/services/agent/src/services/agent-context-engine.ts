@@ -8,6 +8,7 @@ export interface AgentInputMessage {
   content: string;
   attachments?: Array<AgentAttachmentReference & { model?: AgentAttachmentModelContext }>;
   toolCalls?: AgentModelToolCall[];
+  responseHistory?: import("./agent-response-history.js").ResponseHistory;
   toolCallId?: string;
   reasoning?: string;
   /** Only the assembler can mark stale history. Never infer intent from role or text. */
@@ -119,6 +120,7 @@ export function contextFor(raw: string | undefined, model: string): AgentModelCo
     const output = Number.isSafeInteger(value.output) && value.output >= 256 && value.output <= window / 2
       ? value.output : Math.min(base.output, Math.floor(window / 4));
     return { window, output, semantic: value.semantic === true,
+      ...(typeof value.nativeToolHistory === "boolean" ? {nativeToolHistory: value.nativeToolHistory} : {}),
       ...(value.promptCacheKey === true ? { promptCacheKey: true } : {}),
       ...(typeof value.cacheLayout === "boolean" ? { cacheLayout: value.cacheLayout } : {}) };
   } catch { return base; }

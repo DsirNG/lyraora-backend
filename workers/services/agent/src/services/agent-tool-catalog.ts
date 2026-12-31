@@ -34,11 +34,11 @@ export const routes = {
   schedule: /计划|定时|系列|每天|每日|每周|自动发|\b(?:schedule|plans?|series|daily)\b/i,
   email: /邮件|邮箱|提醒|发信|\b(?:e?mail|remind\w*)\b/i,
   image:
-    /贴图|小绿书|叠放|叠加卡片|叠图|图库|图集|画廊|轮播|相册|宫格|gallery|carousel|配图|封面|图片|图文|画一|出图|图像|照片|素材|形象照|原图|海报|插画|生成一个|\b(?:images?|photos?|pictures?|draw|cover|poster)\b/i,
+    /贴图|小绿书|叠放|叠加卡片|叠图|图库|图集|画廊|轮播|相册|宫格|gallery|carousel|配图|封面|图片|图文|画一|出图|图像|照片|素材|形象照|原图|海报|插画|生成一个(?=\s*(?:并且保存|头像|角色|卡通|人物|图标|logo))|\b(?:images?|photos?|pictures?|draw|cover|poster)\b/i,
   presentation: /pptx?|powerpoint|演示文稿|幻灯片|presentation|汇报材料|课件|教学幻灯|\b(?:courseware|lesson slides?|lecture slides?|teaching slides?)\b/i,
   storybook: /绘本|纸剧场|故事书|story[ -]?books?\b|picture[ -]?books?\b/i,
   modeling: /3d|三维|建模|lyraform|sculta|stl|glb/i,
-  document: /3d|三维|建模|lyraform|sculta|stl|glb|python|代码沙箱|文件|文档|下载|导出|网页|网站|表格|工作簿|数据表|电子表格|附件|\b(?:docx?|word|pdf|xlsx?|xls|excel|csv|tsv|spreadsheets?|workbooks?|html|site|files?|documents?)\b/i,
+  document: /3d|三维|建模|lyraform|sculta|stl|glb|python|代码沙箱|文件|文档|下载|导出|报价单|对账单|工资表|收支表|预算表|自动计?算|折线图|柱状图|饼图|网页|网站|表格|工作簿|数据表|电子表格|附件|\b(?:docx?|word|pdf|xlsx?|xls|excel|csv|tsv|spreadsheets?|workbooks?|html|site|files?|documents?)\b/i,
   audio: /音频|语音|乐谱|录音|歌曲|audio|transcri|music/i,
   research:
     /搜索|查询|最新|检索|查找|核实|核对|调研|研究|热点|热搜|爆款|选题|蹭热点|天气|联网|来源|https?:|search|latest|research|weather|verify/i,
@@ -51,6 +51,11 @@ export const routes = {
 export type Group = keyof typeof routes;
 export const groups = Object.keys(routes) as Group[];
 export const base = new Set(["recall_history", "recall_memory", "read_skill"]);
+
+/** A scheduling hint only. The model chooses how to solve a task. */
+export function asksForWork(text: string) {
+  return /给我做|生成|制作|创建|做(?:成|一|个|份|张|下)|改(?:成|一|下)|整理|统计|测算|算出|分析|校验|排查|处理|修复|解决|优化|实现|检查|对比|\b(?:make|generate|create|build|prepare|calculate|analy[sz]e|compare|process|fix|implement|check)\b/i.test(text);
+}
 
 export function groupOf(name: string): Group {
   if (name.startsWith("mcp__")) return "integrations";

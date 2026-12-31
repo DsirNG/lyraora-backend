@@ -22,7 +22,7 @@ export const CODE_SANDBOX_TOOLS: AgentToolDefinition[] = [
           type: "string",
           minLength: 1,
           maxLength: 60_000,
-          description: "完整可独立运行的 Python 3 脚本（每次调用都是全新干净沙箱，不共享上一次调用的内存变量或临时文件）",
+          description: "Python 3 脚本。每次进程重置。本轮可用 os.environ.get('SANDBOX_WORKSPACE_DIR') 暂存草稿和自检数据（最多16个普通文件共8 MiB，无子目录，约15分钟，先检查是否存在）。只将核对过的成品放入 SANDBOX_OUTPUT_DIR。",
         },
         assetIds: {
           type: "array", maxItems: 10, items: { type: "integer", minimum: 1 },
@@ -77,7 +77,7 @@ export const CODE_SANDBOX_TOOLS: AgentToolDefinition[] = [
 
 export const CODE_SANDBOX_INSTRUCTION =
   " When `run_python` is available and the user asks to edit an existing PDF (especially a scanned image PDF where original layout, stamps/seals, and handwritten signatures must be preserved), patch a Word/Excel file in place, crop/annotate images, or run exact data transformations, NEVER claim you cannot modify scanned PDFs or offer a plain re-typeset copy without stamps. Call `run_python` directly without writing a long pre-tool summary of planned edits (avoid repeating the same explanation before and after tool execution). Follow this visual verification workflow: "
-  + "(1) Inspect first: each `run_python` call is stateless—first inspect `page.rect` via `fitz` (`pymupdf`). Scanned PDFs (such as CamScanner) often store raw camera pixel dimensions as PDF points (e.g. 2700×3600 pt instead of A4 595×842 pt), so NEVER blindly call `page.get_pixmap(dpi=200)` or `dpi=300` on a full page (which causes OOM `-9`). Instead, scale full-page thumbnails with `zoom = min(2.0, 1600 / max(page.rect.width, page.rect.height))` (`fitz.Matrix(zoom, zoom)`), and render high-detail close-ups using `clip=fitz.Rect(x0, y0, x1, y1)` so the cropped pixmap stays under ~1800 px wide. Save the cropped region into `os.environ['SANDBOX_INSPECT_DIR']` ONLY (do NOT write to `SANDBOX_OUTPUT_DIR` yet) to visually verify exact coordinates, paper background tint, CJK font style (`os.environ['SANDBOX_FONT_SERIF']` vs `os.environ['SANDBOX_FONT_SANS']`), and character spacing. "
+  + "(1) Inspect first: each `run_python` starts a fresh process. Reuse checked drafts via SANDBOX_WORKSPACE_DIR when present. First inspect `page.rect` via `fitz` (`pymupdf`). Scanned PDFs (such as CamScanner) often store raw camera pixel dimensions as PDF points (e.g. 2700×3600 pt instead of A4 595×842 pt), so NEVER blindly call `page.get_pixmap(dpi=200)` or `dpi=300` on a full page (which causes OOM `-9`). Instead, scale full-page thumbnails with `zoom = min(2.0, 1600 / max(page.rect.width, page.rect.height))` (`fitz.Matrix(zoom, zoom)`), and render high-detail close-ups using `clip=fitz.Rect(x0, y0, x1, y1)` so the cropped pixmap stays under ~1800 px wide. Save the cropped region into `os.environ['SANDBOX_INSPECT_DIR']` ONLY (do NOT write to `SANDBOX_OUTPUT_DIR` yet) to visually verify exact coordinates, paper background tint, CJK font style (`os.environ['SANDBOX_FONT_SERIF']` vs `os.environ['SANDBOX_FONT_SANS']`), and character spacing. "
   + "(2) Edit & self-verify: in the next `run_python` call, pass the original `attachmentIds` again, sample local surrounding paper pixels (preserve natural scan paper tint rather than harsh `#FFFFFF` when non-white), cover only the exact target glyphs without touching table borders/stamps/signatures, draw the replacement text with matching font size/color/alignment, save BOTH a close-up `clip` crop + bounded full-page thumbnail to `SANDBOX_INSPECT_DIR` AND write the final PDF to `SANDBOX_OUTPUT_DIR`. If your visual check reveals misalignment or border clipping, run `run_python` once more to refine before giving your concise final summary. "
   + "(3) Multi-image delivery & batch audit: when outputting multiple captioned/edited images, write individual final image files (up to 8 per batch) to `SANDBOX_OUTPUT_DIR` and assemble them into an interactive gallery card via `create_gallery` / `update_gallery` (which already provides on-demand ZIP download in the UI). Do NOT pack images into a `.zip` archive or duplicate existing unlettered source images into a ZIP unless the user explicitly asks for a ZIP file. When visually auditing an existing multi-image series (e.g. 20 pages), batch 4–6 frames per `run_python` call into clear inspection boards/crops in `SANDBOX_INSPECT_DIR` rather than running 15+ single-image sandbox calls. "
   + "(4) Tabular data & spreadsheet delivery: when the user uploads a spreadsheet/table attachment (`.xlsx`/`.xls`/`.csv`/`.tsv`) or pastes multi-line structured tabular records in chat and asks to optimize, clean, normalize, repair, or export to Excel/CSV (unless they explicitly ask for text-only advice without file generation), deliver the usable output file directly via `run_python` (`expectedOutputCount: 1`) instead of writing a long methodology report with sample rows. Use `openpyxl` and Python standard library (`csv`, `json`, `re`) for Excel generation—do NOT import `xlsxwriter` or `pandas` (not installed in the sandbox), and never write placeholder strings like `'—'` into numeric-typed or chart-referenced cells. Read uploaded files via `attachmentIds` or pasted conversation data via `userMessageInputs: 'recent'` (or `'latest'`) from `os.environ['SANDBOX_INPUT_DIR']` (`user_messages.json` / `user_message_latest.txt`) so the script parses raw source rows directly rather than retyping records by hand. For summary KPIs, totals, counts, and ratios, prefer standard live Excel formulas (`SUM`, `COUNTA`, `COUNTIF`, `COUNTIFS`, `AVERAGE`, `IF`, `IFERROR`) referencing the detail sheet—avoid Excel-365-only functions (`XLOOKUP`, `UNIQUE`, `FILTER`) that break in older Excel/WPS. In the SAME `run_python` script, verify before finishing: build the workbook/CSV, re-open the saved file with `openpyxl.load_workbook(path, data_only=False)` to assert all expected worksheets, headers, raw cell values, and formula strings exist; independently compute and assert the matching numeric totals in Python (since `openpyxl` does not calculate cached values for newly written formulas, never assert `data_only=True` equals computed results on freshly written formula cells—only use `data_only=True` for non-formula literal cells). Ensure valid record counts match parsed source rows without dropping unnumbered entries (fill missing sequence numbers while keeping every valid record), missing source fields remain blank or `'待补充'` rather than invented values, and detected anomalies are explicitly flagged in an audit/remark column without silent data loss; print the verified counts to `stdout` and raise `AssertionError` if any check fails. After the download card is verified, keep the final reply concise (under ~500 characters) summarizing verified row counts, flagged anomalies/blanks awaiting user input, and structural improvements.";
@@ -103,6 +103,7 @@ export function createCodeSandboxTools(
   onOutcome: (outcome: SandboxExecutionOutcome) => Promise<void>,
   claimUpload?: (invocationId:string)=>Promise<boolean>,
   readUserMessages?: SandboxUserMessageReader,
+  fileGoal?: () => import("./agent-file-goal.js").FileGoal | undefined,
 ): Map<string, AgentTool> {
   return new Map(CODE_SANDBOX_TOOLS.map((definition) => [definition.name, {
     definition: () => ({ ...definition, readOnly: false, idleTimeoutMs: 120_000, timeoutMs: 15 * 60_000 }),
@@ -144,6 +145,7 @@ export function createCodeSandboxTools(
           stage,
           claimUpload ? () => claimUpload(context.invocationId) : undefined,
           readUserMessages,
+          fileGoal?.(),
         );
         context.signal.throwIfAborted();
         const verification = verifyPythonDelivery(args, outcome);
@@ -164,7 +166,7 @@ export function createCodeSandboxTools(
           inspectedImages: outcome.inspectedImages,
           deliveredFiles: outcome.deliveredFiles,
           ...(outcome.artifact ? { fileCount: outcome.artifact.files.length, artifact: outcome.artifact } : {}),
-          hint: outcome.interruptedUpload ? "已保存部分附件。不要重新执行脚本或重复上传，先核对失败位置的回执。" : verification.partial ? "交付数量或附件回执不完整。保留已保存文件，仅补齐缺失项，不要宣称全部完成。"
+          hint: outcome.interruptedUpload ? "已保存部分附件。不要重新执行脚本或重复上传，先核对失败位置的回执。" : verification.partial ? (outcome.ok ? "" : outcome.hint + " ") + "交付数量或附件回执不完整。保留已保存文件，仅补齐缺失项，不要宣称全部完成。"
             : outcome.deliveredFiles.length || outcome.inspectedImages.length ? outcome.hint
             : `${outcome.hint} 本次未交付文件。如需处理生成图片，用 assetIds 挂载素材，不要在沙箱联网下载；大批图片请分批处理。`,
         };

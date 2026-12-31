@@ -2,6 +2,12 @@
 
 Private, network-isolated Python execution service for DinQorAI Agent document, PDF, spreadsheet, chart, and image processing. The Agent Worker verifies attachment ownership in D1, reads original bytes from storage, sends bounded bytes to this service, feeds any `/work/inspect` preview images back into the model's visual loop, and uploads `/work/output` deliverables to Alibaba OSS.
 
+## Drafts within a single Agent run
+
+An authenticated execute request may carry the internal `x-sandbox-workspace` header. The Worker derives its 64-character hexadecimal value from the user, conversation and run. The script receives only a new directory path in `SANDBOX_WORKSPACE_DIR`. It can list, edit and reopen drafts there. Check that the variable and the file still exist before reading. Write verified deliverables to `SANDBOX_OUTPUT_DIR` and visual previews to `SANDBOX_INSPECT_DIR`.
+
+The supervisor snapshots at most 16 regular files totaling 8 MiB in memory. Subdirectories, links and special files invalidate a snapshot. A nonzero Python exit can preserve drafts for repair. A timeout cannot replace the prior snapshot. Concurrent updates use the first accepted revision and report conflicts on stderr. The shared cache holds at most 32 MiB and 128 runs, with a 15-minute idle expiry. Eviction, a different replica or a restart can lose drafts. Scripts still start in fresh processes and requests without the header keep the original behavior.
+
 ## Deploy on `dxd`
 
 Copy this directory to your Linux Docker host, configure a random `CODE_SANDBOX_TOKEN` in `.env`, and start the internal container:

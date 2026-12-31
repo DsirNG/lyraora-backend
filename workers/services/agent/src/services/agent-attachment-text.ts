@@ -282,7 +282,7 @@ function naturalOrder(left: string, right: string): number {
 // Minimal bounded ZIP reader (stored + deflate). Workers have no filesystem or zlib binding,
 // but they do implement DecompressionStream("deflate-raw").
 
-export async function readZipEntries(bytes: Uint8Array, wanted: (name: string) => boolean): Promise<Map<string, Uint8Array>> {
+export async function readZipEntries(bytes: Uint8Array, wanted: (name: string) => boolean, remaining = Number.POSITIVE_INFINITY): Promise<Map<string, Uint8Array>> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
   for (let offset = bytes.byteLength - 22; offset >= Math.max(0, bytes.byteLength - 65_557); offset--) {
@@ -312,9 +312,12 @@ export async function readZipEntries(bytes: Uint8Array, wanted: (name: string) =
     const dataStart = localOffset + 30 + view.getUint16(localOffset + 26, true) + view.getUint16(localOffset + 28, true);
     const data = bytes.subarray(dataStart, dataStart + compressedSize);
     if (data.byteLength !== compressedSize) throw new Error("zip: truncated entry");
+    if (size > remaining) throw new Error("zip: content budget exceeded");
     if (method === 0) entries.set(name, data);
-    else if (method === 8) entries.set(name, await inflateRaw(data, MAX_ENTRY_BYTES));
+    else if (method === 8) entries.set(name, await inflateRaw(data, Math.min(remaining, MAX_ENTRY_BYTES)));
     else throw new Error("zip: unsupported compression");
+    remaining -= entries.get(name)!.byteLength;
+    if (remaining < 0) throw new Error("zip: content budget exceeded");
   }
   return entries;
 }

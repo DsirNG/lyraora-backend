@@ -4,6 +4,7 @@ export interface ArtifactReference {
   kind: "storybook" | "model_3d" | "gallery" | "document" | "presentation" | "code";
   version: number;
   editableBy: string[];
+  document?: { format:string; attachmentId:number };
 }
 
 import type { AgentTurnCharge } from "./agent-billing-port.js";

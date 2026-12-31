@@ -4,7 +4,9 @@ import type { AgentToolDefinition } from "./agent-tool-registry.js";
 import { AgentToolExecutionError, type AgentTool } from "./agent-tool-runtime.js";
 
 // This is a projection of the already policy-filtered registry, never a source of permissions.
-import { AgentToolCatalog, hasPastedTableData, routes, groups, base, type Group } from "./agent-tool-catalog.js";
+import { AgentToolCatalog, asksForWork, hasPastedTableData, routes, groups, base, type Group } from "./agent-tool-catalog.js";
+
+const generalTools = new Set(["run_python", "plan_tasks", "emit_artifact", "search_web", "read_webpage"]);
 
 const DOCUMENT_DISCOVERY_TOOLS = new Set(["run_python", "generate_document", "convert_document", "emit_artifact"]);
 
@@ -56,6 +58,7 @@ export class AgentToolRouter {
   private preferred: string[] = [];
   private pins = new Set<string>();
   private explicit = new Set<string>();
+  private readonly general = new Set<string>();
 
   request(names: readonly string[]) {
     this.explicit = new Set(names);
@@ -92,17 +95,23 @@ export class AgentToolRouter {
         allowed.some((tool) => this.catalog.category(tool.name) === group && !base.has(tool.name)),
     );
     const slides = routes.presentation.test(text);
-    const offlineSlides = slides && /不联网|无需联网|禁止联网|不要联网|no web (?:search|access)|offline only/i.test(text);
+    const offline = /不联网|无需联网|禁止联网|不要联网|no web (?:search|access)|offline only/i.test(text);
+    if (asksForWork(text) && !slides) {
+      for (const name of generalTools) {
+        if (offline && (name === "search_web" || name === "read_webpage")) continue;
+        this.general.add(name);
+      }
+    }
     for (const group of groups) {
       if (group === "project" && !this.available.includes(group)) continue;
       // A slide cover alone does not imply an article. Keep mixed requests discoverable.
-      if (group === "research" && offlineSlides) continue;
+      if (group === "research" && offline) continue;
       if (routes[group].test(slides && group === "article" ? text.replace(/封面/g,"") : text)) this.active.add(group);
     }
     if (hasPastedTableData(text) && this.available.includes("document")) this.active.add("document");
     if (this.active.has("publish") || this.active.has("schedule")) this.active.add("article");
     if (this.active.size > 1) this.active.add("workflow");
-    if (this.active.has("presentation") && !offlineSlides) this.active.add("research");
+    if (this.active.has("presentation") && !offline) this.active.add("research");
     this.searcher = {
       definition: () => ({
         name: "search_tools", readOnly: true, description: "Find an unavailable capability needed to execute the current request. Skip for conversation, preference-only selections and clarifying questions. A confirmation of a fully specified action may still require tools. Does not execute or grant access.",
@@ -255,8 +264,10 @@ export class AgentToolRouter {
     let remaining = Math.floor((window * 0.95 - output) * 0.45) - estimateText(JSON.stringify(meta));
     const priority = (name: string) =>
       this.selected === name ? 0 : this.explicit.has(name) ? 1 : this.preferred.includes(name) ? 2
-        : base.has(name) ? 3 : this.focus === this.catalog.category(name) ? 4 : this.pins.has(name) ? 5 : 6;
-    const candidates = this.allowed.filter((t) => base.has(t.name) || this.pins.has(t.name) || this.active.has(this.catalog.category(t.name)));
+        : base.has(name) ? 3 : this.focus === this.catalog.category(name) ? 4 : this.pins.has(name) ? 5
+        : this.active.has(this.catalog.category(name)) ? 6 : 7;
+    const candidates = this.allowed.filter((t) => base.has(t.name) || this.pins.has(t.name)
+      || this.active.has(this.catalog.category(t.name)) || this.general.has(t.name));
     const shown = new Set<string>();
     // Mixed workflows need room for several small native capability sets.
     const target = this.active.size > 1 ? Math.min(36, 12 + this.active.size * 5) : 16;

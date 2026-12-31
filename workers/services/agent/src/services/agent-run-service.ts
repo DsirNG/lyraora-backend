@@ -13,8 +13,10 @@ import {continuesWork,seriesGoal} from "./agent-series-goal.js";
 import { visualAssessment, visualContract, visualNotice } from "./agent-visual-review.js";
 import { executionPolicy } from "./agent-execution-policy.js";
 import { verifyPythonDelivery, DeliveryLedger, ownedComparison } from "./agent-delivery-review.js";
+import { requestedFiles, inspectOffice, type FileGoal } from "./agent-file-goal.js";
 import { galleryTools, type GalleryStore } from "./agent-gallery.js";
-import { cacheMetrics, cacheRelay, projectPrompt, PromptTrace, promptRejection, presentationBreakpoint, presentationWarmRoutes, comparePresentationPrefix } from "./agent-prompt-cache.js";
+import { cacheMetrics, cacheRelay, projectPrompt, PromptTrace, modelRejection, presentationBreakpoint, presentationWarmRoutes, comparePresentationPrefix } from "./agent-prompt-cache.js";
+import { nativeHistory, ResponseHistoryCollector, type ResponseHistory } from "./agent-response-history.js";
 import { ResponseReasoningSummary } from "./agent-reasoning-summary.js";
 import { AgentModelMeter } from "./agent-model-meter.js";
 import { commentaryChannel, commentaryPolicy, planFinding, splitCommentary, type ModelAttemptDiagnostic, type StreamProgress } from "./agent-commentary.js";
@@ -23,10 +25,10 @@ import { redispatchPending } from "./agent-run-outbox.js";
 import type { AgentRunDispatcher } from "../agent-run-dispatcher.js";
 import { recoverQueuedTurn } from "./agent-turn-recovery.js";
 import { checkToolBatch, journalIdentity, planAction, presentationCheckpoint, readToolBatch, type AgentModelToolCall, type PlannedAction, type ToolBatchCheckpoint } from "./agent-tool-batch.js";
-import { AgentToolCatalog } from "./agent-tool-catalog.js";
+import { AgentToolCatalog, asksForWork } from "./agent-tool-catalog.js";
 import { AgentToolRouter } from "./agent-tool-router.js";
 import { allowsBlogTask, WRITING_POLICY } from "./writing-policy.js";
-import { RecoveryMemory, TurnReview } from "./agent-result-review.js";
+import { RecoveryMemory, TurnReview, claimsSuccess, missingInputQuestion, onlyProgress, reviewBatch, unresolvedBatch } from "./agent-result-review.js";
 import { AgentAnswerStream } from "./agent-answer-stream.js";
 import { agentTimeZone, currentTimeInstruction } from "./agent-time-context.js";
 import { checkRunCancellation, registerRunCancellation } from "./agent-run-cancellation.js";
@@ -114,6 +116,7 @@ import {
 } from "./agent-tool-definitions.js";
 
 interface AgentModelCompletion {
+  responseHistory?: ResponseHistory;
   cacheKeyEcho?: "match" | "different" | "null" | "absent";
   reportedCache?: number;
   cacheTrace?: ReturnType<PromptTrace["compare"]> & { providerId: number; toolCount: number; sessionHeader: boolean; keySent: boolean; warmRoute?: string };
@@ -294,6 +297,7 @@ export async function consumeChatStream(
   let usage: AgentTokenUsage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0 };
   const maxToolArgumentChars = contextBudgetsFor(endpoint.context).maxToolArgumentChars;
   const functionCalls = new Map<number, AgentModelToolCall>();
+  const collector = summary && endpoint.context?.nativeToolHistory !== false ? new ResponseHistoryCollector() : undefined;
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -316,6 +320,7 @@ export async function consumeChatStream(
         // Only reset the watchdog on parsed SSE JSON events so empty keepalive comments cannot hang forever.
         onActivity?.();
         if (event.error) throw safeModelError(502);
+        collector?.accept(event);
         if (expectedCacheKey && isRecord(event.response) && "prompt_cache_key" in event.response) {
           const echoed = event.response.prompt_cache_key;
           cacheKeyEcho = echoed === expectedCacheKey ? "match" : echoed === null ? "null" : "different";
@@ -447,7 +452,9 @@ export async function consumeChatStream(
   if (toolCalls.some(call => !call.name.trim() || !call.arguments.trim())) {
     throw new ResponseError(502, "模型返回的工具参数格式不正确");
   }
+  const responseHistory = collector?.finish(endpoint,toolCalls);
   return {
+    ...(responseHistory ? {responseHistory} : {}),
     usage, reportedCache, ...(cacheKeyEcho ? { cacheKeyEcho } : {}),
     toolCalls,
     ...(thought.trim() ? { thought: thought.trim() } : {}),
@@ -683,6 +690,9 @@ class SteeringChanged extends Error {}
 
 /** Viewing an existing assistant portrait is distinct from authorizing a new image. */
 export class AgentRunService {
+  // A gateway may return item data but refuse the corresponding input shape.
+  // Remember that rejection only for the selected endpoint instance.
+  private readonly legacyHistory = new WeakSet<AgentModelEndpoint>();
   constructor(
     private readonly repository: AgentTurnRepository,
     private readonly modelGateway: AgentModelGateway,
@@ -1224,7 +1234,7 @@ export class AgentRunService {
       const claimUpload = repository.claimSandboxUpload
         ? (id:string) => repository.claimSandboxUpload!(userId,conversationId,runVersion,id) : undefined;
       const restore = this.policy.autoContinue && this.codeSandbox?.configured && typeof this.codeSandbox.recover === "function" && claimUpload
-        ? async (invocationId:string,args:Record<string,unknown>) => {
+        ? async (invocationId:string,args:Record<string,unknown>,goal?:FileGoal) => {
           await ensureActive();
           const note = language.replyLanguage === "en"
             ? "Checking for saved sandbox files. The script will not run again."
@@ -1232,7 +1242,7 @@ export class AgentRunService {
           const checking = await appendEvent(conversationId,runVersion,"reflection",note);
           onEvent(checking,"reflection",note);
           const saved = await this.codeSandbox!.recover(userId,conversationId,runVersion,invocationId,args,
-            abortController.signal, () => claimUpload(invocationId));
+            abortController.signal, () => claimUpload(invocationId),goal);
           if (!saved?.artifact) return;
           await ensureActive();
           await repository.saveSpecialMessage(userId,conversationId,runVersion,"artifact",saved.artifact);
@@ -1530,6 +1540,7 @@ export class AgentRunService {
             .slice(-limit)
             .map((item) => ({ runVersion: item.runVersion ?? runVersion, content: item.content, createdAt: item.createdAt }));
         },
+        () => deliveries.requiredFiles,
       ) : new Map<string, AgentTool>();
       const delegatedReadTools = new Map<string, AgentTool>([...webTools, ...audioTools]);
       const pluginToolsAllowed = Boolean(this.pluginTokens)
@@ -1801,14 +1812,38 @@ export class AgentRunService {
 
       const handleArtifactToolResult = async (result: { data?: unknown }, invocationId?: string, sourceTool?: string) => {
         const payload = result.data as { fileCount: number; artifact: Record<string, unknown>; hint: string; failures?: Array<{ path: string; errorCode: string }> };
+        const { artifact } = payload;
+        if (deliveries.requiredFiles?.editableTable && Array.isArray(artifact.files)) {
+          const verified = [];
+          for (const file of artifact.files) {
+            if (!isRecord(file) || !/\.docx$/i.test(String(file.path))) {
+              verified.push(file);
+              continue;
+            }
+            const bytes = typeof file.attachmentId === "number"
+              ? await this.attachments?.readOwnedBytes(userId,file.attachmentId,abortController.signal)
+                .catch(() => { abortController.signal.throwIfAborted(); return undefined; })
+              : undefined;
+            const checks = bytes && await inspectOffice(bytes.name,bytes.bytes,deliveries.requiredFiles);
+            if (checks?.editableTables) verified.push({...file,checks});
+            else (payload.failures ??= []).push({path:String(file.path),errorCode:"EDITABLE_TABLE_UNVERIFIED"});
+          }
+          if (!verified.length) throw new AgentToolExecutionError("EDITABLE_TABLE_UNVERIFIED",
+            "未核实可编辑的 Word 表格，未发布文件卡。请用原生表格重建并回读检查。",true);
+          if (verified.length < artifact.files.length) {
+            payload.fileCount = verified.length;
+            payload.hint = "保留已交付的文件，仅补做未通过可编辑表格检查的 Word 文档。";
+            if (!verified.some(file=>file.path === artifact.entry)) artifact.entry = verified[0].path;
+          }
+          artifact.files = verified;
+        }
         if (payload.failures?.length) {
           const notice = language.replyLanguage === "en"
             ? `Failed files: ${payload.failures.map(file => file.path).join(", ")}. Please retry those files.`
             : `以下文件未能交付：${payload.failures.map(file => file.path).join("、")}。请单独重试这些文件。`;
           // Persist partial-delivery status with the card, even if later synthesis fails.
-          payload.artifact = { ...payload.artifact, summary: [payload.artifact.summary, notice].filter(Boolean).join("\n") };
+          artifact.summary = [artifact.summary, notice].filter(Boolean).join("\n");
         }
-        const { artifact } = payload;
         const toolEvent = { tool: sourceTool ?? (artifact.framework === "LyraForm 3D" ? modelDefinition.name : "emit_artifact"), ...(invocationId ? { invocationId } : {}), result: payload };
         const toolEventId = await appendEvent(conversationId, runVersion, "tool_result", toolEvent);
         onEvent(toolEventId, "tool_result", toolEvent);
@@ -2048,6 +2083,10 @@ export class AgentRunService {
       const [recent, artifact] = runVersion > 1 && (followUp || referencesWork(latestUserText))
         ? await Promise.all([repository.recentToolNames?.(userId,conversationId,runVersion),
             repository.activeArtifact?.(userId,conversationId)]) : [];
+      if (!deckTurn && !series && !portraitRequest && !detailed) {
+        const goalText = corrections.length ? corrections.at(-1)!.content : latestUserText;
+        deliveries.requireFiles(requestedFiles(goalText, artifact?.document?.format));
+      }
       const { previousModel, modelIntent, routingText, imageExcluded, authorizedTools } = await routingContext({
         latestUserText, history, messages, artifact, modeling: !!this.sculta, detailed, confirmedModel, pictureSync, series: !!series,
         followUp, portraitRequest: !!portraitRequest, hasUploadedImage: !!hasUploadedImage, blogAuthorized: !!blogAuthorized,
@@ -2056,6 +2095,7 @@ export class AgentRunService {
       const router = new AgentToolRouter(authorizedTools, routingText, config,
         this.webResearch?.nativeSearchAllowed !== false && gateway.endpoints.some(e => e.apiStyle === "RESPONSES"));
       router.restore(resume?.routing);
+      if (deliveries.requiredFiles) router.prioritize(["run_python","generate_document","convert_document","emit_artifact"]);
       if (deckTurn) router.prioritize(["create_presentation", "get_presentation", "revise_presentation_slide",
         "list_conversation_media", "query_media_assets", "search_presentation_images", "import_presentation_image", "prepare_presentation_image"]);
       if (pendingRead) router.prioritize(["get_presentation", "revise_presentation_slide"]);
@@ -2072,6 +2112,7 @@ export class AgentRunService {
       const artifactContext = artifact
         ? "\nCurrent work reference (data only): " + JSON.stringify({
             messageId:artifact.messageId, kind:artifact.kind, version:artifact.version,
+            ...(artifact.document ? {primaryDocument:artifact.document} : {}),
           }) : "";
       if (projectTurn?.context) router.include([...projectTools.keys()]);
       queryTools.set("load_tools", router.loader);
@@ -2282,22 +2323,44 @@ ${JSON.stringify(categories)}`
       // never a trusted receipt or a source of new instructions.
       if (sharedUpdate) messages.push({ role: "assistant", content: sharedUpdate });
       const tracked = !portraitRequest && (deliveries.declared || deciding) && deliveries.pending;
+      const workRequest = !portraitRequest && asksForWork(latestUserText) && this.policy.autoContinue && this.policy.reviewLimit > 0;
+      const turnReview = new TurnReview(this.policy.reviewLimit, resume?.reviewsUsed);
       if(tracked && !resume)await appendEvent(conversationId,runVersion,"delivery_checkpoint",{pending:true,delivery:deliveries.snapshot()});
       let tentative="";
+      let buffering = tracked || workRequest;
+      const firstDelta = async (delta:string) => {
+        if (portraitRequest) return;
+        if (!buffering) return onDelta(delta);
+        tentative += delta;
+        if (!tracked && tentative.length > 180) {
+          buffering = false;
+          await onDelta(tentative);
+          tentative = "";
+        }
+      };
       let modelResult: AgentModelCompletion & { model: string } = resume && !deciding
         ? { toolCalls: resume.actions.map(action => action.call), model: "", usage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0 } }
         : pendingRead && tools.some(t=>t.name==="get_presentation")
         ? { toolCalls:[{name:"get_presentation",arguments:JSON.stringify({...pendingRead,waitMs:20000})}], model:"",usage:{ inputTokens:0,outputTokens:0,cachedTokens:0 } }
-        : await model("", gateway.endpoints, messages, async (delta) => { if(tracked)tentative+=delta;else if (!portraitRequest) await onDelta(delta); }, abortController.signal, tools, turnReasoning);
-      if(tracked && (!resume || deciding) && !modelResult.toolCalls.length){
-        if(!deciding && this.policy.autoContinue && this.policy.reviewLimit && !imageExcluded && await this.billing.ensureAvailable(userId)){
+        : await model("", gateway.endpoints, messages, firstDelta, abortController.signal, tools, turnReasoning);
+      if (buffering && (!resume || deciding) && !modelResult.toolCalls.length) {
+        const progressOnly = workRequest && onlyProgress(tentative);
+        if ((tracked || progressOnly) && !deciding && !missingInputQuestion(tentative) && this.policy.autoContinue
+            && (!imageExcluded || deliveries.requiredFiles || progressOnly)
+            && turnReview.replanStart() && await this.billing.ensureAvailable(userId)) {
           await ensureActive();
           tentative="";
-          modelResult=await model("work-replan",gateway.endpoints,[...messages,{role:deckTurn ? directiveRole : "system",content:"Requested deliverables are outstanding. Use tools now for the next authorized missing item. If there is a real blocker, state it; never claim unverified completion."}],async delta=>{tentative+=delta;},abortController.signal,tools,turnReasoning);
+          const instruction = tracked
+            ? "Requested deliverables are outstanding. Use tools now for the next authorized missing item. If there is a real blocker, state it. Never claim unverified completion."
+            : "Your last response provided only a progress update. Complete the authorized request now. Choose suitable tools or give the actual result directly. Explain any genuine blocker.";
+          modelResult=await model("work-replan",gateway.endpoints,[...messages,{role:directiveRole,content:instruction}],async delta=>{tentative+=delta;},abortController.signal,tools,turnReasoning);
         }
-        if(!modelResult.toolCalls.length){
+        if (!modelResult.toolCalls.length && tracked) {
           const notice=deliveries.notice(language.replyLanguage==="en");
-          await onDelta([notice, /[?？]/.test(tentative)?tentative.slice(0,500):""].filter(Boolean).join("\n"));
+          await onDelta([notice, missingInputQuestion(tentative)].filter(Boolean).join("\n"));
+        } else if (!modelResult.toolCalls.length && tentative) {
+          await onDelta(progressOnly && onlyProgress(tentative) ? (language.replyLanguage==="en"
+            ? "No result was produced. The task is incomplete." : "本次没有得到可核验的结果，任务尚未完成。") : tentative);
         }
       }
       await recordThought(modelResult.thought);
@@ -3576,7 +3639,6 @@ ${JSON.stringify(categories)}`
       let consecutiveToolFailures = 0;
       let hadErrorRecoveryAttempt = false;
       let hadToolSelfHeal = false;
-      const turnReview = new TurnReview(this.policy.reviewLimit, resume?.reviewsUsed);
       // Cloudflare Free Worker invocations allow 50 outbound fetch/service-binding subrequests.
       // Reserve headroom so multi-step loops checkpoint durably instead of failing on subrequest #51.
       const SUBREQUEST_SOFT_CEILING = 45;
@@ -3665,7 +3727,7 @@ ${JSON.stringify(categories)}`
           const { action, signature } = await planAction(conversationId, runVersion, call, mutationRevision);
           if (action.readOnly && call.name !== "get_presentation") {
             const seenCount = segmentReadCounts.get(signature) ?? 0;
-            const maxSameSegmentReads = (turnPlanUnfinished > 0 || deliveries.pending) ? 2 : 1;
+            const maxSameSegmentReads = deliveries.pending || asksForWork(latestUserText) || turnPlanUnfinished > 0 ? 2 : 1;
             if (seenCount >= maxSameSegmentReads) {
               deferCompletion = false;
               const summary = [stepSummary, deliveries.notice(language.replyLanguage === "en")].filter(Boolean).join("\n\n");
@@ -4180,6 +4242,7 @@ ${JSON.stringify(categories)}`
           messages.push({
             role: "assistant",
             content: reported,
+            responseHistory: modelResult.responseHistory,
             ...(stepThought ? { reasoning: stepThought } : {}),
             toolCalls: stepCallOutputs.map((entry) => ({
               callId: entry.call.callId!,
@@ -4268,8 +4331,10 @@ ${JSON.stringify(categories)}`
           return deferDecision();
         }
         let nextAnswer = "";
+        const unsettled = unresolvedBatch(stepCallOutputs);
         const canStreamContinuation =
           !deliveries.pending &&
+          !unsettled &&
           turnPlanUnfinished === 0 &&
           pendingPreviews.size === 0 &&
           visualEdits === 0 &&
@@ -4382,11 +4447,19 @@ ${JSON.stringify(categories)}`
           ? JSON.stringify([deliveries.progress(true),deliveries.snapshot().positions]) : undefined;
         const planExplicitlyPaused = activePlanItems.some((item) => item.status === "PAUSED")
           && !activePlanItems.some((item) => item.status === "IN_PROGRESS");
-        const review = !modelResult.toolCalls.length && streamedContinuationChars === 0 && !stoppedByUser && !abortController.signal.aborted
+        const progressOnly = workRequest && !planExplicitlyPaused && onlyProgress(nextAnswer);
+        // Ask for a changed decision before an unchanged failed call reaches the write deduplicator.
+        // Never dispatch the duplicate here. The normal permission and journal path applies to the replacement.
+        const repeatedFailure = this.policy.autoContinue && stepCallOutputs.length === 1 && modelResult.toolCalls.length === 1
+          && (preparedBatch[0]?.readOnly || stepCallOutputs[0].call.name === "run_python")
+          && reviewBatch(stepCallOutputs) === "failure" && stepCallOutputs[0].call.name === modelResult.toolCalls[0].name
+          && stepCallOutputs[0].call.arguments === modelResult.toolCalls[0].arguments;
+        const review = (!modelResult.toolCalls.length || repeatedFailure) && streamedContinuationChars === 0 && !stoppedByUser && !abortController.signal.aborted
+          && !(deliveries.pending && missingInputQuestion(nextAnswer))
           && estimatedSubrequests + (progressKey ? 2 : 4) < SUBREQUEST_SOFT_CEILING
           ? turnReview.request(
             stepCallOutputs,
-            deliveries.pending
+            deliveries.pending || progressOnly
               || (Boolean(deepThinking || nextAnswer.trim()) && turnPlanUnfinished > 0 && !planExplicitlyPaused)
               || (visualFailed && !!series) || Boolean(previewFollowUp && this.policy.autoContinue),
             progressKey,
@@ -4395,7 +4468,8 @@ ${JSON.stringify(categories)}`
         if (review && !await repository.isCancellationRequested(userId, conversationId, runVersion)
             && await this.billing.ensureAvailable(userId)) {
           await ensureActive();
-          const reviewReason = previewFollowUp || review.reason || (deliveries.pending ? "missing delivery" : visualFailed ? "visual defect" : "");
+          const reviewReason = repeatedFailure ? "The same failed call was proposed again. It was not run. Diagnose the error and change the arguments or use another authorized approach." :
+            previewFollowUp || review.reason || (deliveries.pending ? "missing delivery" : visualFailed ? "visual defect" : progressOnly ? "status only" : "");
           estimatedSubrequests += 4;
           diagSubrequests = estimatedSubrequests;
           const reflectionNote = language.replyLanguage === "en"
@@ -4407,7 +4481,7 @@ ${JSON.stringify(categories)}`
             await repository.saveSpecialMessage(userId, conversationId, runVersion, "reflection", reflectionNote);
           } catch { /* Optional on lightweight mocks. */ }
           messages.push({
-            role: "user",
+            role: directiveRole,
             content: reviewReason
               ? `Execution review (${reviewReason}): ${visualFailed ? "The latest visual check reported a defect. Correct only that position or defer it and continue independent positions." : ""} A progress report is not delivery. Continue with tools for missing authorized work now, not a request for confirmation. Compare the tool evidence with the user's latest goal. Preserve completed work. If safe and authorized, correct the cause or change approach and verify the missing results. Do not repeat unchanged failures, ambiguous writes, denied or pending actions. If blocked or already satisfied, update plan_tasks if active (setting any unfinished active step to PAUSED with a note) and report verified results and limitations accurately.`
               : `Self-check notice: your current task plan still has ${turnPlanUnfinished} unfinished step(s). Do not stop mid-plan or ask for confirmation on work the user already authorized — continue executing the remaining authorized tool steps now and update plan_tasks to DONE/IN_PROGRESS as steps complete. Only if genuinely blocked or waiting on a required user decision, call plan_tasks first to update the active IN_PROGRESS step to PAUSED with a brief note explaining why before delivering the final answer.`,
@@ -4447,9 +4521,12 @@ ${JSON.stringify(categories)}`
             nextAnswer = [summary, ...savedImages.filter(image => !summary.includes(image))].join("\n\n");
           }
           const sandboxNotice = failureMemory.sandboxNotice(language.replyLanguage === "en");
+          if ((progressOnly && onlyProgress(nextAnswer)) || (unsettled && claimsSuccess(nextAnswer))) {
+            nextAnswer = language.replyLanguage === "en" ? "The remaining work could not be verified." : "剩余工作尚未核实完成。";
+          }
           if (deliveries.pending || (sandboxNotice && !deliveries.snapshot().attachments.length && !deliveries.snapshot().savedAssets?.length && failureMemory.blocked("run_python"))) {
             const links = stepSummary.match(/!\[[^\]\n]*\]\([^)\n]+\)/g) ?? [];
-            nextAnswer = [sandboxNotice, deliveries.notice(language.replyLanguage === "en"), ...links].filter(Boolean).join("\n\n");
+            nextAnswer = [sandboxNotice, deliveries.notice(language.replyLanguage === "en"), missingInputQuestion(nextAnswer), ...links].filter(Boolean).join("\n\n");
           }
           // Stream only the final synthesis; intermediate tool argument prose is not a result.
           if (nextAnswer.trim()) {
@@ -5103,6 +5180,11 @@ ${JSON.stringify(categories)}`
           return prepareContext(endpoint, paged ? previewSources(history) : history, chatTools ?? responseTools, summary, cachedDeck);
         };
         let { messages, stats } = prepare(projected);
+        const pairedHistory = () => this.legacyHistory.has(endpoint) ? new Map<AgentInputMessage, Record<string,unknown>[]>()
+          : nativeHistory(endpoint,messages,Math.max(0,stats.limit-stats.estimated));
+        let history = pairedHistory();
+        let requestOpaque = !chatCompletions && !!tools.length && !this.legacyHistory.has(endpoint) && endpoint.context?.nativeToolHistory !== false
+          && (endpoint.context?.nativeToolHistory === true || new URL(endpointUrl).origin === "https://api.openai.com");
         let boundary = routingKey && !independentArt ? presentationBreakpoint(endpoint,messages) : undefined;
         const buildPayload = (
           includeReasoning: boolean,
@@ -5142,6 +5224,7 @@ ${JSON.stringify(categories)}`
           : {
             model: endpoint.model,
             store: false,
+            ...(requestOpaque ? {include:["reasoning.encrypted_content"]} : {}),
             ...(routingKey ? { prompt_cache_key: routingKey } : {}),
             max_output_tokens: stats.output,
             ...(boundary ? {prompt_cache_options:{mode:"implicit"}} : {}),
@@ -5150,8 +5233,9 @@ ${JSON.stringify(categories)}`
               if (message===boundary) return [{role:"developer",content:[{
                 type:"input_text",text:message.content,prompt_cache_breakpoint:{mode:"explicit"},
               }]}];
-              // Stateless Responses (`store: false`) on reasoning models rejects bare `function_call` items
-              // without encrypted reasoning tokens. Keep `call_id` correlated in stateless message items.
+              const native = history.get(message);
+              if (native) return native;
+              // Gateways that omit reasoning items can still correlate text observations by call ID.
               if (message.role === "assistant" && message.toolCalls?.length) {
                 const callsSummary = JSON.stringify(message.toolCalls.map((call) => ({
                   callId: call.callId,
@@ -5206,36 +5290,49 @@ ${JSON.stringify(categories)}`
           await checkRunCancellation(signal);
         }
         let response = await send();
-        const rejection = () => (projected !== original || !!routingKey) && !visibleDelta && !signal.aborted && promptRejection(response);
-        let rejected = await rejection();
+        const rejection = () => !visibleDelta && !signal.aborted ? modelRejection(response) : undefined;
+        let detail = await rejection();
+        let rejected = detail?.cache;
         if (boundary && (rejected==="breakpoint" || rejected==="layout") && !signal.aborted) {
           console.warn("agent.model.cache-breakpoint-rejected",{status:response.status});
           boundary = undefined;
           payload = buildPayload(Boolean(reasoningEffort), true);
           response = await send();
-          rejected = await rejection();
+          detail = await rejection();
+          rejected = detail?.cache;
         }
         if (routingKey && rejected === "key" && !signal.aborted) {
           boundary = undefined;
           console.warn("agent.model.cache-key-rejected", { status: response.status });
           routingKey = undefined;
           ({ messages, stats } = prepare(projected));
+          history = pairedHistory();
           payload = buildPayload(Boolean(reasoningEffort), true);
           response = await send();
-          rejected = await rejection();
+          detail = await rejection();
+          rejected = detail?.cache;
         }
         if (rejected === "layout" && projected !== original && !signal.aborted) {
           routingKey = undefined;
           console.warn("agent.model.cache-layout-rejected", { apiStyle: endpoint.apiStyle, status: response.status });
           ({ messages, stats } = prepare(original));
+          history = pairedHistory();
           payload = buildPayload(Boolean(reasoningEffort), true);
           response = await send();
+          detail = await rejection();
+        }
+        if (detail?.history && (requestOpaque || history.size) && !signal.aborted) {
+          this.legacyHistory.add(endpoint);
+          history.clear();
+          requestOpaque = false;
+          payload = buildPayload(Boolean(reasoningEffort), true);
+          response = await send();
+          detail = await rejection();
         }
         // Keep existing reasoning and file fallbacks independent of the role projection.
         if (reasoningEffort && response.status === 400 && !visibleDelta && !signal.aborted) {
           if (!chatCompletions && reasoningEffort !== "none") {
-            const detailError = await response.clone().text().catch(() => "");
-            if (/\bsummary\b|\bdetailed\b/i.test(detailError)) {
+            if (detail?.summary) {
               payload = buildPayload(true, true, "auto");
               response = await send();
             }

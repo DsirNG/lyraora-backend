@@ -339,17 +339,38 @@ export function presentationBreakpoint(endpoint: AgentModelEndpoint, messages: A
   return messages[index];
 }
 
-export async function promptRejection(response: Response): Promise<false | "key" | "layout" | "breakpoint"> {
-  if (![400, 422].includes(response.status) || !response.body) return false;
+/** Classify one bounded sample once. Several compatibility decisions share the same response. */
+export async function modelRejection(response: Response) {
+  if (![400, 422].includes(response.status) || !response.body) return;
   const reader = response.body.getReader();
   try {
-    const { value } = await reader.read();
-    const reason = new TextDecoder().decode(value?.subarray(0, 4096));
+    const buffer = new Uint8Array(4096);
+    let length = 0;
+    for (let i = 0; i < 32 && length < buffer.length; i++) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      const part = value.subarray(0, buffer.length - length);
+      buffer.set(part, length);
+      length += part.length;
+    }
+    const reason = new TextDecoder().decode(buffer.subarray(0, length));
+    return {
+      cache: cacheRejection(reason),
+      summary: /\bsummary\b|\bdetailed\b/i.test(reason),
+      history: /function_call|call_id|encrypted_content|reasoning item|reasoning\.encrypted|unsupported.*include/i.test(reason),
+    };
+  } finally {
+    void reader.cancel().catch(() => console.warn("agent.model.rejection-stream-cancel-failed"));
+  }
+}
+
+export async function promptRejection(response: Response) {
+  return (await modelRejection(response))?.cache ?? false;
+}
+
+function cacheRejection(reason:string): false | "key" | "layout" | "breakpoint" {
     if (/\bprompt_cache_(?:options|breakpoint)\b/i.test(reason)) return "breakpoint";
     if (/\bprompt_cache_key\b/i.test(reason)) return "key";
     if (/\binstructions\b["'\s:]*(?:is |are )?(?:required|missing|must be provided)\b|\b(?:missing|required) (?:required )?(?:parameter|field)[:\s"']+instructions\b/i.test(reason)) return "layout";
     return /\bdeveloper\b|\bsystem (?:message|role)|\b(?:messages|input)\W*\d+\W+role\b|\bunsupported (?:message )?role\b/i.test(reason) ? "layout" : false;
-  } finally {
-    void reader.cancel().catch(() => console.warn("agent.model.rejection-stream-cancel-failed"));
-  }
 }

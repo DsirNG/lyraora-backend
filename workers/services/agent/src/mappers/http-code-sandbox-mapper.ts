@@ -237,7 +237,7 @@ export class HttpCodeSandboxMapper implements AgentCodeSandboxPort {
       ? Math.min(60, Math.max(1, input.timeoutSec))
       : 25;
     const body = executionBody(input.code, input.inputs ?? [], timeoutSec, input.progress);
-    const response = await this.request("/v1/sandbox/execute", body, signal, 15 * 60_000, input.resultKey, false, input.transferOwner);
+    const response = await this.request("/v1/sandbox/execute", body, signal, 15 * 60_000, input.resultKey, false, input.transferOwner, input.workspaceKey);
     return this.parseExecution(response, input.progress);
   }
 
@@ -337,6 +337,7 @@ export class HttpCodeSandboxMapper implements AgentCodeSandboxPort {
     resultKey?: string,
     readResult = false,
     transferOwner?:number,
+    workspaceKey?: string,
   ): Promise<Response> {
     signal?.throwIfAborted();
     if (!this.endpoint || !this.token) {
@@ -368,6 +369,7 @@ export class HttpCodeSandboxMapper implements AgentCodeSandboxPort {
           authorization: `Bearer ${this.token}`,
           ...(transferOwner && resultKey ? {"x-sandbox-transfer-owner":String(transferOwner)} : {}),
           ...(resultKey ? {"x-sandbox-result-key":resultKey} : {}),
+          ...(workspaceKey ? {"x-sandbox-workspace":workspaceKey} : {}),
           ...(readResult ? {"x-sandbox-result-mode":"read"} : {}),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },

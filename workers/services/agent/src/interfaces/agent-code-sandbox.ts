@@ -43,6 +43,8 @@ export interface AgentCodeSandboxPort {
     input: {
       code: string;
       resultKey?: string;
+      /** Backend-derived tenant/conversation/run scope. Never accepted as a tool argument. */
+      workspaceKey?: string;
       transferOwner?: number;
       inputs?: CodeSandboxInputFile[];
       timeoutSec?: number;

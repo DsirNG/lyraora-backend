@@ -19,6 +19,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from typing import Any
+from sandbox_workspace import WorkspaceCache
 
 MAX_CODE_CHARS = 100_000
 MAX_INPUT_FILES = 10
@@ -244,6 +245,7 @@ class SandboxRunner:
             # directory without listing any sibling runs under root.
             os.chmod(root, 0o711)
         self.root = root
+        self.workspaces = WorkspaceCache()
         self.require_setpriv = (
             os.environ.get("SANDBOX_REQUIRE_SETPRIV") == "1"
             if require_setpriv is None
@@ -345,6 +347,7 @@ class SandboxRunner:
         inputs: list[SandboxInputFile] | None = None,
         timeout_sec: float = DEFAULT_TIMEOUT_SEC,
         slot_id: int = 1,
+        workspace_key: str | None = None,
     ) -> dict[str, Any]:
         if not isinstance(code, str) or not code.strip():
             raise SandboxValidationError("Code cannot be empty")
@@ -434,6 +437,10 @@ class SandboxRunner:
                 "SANDBOX_FONT_SERIF": self.font_serif,
                 "SANDBOX_FONT_SANS": self.font_sans,
             }
+            if workspace_key:
+                workspace = run_dir / "workspace"
+                revision = self.workspaces.restore(workspace_key, workspace)
+                child_env["SANDBOX_WORKSPACE_DIR"] = str(workspace)
             if os.name == "nt":
                 for win_key in ("SYSTEMROOT", "WINDIR", "USERPROFILE"):
                     if os.environ.get(win_key):
@@ -464,6 +471,10 @@ class SandboxRunner:
             duration_ms = int((time.perf_counter() - started) * 1000)
             stdout_text = stdout_bytes.decode("utf-8", errors="replace")[:MAX_STDIO_CHARS]
             stderr_text = stderr_bytes.decode("utf-8", errors="replace")[:MAX_STDIO_CHARS]
+            if workspace_key and not timed_out and proc.returncode >= 0:
+                # Preserve drafts even on a Python exception, without turning them into delivery receipts.
+                if not self.workspaces.save(workspace_key, workspace, revision):
+                    stderr_text = ("Workspace not saved (limits, invalid file or concurrent change).\n" + stderr_text)[:MAX_STDIO_CHARS]
 
             inspect_images: list[dict[str, Any]] = []
             for img_path in _collect_directory_files(inspect_dir):

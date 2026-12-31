@@ -219,11 +219,13 @@ export class D1AgentRunMapper implements AgentTurnRepository {
     const row = await this.db.prepare(`SELECT m.id AS messageId,
       json_extract(m.content,'$.framework') AS framework,
       json_extract(m.content,'$.kind') AS kind,
+      json_extract(m.content,'$.files[0].path') AS filePath,
+      json_extract(m.content,'$.files[0].attachmentId') AS attachmentId,
       json_extract(m.content,'$.version') AS version
       FROM agent_message m JOIN agent_conversation c ON c.id=m.conversation_id
       WHERE c.user_id=? AND c.id=? AND m.kind='artifact' AND json_valid(m.content)
       ORDER BY m.id DESC LIMIT 1`).bind(userId,conversationId)
-      .first<{messageId:number;framework:string;kind:string;version:number}>();
+      .first<{messageId:number;framework:string;kind:string;version:number;filePath:string;attachmentId:number}>();
     if (!row) return;
     const kind = row.framework === "AI Storybook" ? "storybook" : row.framework === "Sculta" || row.framework === "LyraForm 3D" ? "model_3d" : row.kind;
     if (kind !== "storybook" && kind !== "model_3d" && kind !== "gallery" && kind !== "document" && kind !== "presentation" && kind !== "code") return;
@@ -232,7 +234,11 @@ export class D1AgentRunMapper implements AgentTurnRepository {
       document:["generate_document","run_python"], presentation:["get_presentation","revise_presentation_slide"],
       code:["emit_artifact"],
     };
+    const format = kind === "document" && typeof row.filePath === "string"
+      ? row.filePath.match(/\.(docx|xlsx|tsv|csv|pdf|html)$/i)?.[1].toLowerCase() : undefined;
     return {messageId:row.messageId, kind, editableBy:editors[kind],
+      ...(format && Number.isSafeInteger(row.attachmentId) && row.attachmentId>0
+        ? {document:{format,attachmentId:row.attachmentId}} : {}),
       version:Number.isSafeInteger(row.version) && row.version > 0 ? row.version : row.messageId};
   }
 

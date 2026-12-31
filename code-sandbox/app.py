@@ -61,8 +61,9 @@ def _export(result, owner, key):
 
 
 async def _clean_spool():
-    while spool or _TRANSFER:
+    while runner:
         try:
+            runner.workspaces.sweep()
             if _TRANSFER:
                 await asyncio.to_thread(exchange.sweep, "/exchange/out")
             if spool:
@@ -218,6 +219,9 @@ async def execute(request: Request):
         raise HTTPException(413, "Payload too large")
 
     key = request.headers.get("x-sandbox-result-key", "")
+    workspace = request.headers.get("x-sandbox-workspace")
+    if workspace is not None and (len(workspace) != 64 or any(c not in "0123456789abcdef" for c in workspace)):
+        raise HTTPException(400, "Invalid workspace scope")
     owner = None
     if "x-sandbox-transfer-owner" in request.headers:
         value = request.headers["x-sandbox-transfer-owner"]
@@ -314,7 +318,8 @@ async def execute(request: Request):
 
         del body, payload, raw_inputs
         def run_and_spool():
-            outcome = runner.execute(code, parsed_inputs, float(raw_timeout), slot_id)
+            options = {"workspace_key": workspace} if workspace else {}
+            outcome = runner.execute(code, parsed_inputs, float(raw_timeout), slot_id, **options)
             if key and spool:
                 try:
                     if not spool.store(key, outcome) and outcome.get("outputFiles"):

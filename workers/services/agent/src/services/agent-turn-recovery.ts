@@ -29,7 +29,7 @@ export type RecoveredTurn = {
 /** Never replay an ambiguous write. A checkpointed deck lookup or local progress
  * notice can finish under its original identity after the previous lease expires. */
 export async function recoverQueuedTurn(repository: AgentTurnRepository, conversationId: number, runVersion: number,
-    restore?: (invocationId:string,args:Record<string,unknown>)=>Promise<Record<string,unknown>|undefined>): Promise<RecoveredTurn> {
+    restore?: (invocationId:string,args:Record<string,unknown>,goal?:DeliverySnapshot["fileGoal"])=>Promise<Record<string,unknown>|undefined>): Promise<RecoveredTurn> {
   const state = await repository.recoveryState?.(conversationId, runVersion);
   if (!state) return { started: false };
   const turnTiming = {
@@ -52,7 +52,7 @@ export async function recoverQueuedTurn(repository: AgentTurnRepository, convers
     const action = batch?.actions.find(a => a.invocationId === candidate.invocationId && a.call.name === candidate.tool);
     if (action) {
       const args = JSON.parse(action.call.arguments);
-      const restored = await restore(candidate.invocationId,args).catch(()=>undefined);
+      const restored = await restore(candidate.invocationId,args,batch?.deliveries?.fileGoal).catch(()=>undefined);
       if (restored) {
         const status = restored.ok === true ? "SUCCEEDED" : "FAILED";
         const resultJson = JSON.stringify(restored);
@@ -98,7 +98,7 @@ export async function recoverQueuedTurn(repository: AgentTurnRepository, convers
     if (row.tool === "plan_tasks" && row.status === "SUCCEEDED") {
       try { ledger.require(JSON.parse(action.call.arguments)?.deliveryGoals); }
       catch { /* Legacy invalid arguments cannot establish a new target. */ }
-    } else if (row.tool === "run_python" || row.tool === "image_generate" || row.tool === "image_edit"
+    } else if (["generate_document","convert_document","emit_artifact"].includes(row.tool) || row.tool === "run_python" || row.tool === "image_generate" || row.tool === "image_edit"
         || row.tool === "create_gallery" || row.tool === "update_gallery") {
       ledger.observe(action.call, projectedReceipt(row).result);
     }

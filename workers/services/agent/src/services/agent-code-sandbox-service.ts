@@ -1,6 +1,7 @@
 import type { AgentAttachmentReference } from "../interfaces/agent-attachment.js";
 import type { AgentCodeSandboxPort, CodeSandboxExecutionResult, CodeSandboxInspectImage } from "../interfaces/agent-code-sandbox.js";
 import { AgentCodeSandboxError } from "../mappers/http-code-sandbox-mapper.js";
+import {inspectOffice, meetsChecks, type FileGoal, type FileChecks} from "./agent-file-goal.js";
 import { AgentAttachmentError, type AgentAttachmentService } from "./agent-attachment-service.js";
 
 const MAX_CODE_CHARS = 60_000;
@@ -42,6 +43,7 @@ export interface SandboxExecutionOutcome {
   }>;
   inspectAttachments: Array<AgentAttachmentReference & { dataUrl: string }>;
   deliveredFiles: Array<{
+    checks?: FileChecks;
     name: string;
     contentType: string;
     size: number;
@@ -75,20 +77,22 @@ export class AgentCodeSandboxService {
     return this.sandbox.configured;
   }
 
-  private async resultKey(userId:number, conversationId:number, runVersion:number, invocationId:string) {
-    const scope = JSON.stringify(["sandbox-result-v1",userId,conversationId,runVersion,invocationId]);
+  private async resultKey(userId:number, conversationId:number, runVersion:number, invocationId?:string) {
+    const scope = JSON.stringify(invocationId === undefined
+      ? ["sandbox-workspace-v1",userId,conversationId,runVersion]
+      : ["sandbox-result-v1",userId,conversationId,runVersion,invocationId]);
     const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(scope));
     return Array.from(new Uint8Array(digest), n=>n.toString(16).padStart(2,"0")).join("");
   }
 
   async recover(userId:number, conversationId:number, runVersion:number, invocationId:string,
-      args:Record<string,unknown>, signal:AbortSignal, claim:()=>Promise<boolean>) {
+      args:Record<string,unknown>, signal:AbortSignal, claim:()=>Promise<boolean>, goal?:FileGoal) {
     if (!this.sandbox.readResult) return;
     signal.throwIfAborted();
     const key = await this.resultKey(userId,conversationId,runVersion,invocationId);
     const executed = await this.sandbox.readResult(key,signal,undefined,this.direct ? userId : undefined);
     if (!executed.outputFiles.length || executed.exitCode !== 0 || executed.timedOut) return;
-    return this.deliver(executed,userId,conversationId,runVersion,invocationId,args,signal,undefined,claim);
+    return this.deliver(executed,userId,conversationId,runVersion,invocationId,args,signal,undefined,claim,goal);
   }
 
   async execute(
@@ -101,6 +105,7 @@ export class AgentCodeSandboxService {
     stage?: (name: string, metrics?: Record<string, number | boolean>) => Promise<void>,
     claim?:()=>Promise<boolean>,
     readUserMessages?: SandboxUserMessageReader,
+    goal?: FileGoal,
   ): Promise<SandboxExecutionOutcome> {
     signal?.throwIfAborted();
     if (!this.sandbox.configured) {
@@ -261,7 +266,8 @@ export class AgentCodeSandboxService {
       await stage?.(name, { bytes });
     };
     renew();
-    const executed = await this.sandbox.execute({ code, inputs, timeoutSec, progress, ...(directKey ? {transferOwner:userId} : {}), ...(resultKey ? {resultKey} : {}) }, requestSignal).catch(async error => {
+    const workspaceKey = await this.resultKey(userId,conversationId,runVersion);
+    const executed = await this.sandbox.execute({ code, inputs, timeoutSec, progress, workspaceKey, ...(directKey ? {transferOwner:userId} : {}), ...(resultKey ? {resultKey} : {}) }, requestSignal).catch(async error => {
       if (!requestSignal.aborted && resultKey && this.sandbox.readResult && error instanceof AgentCodeSandboxError
           && ["SANDBOX_INVALID_RESPONSE","SANDBOX_UNAVAILABLE"].includes(error.code)) {
         const cached = await this.sandbox.readResult(resultKey,requestSignal,progress,directKey ? userId : undefined).catch(()=>undefined);
@@ -271,12 +277,12 @@ export class AgentCodeSandboxService {
       if (!deadline.signal.aborted && !hard.aborted) throw error;
       throw new AgentCodeSandboxError("SANDBOX_TRANSFER_TIMEOUT", "沙箱传输长时间无进度或达到总时限，尚未上传文件。请拆成每批1至3张处理。", 504, true);
     }).finally(() => clearTimeout(timer));
-    return this.deliver(executed,userId,conversationId,runVersion,invocationId,args,signal,stage,claim);
+    return this.deliver(executed,userId,conversationId,runVersion,invocationId,args,signal,stage,claim,goal);
   }
 
   private async deliver(executed:CodeSandboxExecutionResult,userId:number,conversationId:number,runVersion:number,
       invocationId:string,args:Record<string,unknown>,signal?:AbortSignal,
-      stage?:(name:string,metrics?:Record<string,number|boolean>)=>Promise<void>,claim?:()=>Promise<boolean>):Promise<SandboxExecutionOutcome> {
+      stage?:(name:string,metrics?:Record<string,number|boolean>)=>Promise<void>,claim?:()=>Promise<boolean>,goal?:FileGoal):Promise<SandboxExecutionOutcome> {
     await stage?.("prepare_outputs", { scriptMs: executed.durationMs, exitCode: executed.exitCode ?? -1,
       timedOut: executed.timedOut, outputCount: executed.outputFiles.length, previews: executed.inspectImages.length });
     signal?.throwIfAborted();
@@ -290,7 +296,25 @@ export class AgentCodeSandboxService {
       size: img.size,
     }));
 
-    const ok = executed.exitCode === 0 && !executed.timedOut;
+    const checks = new Map<string,FileChecks>();
+    let defect = "";
+    if (goal && executed.exitCode === 0 && !executed.timedOut) {
+      for (const file of executed.outputFiles) {
+        signal?.throwIfAborted();
+        const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+        const observed = file.bytes ? await inspectOffice(file.name,file.bytes,goal) : undefined;
+        if (observed) checks.set(file.name,observed);
+        if (!meetsChecks(ext,observed,goal)) {
+          defect = ext==="xlsx" ? "未验证到工作表单元格公式，请写入真实公式并回读检查。" : "未验证到可编辑的 Word 表格单元格，请用原生表格重建并回读核对。";
+          break;
+        }
+        if (goal.formats.length===1 && executed.outputFiles.length===1 && !goal.formats.includes(ext)
+            && ["csv","tsv","xlsx","docx","pdf","html"].includes(ext)) {
+          defect = "用户需要 " + goal.formats[0].toUpperCase() + "，请修正导出格式。";
+        }
+      }
+    }
+    const ok = executed.exitCode === 0 && !executed.timedOut && !defect;
     const deliverableOutputs = ok ? executed.outputFiles : [];
     const withheldOutputs = !ok && executed.outputFiles.length > 0;
     const deliveredFiles: SandboxExecutionOutcome["deliveredFiles"] = [];
@@ -330,6 +354,7 @@ export class AgentCodeSandboxService {
         ? uploaded.mediaAssetId
         : undefined;
       deliveredFiles.push({
+        ...(checks.has(outFile.name) ? {checks:checks.get(outFile.name)} : {}),
         name: uploaded.name,
         contentType: uploaded.contentType,
         size: uploaded.size,
@@ -372,7 +397,9 @@ export class AgentCodeSandboxService {
       : undefined;
 
     let hint: string;
-    if (executed.timedOut) {
+    if (defect) {
+      hint = "文件未发布。" + defect + " 请修正后重新运行。";
+    } else if (executed.timedOut) {
       hint = withheldOutputs
         ? "脚本执行超时，SANDBOX_OUTPUT_DIR 中未完成校验的文件未发布；请优化处理范围或分页处理后重试。"
         : "脚本执行超时，请优化处理范围或分页处理后重试。";

@@ -4,6 +4,8 @@ import { deflateRawSync } from "node:zlib";
 import { AttachmentTextError, extractAttachmentText } from "../.test-build/services/agent-attachment-text.js";
 import { AgentAttachmentService } from "../.test-build/services/agent-attachment-service.js";
 import { AgentRunService } from "../.test-build/services/agent-run-service.js";
+import { AgentCodeSandboxService } from "../.test-build/services/agent-code-sandbox-service.js";
+import { inspectOffice } from "../.test-build/services/agent-file-goal.js";
 
 afterEach(() => mock.restoreAll());
 
@@ -54,6 +56,45 @@ function buildZip(files, compress = true) {
   eocd.writeUInt32LE(offset, 16);
   return new Uint8Array(Buffer.concat([...localParts, centralDir, eocd]));
 }
+
+test("workbook check occurs before upload and accepts a corrected formula from a new execution", async () => {
+  let uploads = 0;
+  const sandbox = new AgentCodeSandboxService({
+    async upload(owner, file) {
+      assert.equal(owner,42);
+      uploads++;
+      return {id:1,url:"https://local.invalid/x",size:file.size,name:file.name,contentType:file.type};
+    },
+  }, {
+    configured:true,
+    async execute({code}) {
+      const bytes=buildZip({"xl/worksheets/sheet1.xml":"<worksheet><sheetData><row><c>"+code+"</c></row></sheetData></worksheet>"});
+      return {exitCode:0,timedOut:false,durationMs:4,mountedInputs:[],stdout:"formulas=1",stderr:"",inspectImages:[],
+        outputFiles:[{name:"quote.xlsx",bytes,size:bytes.length,contentType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}]};
+    },
+  });
+  const run=code=>sandbox.execute(42,7,1,crypto.randomUUID(),{code},undefined,undefined,undefined,undefined,{formats:["xlsx"],formulas:true});
+  for(const fragment of ["<v>360</v>", "<!--<f>B2*C2</f>-->", "<f>#REF!*C2</f>", "<v>=B2*C2</v>"]) {
+    const blocked=await run(fragment);
+    assert.equal(blocked.ok,false);
+    assert.match(blocked.hint,/公式/);
+    assert.equal(blocked.deliveredFiles.length,0);
+  }
+  assert.equal(uploads,0);
+  const repaired=await run("<f>B2*C2</f><v>360</v>");
+  assert.equal(repaired.ok,true);
+  assert.equal(repaired.deliveredFiles[0].checks.formulas,1);
+  assert.equal(uploads,1);
+});
+
+test("editable Word table check reads the document body and ignores screenshots and headers", async () => {
+  const check=body=>inspectOffice("table.docx",buildZip({
+    "word/header1.xml":"<w:tbl><w:tr><w:tc/></w:tr></w:tbl>",
+    "word/document.xml":"<w:document><w:body>"+body+"</w:body></w:document>",
+  }),{formats:["docx"],editableTable:true});
+  assert.equal((await check("<w:p><w:drawing/></w:p>")).editableTables,0);
+  assert.equal((await check("<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>")).editableTables,1);
+});
 
 function sampleTemplateDocx() {
   return buildZip({

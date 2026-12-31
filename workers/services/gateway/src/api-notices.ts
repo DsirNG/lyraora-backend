@@ -76,6 +76,7 @@ Agent 监控地址未全部确认，请核对服务注册表|Some Agent monitori
 服务名称和环境重复、登记数已达上限，或记录已更新，请刷新后重试|Duplicate service and environment, registration limit reached, or stale revision. Refresh and retry
 
 文件名无效|Invalid filename
+未核实可编辑的 Word 表格，未发布文件卡。请用原生表格重建并回读检查。|Could not verify an editable Word table. The file card was withheld. Rebuild the table with native Word cells and check the saved file.
 接口不存在|Endpoint not found
 请求内容为空|Request body is required
 存储服务暂不可用|Storage service is temporarily unavailable

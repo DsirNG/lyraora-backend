@@ -29,10 +29,42 @@ export function reviewBatch(entries: readonly Observation[]) {
   return classify(entries) ?? "";
 }
 
+/** A confirmed failure and an unknown outcome both preclude an unqualified success claim.
+ * Only the former is eligible for the model's repair loop. */
+export function unresolvedBatch(entries:readonly Observation[]) {
+  return classify(entries) !== "";
+}
+
+export function claimsSuccess(text:string) {
+  return /(?:已(?:经)?(?:全部|成功|为你|帮你)?(?:完成|生成|做好|导出|交付|保存|发送|上传|修复|发布|解决)|全部成功|处理完毕|可以下载|(?:^|\s)(?:done|all set|successfully (?:generated|created|sent|saved|fixed)|(?:task|file|work) (?:is )?(?:complete|ready|done))\b)/i.test(text)
+    && !/失败|未完成|尚未|部分|未能|无法|不能|缺少|未确认|未核实|未验证|\b(?:failed|unverified|incomplete|unable|could not|partially)\b/i.test(text);
+}
+
+/** Only surface a missing-input question, never a congratulatory claim followed by a question. */
+export function missingInputQuestion(text:string) {
+  const question = text.trim();
+  if (!question || question.length > 500 || (!/[?？]$/.test(question) && !/^(?:请(?:先)?(?:提供|上传|补充|发来)|please (?:provide|upload|share))/i.test(question))
+      || /已(?:经|生成|制作|做好|完成|导出|交付|保存|发送|上传)|下载(?:了|链接)|可以下载|是否继续|要我继续|还要别的|https?:|\b(?:done|completed|created|ready|download|continue|anything else)\b/i.test(question)) return "";
+  return /请|需要|缺少|提供|上传|哪个|哪些|什么|多少|哪份|哪种|能否|可以发|\b(?:what|which|where|provide|upload|need|missing|share|send)\b/i.test(question) ? question : "";
+}
+
+/** Narrowly recognize a status update with no result. Don't replan normal prose or questions. */
+export function onlyProgress(text:string) {
+  const value = text.trim();
+  if (!value || value.length > 180 || /[?？\n]|[。.!！]\s*\S|https?:|已完成|已生成|无法|缺少|需要你|不能|失败|blocked/i.test(value)) return false;
+  return /(?:请稍等|请稍候|请稍待|马上开始|这就开始|正在(?:为你)?(?:处理|生成|制作|检查|核对|计算)|我(?:会|将|这就|马上|现在|先|接下来)(?:先|来|为你|帮你)?(?:开始|处理|检查|生成|制作|整理|核对|执行|计算|分析)|\b(?:please (?:wait|hold on)|i(?:'ll|’ll| will| am going to) (?:now |first )?(?:start|check|do|prepare|generate|create|run|work|analy[sz]e|calculate|process))\b)/i.test(value);
+}
+
 export class TurnReview {
   private readonly attempts = new Map<string, number>();
   constructor(private readonly limit = 3, private used = 0) {}
   get consumed() { return this.used; }
+
+  replanStart() {
+    if (this.used >= this.limit || this.attempts.has("initial")) return false;
+    this.attempts.set("initial", ++this.used);
+    return true;
+  }
 
   request(entries: readonly (Observation & { call: { name: string; arguments: string } })[], planPending: boolean, progressKey?:string) {
     const reason = classify(entries);

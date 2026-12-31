@@ -5,8 +5,9 @@
   "scripts": {
     "dev": "wrangler dev --local",
     "test": "tsc --noEmit false --declaration false --outDir .test-build -p tsconfig.json && node --test tests/*.test.mjs && node --experimental-transform-types --no-warnings --import ./tests/support/register.mjs --test \"tests/*.test.ts\"",
-    "eval:offline": "node --experimental-transform-types --no-warnings --import ./tests/support/register.mjs --test tests/business-evals.test.ts tests/article-edit.test.ts tests/context-engine.test.ts tests/context-storage.test.ts tests/compaction.test.ts tests/tool-intent.test.ts tests/approval-continuation.test.ts tests/turn-recovery.test.ts",
+    "eval:offline": "node --experimental-transform-types --no-warnings --import ./tests/support/register.mjs --test tests/business-evals.test.ts tests/article-edit.test.ts tests/context-engine.test.ts tests/context-storage.test.ts tests/compaction.test.ts tests/tool-intent.test.ts tests/approval-continuation.test.ts tests/turn-recovery.test.ts tests/agent-autonomy.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:autonomy-sandbox": "node --experimental-transform-types --no-warnings --import ./tests/support/register.mjs --test tests/autonomy-sandbox.smoke.ts",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
